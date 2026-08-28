@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CombinedPlan, CostSettings, Direction, Friend, Place } from './types'
+import type {
+  CombinedPlan,
+  CostSettings,
+  Direction,
+  Friend,
+  Place,
+  RiderOutcome,
+} from './types'
 import type { RoutingProvider } from './providers/RoutingProvider'
 import {
   GoogleProvider,
@@ -12,6 +19,7 @@ import ClosedSign from './components/ClosedSign'
 import { MockProvider } from './providers/mock'
 import {
   buildCombined,
+  outcomeOf,
   planDirection,
   type DirectionInput,
   type DirectionResult,
@@ -56,32 +64,75 @@ function chosen(dirRes: DirectionResult, m: Record<string, string>) {
     .filter((o): o is NonNullable<typeof o> => !!o)
 }
 
+/** Same spot on the ground, allowing for geocoding jitter. */
+function sameSpot(a?: Place | null, b?: Place | null): boolean {
+  if (!a || !b) return false
+  return (
+    Math.abs(a.location.lat - b.location.lat) < 0.0006 &&
+    Math.abs(a.location.lng - b.location.lng) < 0.0006
+  )
+}
+
 /**
- * Keep the return leg consistent with the outbound choice: a friend who drove
- * to a meetup point must be dropped back at their car; anyone else shouldn't
- * default to the "drop at their car" option.
+ * Re-gate the ride home against the outbound choice actually selected. Options
+ * that can't physically happen keep their place in the list but are marked
+ * blocked (with the reason) rather than silently vanishing — and they unblock
+ * the moment the outbound pick changes. Pure client-side: no re-planning.
  */
 function reconcileReturn(
   out: DirectionResult,
   ret: DirectionResult,
   selOut: Record<string, string>,
   selRet: Record<string, string>,
+  outInput: DirectionInput,
+  retInput: DirectionInput,
 ) {
   for (const fp of out.friendPlans) {
     const outOpt = fp.options.find((o) => o.id === selOut[fp.friendId])
     const retPlan = ret.friendPlans.find((r) => r.friendId === fp.friendId)
-    if (!retPlan) continue
-    const carOpt = retPlan.options.find((o) => o.kind === 'meet-drive')
-    // Came to your place on the way out? Then that's where they (and any car
-    // they drove) are, so the ride home starts there too.
-    const atDriverOpt = retPlan.options.find((o) => o.kind === 'meet-driver')
-    if (outOpt?.kind === 'meet-driver' && atDriverOpt) {
-      selRet[fp.friendId] = atDriverOpt.id
-    } else if (outOpt?.kind === 'meet-drive' && carOpt) {
-      selRet[fp.friendId] = carOpt.id
-    } else if (carOpt && selRet[fp.friendId] === carOpt.id) {
-      const alt = retPlan.options.find((o) => o.kind !== 'meet-drive')
-      if (alt) selRet[fp.friendId] = alt.id
+    if (!retPlan || !outOpt) continue
+    const oc = outcomeOf(outOpt, outInput)
+    const name = outInput.friends.find((f) => f.id === fp.friendId)?.name ?? 'They'
+
+    for (const o of retPlan.options) {
+      let blocked: string | undefined
+      if (o.kind === 'meet-drive') {
+        // "drop at their car" needs a car to have been left somewhere
+        if (!oc.carAt) {
+          blocked = `${name} has no car parked out here — you collected them ${
+            outOpt.kind === 'direct' ? 'at their door' : 'without their car'
+          }.`
+        } else if (!sameSpot(oc.carAt, o.meetingPoint)) {
+          blocked = `${name}'s car is at ${oc.carAt.name}, not here.`
+        }
+      } else if (o.kind === 'meet-driver' && o.riderMode === 'driving') {
+        if (!sameSpot(oc.carAt, retInput.driverTo)) {
+          blocked = `${name}'s car isn't at your place — they'd have no way on from there.`
+        }
+      } else if (o.kind === 'own-car' && !sameSpot(oc.carAt, retInput.driverFrom)) {
+        blocked = `${name} didn't bring their own car.`
+      }
+      o.blockedReason = blocked
+    }
+
+    // Prefer the arrangement the outbound choice implies, then anything legal.
+    const legal = retPlan.options.filter((o) => !o.blockedReason)
+    const carOpt = legal.find((o) => o.kind === 'meet-drive')
+    const atDriverOpt = legal.find((o) => o.kind === 'meet-driver')
+    const ownCarOpt = legal.find((o) => o.kind === 'own-car')
+    const preferred =
+      outOpt.kind === 'own-car'
+        ? ownCarOpt
+        : outOpt.kind === 'meet-driver'
+          ? atDriverOpt
+          : outOpt.kind === 'meet-drive'
+            ? carOpt
+            : undefined
+
+    const current = retPlan.options.find((o) => o.id === selRet[fp.friendId])
+    if (preferred) selRet[fp.friendId] = preferred.id
+    else if (!current || current.blockedReason) {
+      if (legal[0]) selRet[fp.friendId] = legal[0].id
     }
   }
 }
@@ -209,6 +260,7 @@ export default function App() {
   function loadDemo(trip: DemoTrip) {
     setOrigin(trip.origin)
     setDestination(trip.destination)
+    setEventDate(trip.eventDate ?? todayStr())
     setArriveBy(trip.arriveBy)
     setReturnAt(trip.returnAt)
     setReturnDate('')
@@ -271,10 +323,11 @@ export default function App() {
       }
       const out = await planDirection(provider, outInput, setBusy)
 
-      const carParkPoints: Record<string, Place> = {}
+      // Return options are gated on what the *recommended* outbound option
+      // leaves behind; reconcileReturn re-gates client-side if you change it.
+      const outcomes: Record<string, RiderOutcome> = {}
       for (const fp of out.friendPlans) {
-        const o = fp.options.find((x) => x.kind === 'meet-drive')
-        if (o?.meetingPoint) carParkPoints[fp.friendId] = o.meetingPoint
+        if (fp.options[0]) outcomes[fp.friendId] = outcomeOf(fp.options[0], outInput)
       }
 
       let retRes: DirectionResult | undefined
@@ -288,7 +341,7 @@ export default function App() {
           friends: active,
           settings,
           roundTrip,
-          carParkPoints,
+          outcomes,
         }
         retRes = await planDirection(provider, retInput, setBusy)
       }
@@ -301,7 +354,7 @@ export default function App() {
       retRes?.friendPlans.forEach((fp) => {
         if (fp.options[0]) selRet[fp.friendId] = fp.options[0].id
       })
-      if (retRes) reconcileReturn(out, retRes, selOut, selRet)
+      if (retRes && retInput) reconcileReturn(out, retRes, selOut, selRet, outInput, retInput)
 
       setBusy('Assembling the master plan…')
       const outCombined = await buildCombined(provider, outInput, out.base, chosen(out, selOut), active)
@@ -339,9 +392,16 @@ export default function App() {
     next[dir === 'outbound' ? 'out' : 'ret'][friendId] = optionId
 
     const dirty = new Set<Direction>([dir])
-    if (dir === 'outbound' && bundle.ret) {
+    if (dir === 'outbound' && bundle.ret && bundle.retInput) {
       const before = JSON.stringify(next.ret)
-      reconcileReturn(bundle.out, bundle.ret, next.out, next.ret)
+      reconcileReturn(
+        bundle.out,
+        bundle.ret,
+        next.out,
+        next.ret,
+        bundle.outInput,
+        bundle.retInput,
+      )
       if (before !== JSON.stringify(next.ret)) dirty.add('return')
     }
     setSel(next)

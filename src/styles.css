@@ -560,6 +560,11 @@ input[type='range'] {
   background: var(--amber-dim);
 }
 
+.load-field {
+  max-width: 150px;
+  margin-top: 14px;
+}
+
 .relay-box {
   margin-top: 14px;
   border-left: 3px solid var(--violet);
@@ -909,24 +914,41 @@ input[type='range'] {
   border-radius: 50%;
   background: var(--ground);
   border: 5px solid var(--kind, var(--amber));
+  /* opaque fill + higher layer, so the dot masks the branch behind it */
+  z-index: 2;
   transition: transform 0.15s;
 }
 
-.station:hover::before {
-  transform: scale(1.15);
+/* only unselected stations grow on hover — the picked one is already large */
+.station:not(.selected):hover::before {
+  transform: scale(1.18);
 }
 
-/* the pick branches away from the rail */
+/* sized explicitly rather than scaled, so the branch has a known edge to
+   meet; grown about the same centre as the unselected dot */
+.station.selected::before {
+  width: 22px;
+  height: 22px;
+  left: -33.5px;
+  top: 1.5px;
+}
+
+/* the pick branches away from the rail, in its own line's colour, running
+   flush down the dot's left edge rather than through its middle */
 .station.selected::after {
   content: '';
   position: absolute;
-  left: -32px;
-  top: 22px;
-  width: 19px;
-  height: 30px;
-  border-left: 7px solid var(--guide);
-  border-bottom: 7px solid var(--guide);
-  border-bottom-left-radius: 13px;
+  left: -33.5px;
+  /* starts at the dot's centre line — its leftmost tangent point, so the
+     squared top edge can never bleed past the circle's silhouette */
+  top: 12.5px;
+  width: 20px;
+  /* lands flush with the top of the chips row, clearing the location line */
+  height: 44.5px;
+  border-left: 7px solid var(--kind, var(--amber));
+  border-bottom: 7px solid var(--kind, var(--amber));
+  border-bottom-left-radius: 12px;
+  z-index: 1;
 }
 
 .station--direct { --kind: var(--sky); }
@@ -936,6 +958,31 @@ input[type='range'] {
 .station--meet-taxi { --kind: var(--amber); }
 .station--relay { --kind: var(--violet); }
 .station--full-transit { --kind: var(--faint); }
+.station--own-car { --kind: #d8a0ff; }
+
+/* an option the current outbound choice makes impossible */
+.station.blocked {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.station.blocked::before {
+  border-color: var(--faint);
+}
+
+.station-blocked {
+  margin-top: 7px;
+  font-size: 0.79rem;
+  color: var(--danger);
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.station-blocked svg {
+  flex: none;
+  margin-top: 1px;
+}
 
 .station-name {
   display: flex;
@@ -987,10 +1034,20 @@ input[type='range'] {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .station-where svg {
   flex: none;
+}
+
+/* one line always: a wrapped address would shift the chips row and the
+   branch that lands on it */
+.where-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .figs {
@@ -1549,9 +1606,14 @@ input[type='range'] {
     padding-left: 28px;
   }
 
-  .station::before,
-  .station.selected::after {
+  .station::before {
     left: -26px;
+  }
+
+  /* narrower gutter: same centre, same flush-left branch */
+  .station.selected::before,
+  .station.selected::after {
+    left: -27.5px;
   }
 }
 

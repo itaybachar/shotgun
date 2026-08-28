@@ -62,7 +62,7 @@ function outboundLines(
         `• ${ft(t)} — I grab you at ${point}`,
       ]
     case 'relay': {
-      const start = addMinutes(plan.arrive, -(opt.doorToShowMin ?? opt.friendMin))
+      const start = addMinutes(plan.arrive, -(opt.riderTotalMin ?? opt.friendMin))
       const grab =
         opt.relayPickupMin != null ? addMinutes(plan.arrive, -opt.relayPickupMin) : plan.arrive
       return [
@@ -75,6 +75,13 @@ function outboundLines(
       return [
         `• ${ft(start)} — your route: ${summary || 'transit'}`,
         `• make your own way — see you there!`,
+      ]
+    }
+    case 'own-car': {
+      const start = addMinutes(plan.arrive, -opt.friendMin)
+      return [
+        `• ${ft(start)} — set off in your own car (≈${fmtDur(opt.friendMin)})`,
+        `• ${ft(plan.arrive)} — meet us there`,
       ]
     }
   }
@@ -110,6 +117,11 @@ function returnLines(friend: Friend, opt: TravelOption, plan: CombinedPlan, tz: 
     case 'full-transit':
       return [
         `• ${ft(plan.depart)} — your route home: ${summary || 'transit'}`,
+        `• ~${ft(addMinutes(plan.depart, opt.friendMin))} — home`,
+      ]
+    case 'own-car':
+      return [
+        `• ${ft(plan.depart)} — drive yourself home (≈${fmtDur(opt.friendMin)})`,
         `• ~${ft(addMinutes(plan.depart, opt.friendMin))} — home`,
       ]
   }

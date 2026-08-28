@@ -52,7 +52,7 @@ export default function TripForm(p: Props) {
           />
           <PlaceInput
             label="Everyone's headed to"
-            placeholder="The show, the game, the thing…"
+            placeholder="The trailhead, the game, the airport…"
             value={p.destination}
             onChange={p.setDestination}
             provider={p.provider}

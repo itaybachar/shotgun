@@ -4,6 +4,8 @@ export interface DemoTrip {
   label: string
   origin: Place
   destination: Place
+  /** Fixed date for scenarios tied to a specific day; otherwise today. */
+  eventDate?: string
   arriveBy: string
   returnAt: string
   friends: { name: string; place: Place; modes: FriendModes }[]
@@ -64,6 +66,58 @@ export const DEMO_TRIPS: DemoTrip[] = [
           name: 'Hot Cakes Capitol Hill',
           address: '1650 E Olive Wy, Seattle, WA 98102, USA',
           location: { lat: 47.6199044, lng: -122.3238326 },
+        },
+        modes: NO_TAXI,
+      },
+    ],
+  },
+  // True story (2026-09-05): three riders arriving three different ways, and a
+  // destination with two genuinely different routes — east over the toll
+  // bridge, or north through Theo's neighbourhood. The regression case for
+  // return-leg consistency.
+  {
+    label: 'True story — Seattle → Stevens Pass, three riders, three ways in',
+    origin: {
+      name: '1523 3rd Ave W',
+      address: '1523 3rd Ave W, Seattle, WA 98119, USA',
+      location: { lat: 47.6330511, lng: -122.3613425 },
+      placeId: 'ChIJCYVEZGwVkFQRG6AbX-jaNSY',
+    },
+    destination: {
+      name: 'Stevens Pass',
+      address: 'Stevens Pass, US-2, Skykomish, WA 98288, USA',
+      location: { lat: 47.7446937, lng: -121.0894306 },
+      placeId: 'ChIJDaQL2StdkFQRZ5c7p9U5LQ8',
+    },
+    eventDate: '2026-09-05',
+    arriveBy: '11:30',
+    returnAt: '16:00',
+    friends: [
+      {
+        name: 'Itay',
+        place: {
+          name: '3441 33rd Ave W',
+          address: '3441 33rd Ave W, Seattle, WA 98199, USA',
+          location: { lat: 47.6516751, lng: -122.3998326 },
+        },
+        modes: NO_TAXI,
+      },
+      {
+        name: 'Tyler',
+        place: {
+          name: 'Sloop Tavern',
+          address: '2830 NW Market St, Seattle, WA 98107, USA',
+          location: { lat: 47.6688714, lng: -122.3943177 },
+        },
+        modes: NO_TAXI,
+      },
+      {
+        name: 'Theo',
+        place: {
+          name: "Theo's place",
+          address: 'Green Lake, Seattle, WA, USA',
+          location: { lat: 47.7061227, lng: -122.3258649 },
+          placeId: 'ChIJn7o7cFYRkFQR2aZK1iTplW4',
         },
         modes: NO_TAXI,
       },

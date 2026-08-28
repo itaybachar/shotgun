@@ -9,13 +9,15 @@ const KIND_ICON: Record<TravelOption['kind'], IconName> = {
   'meet-transit': 'bus',
   'meet-taxi': 'cab',
   'full-transit': 'train',
+  'own-car': 'nav',
   relay: 'relay',
 }
 
 const COST_LABEL: Partial<Record<TravelOption['kind'], string>> = {
   'meet-drive': 'THEIR FUEL',
   'meet-taxi': 'CAB',
-  'meet-driver': 'THEIR TRIP',
+  'meet-driver': 'THEIR COST',
+  'own-car': 'THEIR FUEL',
   direct: 'TOLLS',
 }
 
@@ -40,25 +42,30 @@ export default function OptionCard({
   return (
     <button
       type="button"
-      className={`station station--${o.kind} ${selected ? 'selected' : ''}`}
+      className={`station station--${o.kind} ${selected ? 'selected' : ''} ${
+        o.blockedReason ? 'blocked' : ''
+      }`}
       onClick={onSelect}
+      disabled={!!o.blockedReason}
       aria-pressed={selected}
     >
       <span className="station-name">
         <Icon name={KIND_ICON[o.kind]} size={19} />
         {o.title}
         {selected && <span className="pick-tag">PICKED</span>}
-        {recommended && !selected && <span className="best-tag">BEST</span>}
+        {recommended && !selected && !o.blockedReason && <span className="best-tag">BEST</span>}
       </span>
 
       {o.meetingPoint && o.kind !== 'direct' && (
         <span className="station-where">
           <Icon name="pin" size={14} />
           {/* don't echo the name when the address already opens with it */}
-          {o.meetingPoint.address?.startsWith(o.meetingPoint.name)
-            ? o.meetingPoint.address
-            : o.meetingPoint.name +
-              (o.meetingPoint.address ? ` · ${o.meetingPoint.address}` : '')}
+          <span className="where-text">
+            {o.meetingPoint.address?.startsWith(o.meetingPoint.name)
+              ? o.meetingPoint.address
+              : o.meetingPoint.name +
+                (o.meetingPoint.address ? ` · ${o.meetingPoint.address}` : '')}
+          </span>
         </span>
       )}
 
@@ -81,10 +88,16 @@ export default function OptionCard({
             {fmtUSD(o.costUSD)} {COST_LABEL[o.kind] ?? 'COST'}
           </span>
         )}
-        {o.doorToShowMin != null && o.doorToShowMin > 0 && (
-          <span className="fig soft">
-            {direction === 'outbound' ? 'DOOR–SHOW' : 'SHOW–HOME'}{' '}
-            {fmtDur(o.doorToShowMin).toUpperCase()}
+        {o.riderTotalMin != null && o.riderTotalMin > 0 && (
+          <span
+            className="fig soft"
+            title={
+              direction === 'outbound'
+                ? "Their whole trip, front door to arrival"
+                : 'Their whole trip, arrival back to their front door'
+            }
+          >
+            THEIR TOTAL {fmtDur(o.riderTotalMin).toUpperCase()}
           </span>
         )}
       </span>
@@ -108,7 +121,14 @@ export default function OptionCard({
         </span>
       )}
 
-      <span className="station-reason">{o.reason}</span>
+      {o.blockedReason ? (
+        <span className="station-blocked">
+          <Icon name="warn" size={13} />
+          {o.blockedReason}
+        </span>
+      ) : (
+        <span className="station-reason">{o.reason}</span>
+      )}
 
       {o.warnings.map((w, i) => (
         <span className="station-warn" key={i}>

@@ -51,7 +51,9 @@ export interface Friend {
   name: string
   place: Place | null
   modes: FriendModes
-  /** Another attendee (near the venue) willing to grab this friend from a transit hub. */
+  /** Minutes to load this rider and their gear; overrides the trip default. */
+  loadMin?: number
+  /** Another attendee (near the destination) willing to grab this friend from a transit hub. */
   relay?: { name: string; place: Place | null }
 }
 
@@ -76,7 +78,21 @@ export type OptionKind =
   | 'meet-transit'
   | 'meet-taxi'
   | 'full-transit'
+  | 'own-car'
   | 'relay'
+
+/**
+ * Where a rider and their car end up after a leg. The return leg is planned
+ * against this, so it can never propose collecting a car that isn't there.
+ */
+export interface RiderOutcome {
+  kind: OptionKind
+  riderMode?: 'transit' | 'driving'
+  /** Where their own vehicle sits on arrival, if they brought one. */
+  carAt: Place | null
+  /** Did they travel in the main driver's car? */
+  inDriverCar: boolean
+}
 
 export interface TravelOption {
   id: string
@@ -96,8 +112,14 @@ export interface TravelOption {
   transitSteps?: TransitStep[]
   /** 0..1 position along the driver's base route, for the schematic view. */
   meetFraction?: number
-  /** Rider's full door-to-venue (or venue-to-door) time estimate — display only, not scored. */
-  doorToShowMin?: number
+  /** Rider's full door-to-destination (or back) time estimate — display only, not scored. */
+  riderTotalMin?: number
+  /**
+   * Set when the current outbound choice makes this return option impossible
+   * (e.g. dropping someone at a car they never drove). Shown, but not
+   * selectable, and never recommended.
+   */
+  blockedReason?: string
   /** How the rider reaches the meetup — drives the travel mode of their Maps link. */
   riderMode?: 'transit' | 'driving'
   /** Direct options: extra tolls this detour adds vs the base route. */

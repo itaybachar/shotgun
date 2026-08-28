@@ -90,6 +90,22 @@ export default function FriendEditor({ friends, onChange, provider }: Props) {
             ))}
           </div>
 
+          <div className="field load-field">
+            <label htmlFor={`load-${f.id}`}>Loading time (min)</label>
+            <input
+              id={`load-${f.id}`}
+              type="number"
+              min="0"
+              step="1"
+              placeholder="trip default"
+              value={f.loadMin ?? ''}
+              onChange={(e) => {
+                const v = e.target.value
+                update(f.id, { loadMin: v === '' ? undefined : Math.max(0, parseInt(v, 10) || 0) })
+              }}
+            />
+          </div>
+
           {f.relay ? (
             <div className="relay-box">
               <div className="friend-head">
@@ -115,7 +131,7 @@ export default function FriendEditor({ friends, onChange, provider }: Props) {
               </div>
               <PlaceInput
                 label="Relay driver starts from"
-                placeholder="Their place, nearer the venue…"
+                placeholder="Their place, nearer the destination…"
                 value={f.relay.place}
                 onChange={(place) =>
                   update(f.id, {
@@ -132,7 +148,7 @@ export default function FriendEditor({ friends, onChange, provider }: Props) {
               onClick={() => update(f.id, { relay: { name: 'Relay', place: null } })}
             >
               <Icon name="relay" size={15} />
-              add a relay driver — someone who could grab {f.name || 'them'} near the venue
+              add a relay driver — someone who could grab {f.name || 'them'} near the destination
             </button>
           )}
         </div>
