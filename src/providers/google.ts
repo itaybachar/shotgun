@@ -332,7 +332,11 @@ export class GoogleProvider implements RoutingProvider {
     return p
   }
 
-  private async matrixImpl(origin: LatLng, destinations: LatLng[]): Promise<MatrixEntry[]> {
+  private async matrixImpl(
+    origin: LatLng,
+    destinations: LatLng[],
+    attempt = 0,
+  ): Promise<MatrixEntry[]> {
     await this.ready()
     this.matrixSvc ??= new google.maps.DistanceMatrixService()
     let res: google.maps.DistanceMatrixResponse
@@ -346,7 +350,15 @@ export class GoogleProvider implements RoutingProvider {
       )
     } catch (e) {
       const err = e as { code?: string; message?: string }
-      if (isQuotaSignal(`${err.code ?? ''} ${err.message ?? e}`)) quotaExhausted = true
+      const tag = `${err.code ?? ''} ${err.message ?? e}`
+      // Matrix elements are spent in bursts — one plan fires a row per rider
+      // per leg — so the per-minute limit is easy to clip. Back off like
+      // Directions does; failing here silently drops a rider's driving options.
+      if (tag.includes('OVER_QUERY_LIMIT') && attempt < 2) {
+        await sleep(1200 * (attempt + 1))
+        return this.matrixImpl(origin, destinations, attempt + 1)
+      }
+      if (isQuotaSignal(tag)) quotaExhausted = true
       throw e
     }
     return res.rows[0].elements.map((el) =>

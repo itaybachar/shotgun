@@ -120,7 +120,7 @@ export async function planDirection(
   onProgress?.(
     input.direction === 'outbound' ? 'Computing your route out…' : 'Computing the route home…',
   )
-  const base = await provider.route({
+  let base = await provider.route({
     origin: input.driverFrom.location,
     destination: input.driverTo.location,
     mode: 'driving',
@@ -128,8 +128,26 @@ export async function planDirection(
   })
   if (!base) throw new Error('No driving route found between start and destination.')
 
-  const departApprox =
+  let departApprox =
     input.departAt ?? addMinutes(input.arriveBy as Date, -(base.durationMin + DEPART_SLACK_MIN))
+
+  // An outbound trip is anchored on "arrive by", so there's no departure time
+  // to send on that first call — and without one Google returns a single
+  // free-flow route. On the Stevens Pass run that route was 4 miles longer
+  // than the one it offers when asked with a time. The first answer tells us
+  // roughly when we'd leave, so ask again properly.
+  if (!input.departAt && departApprox.getTime() > Date.now()) {
+    const timed = await provider.route({
+      origin: input.driverFrom.location,
+      destination: input.driverTo.location,
+      mode: 'driving',
+      departureTime: departApprox,
+    })
+    if (timed) {
+      base = timed
+      departApprox = addMinutes(input.arriveBy as Date, -(timed.durationMin + DEPART_SLACK_MIN))
+    }
+  }
   // Dense sampling is fine here: these feed one Distance Matrix call, not Directions.
   const candidates = makeCandidates(base, departApprox, SAMPLE_FRACTIONS)
 
@@ -959,6 +977,9 @@ export async function buildCombined(
   base: RouteResult,
   chosen: TravelOption[],
   friends: Friend[],
+  /** Outbound legs have no departAt; pass DirectionResult.departApprox so the
+   *  final route is asked for with a time like every other route in the plan. */
+  departApprox?: Date,
 ): Promise<CombinedPlan> {
   const s = input.settings
   const isReturn = input.direction === 'return'
@@ -988,7 +1009,7 @@ export async function buildCombined(
       waypoints: riders.map((o) => (o.meetingPoint as Place).location),
       optimizeWaypoints: riders.length > 1,
       mode: 'driving',
-      departureTime: input.departAt,
+      departureTime: input.departAt ?? departApprox,
     })
     if (r) route = r
   }

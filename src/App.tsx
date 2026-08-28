@@ -403,10 +403,24 @@ export default function App() {
       if (retRes && retInput) reconcileReturn(out, retRes, selOut, selRet, outInput)
 
       setBusy('Assembling the master plan…')
-      const outCombined = await buildCombined(provider, outInput, out.base, chosen(out, selOut), active)
+      const outCombined = await buildCombined(
+        provider,
+        outInput,
+        out.base,
+        chosen(out, selOut),
+        active,
+        out.departApprox,
+      )
       const retCombined =
         retRes && retInput
-          ? await buildCombined(provider, retInput, retRes.base, chosen(retRes, selRet), active)
+          ? await buildCombined(
+              provider,
+              retInput,
+              retRes.base,
+              chosen(retRes, selRet),
+              active,
+              retRes.departApprox,
+            )
           : undefined
 
       setBundle({ out, ret: retRes, outInput, retInput, friends: active })
@@ -456,6 +470,7 @@ export default function App() {
           bundle.out.base,
           chosen(bundle.out, next.out),
           bundle.friends,
+          bundle.out.departApprox,
         )
       }
       if (dirty.has('return') && bundle.ret && bundle.retInput) {
@@ -465,6 +480,7 @@ export default function App() {
           bundle.ret.base,
           chosen(bundle.ret, next.ret),
           bundle.friends,
+          bundle.ret.departApprox,
         )
       }
       if (seq === seqRef.current) setCombined((c) => ({ ...c, ...patch }))
