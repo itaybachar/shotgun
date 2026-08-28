@@ -1,0 +1,15 @@
+node_modules/
+dist/
+*.local
+.DS_Store
+
+# never commit keys — the Maps key lives in the browser's localStorage today,
+# and in a Worker secret once the proxy exists
+.env
+.env.*
+.dev.vars
+.wrangler/
+
+# build/tool caches
+.vite/
+*.tsbuildinfo

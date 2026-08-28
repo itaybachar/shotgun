@@ -1,0 +1,101 @@
+export const KM_PER_MILE = 1.60934
+
+export function addMinutes(d: Date, min: number): Date {
+  return new Date(d.getTime() + min * 60_000)
+}
+
+export function minutesBetween(a: Date, b: Date): number {
+  return (b.getTime() - a.getTime()) / 60_000
+}
+
+/** Offset (minutes east of UTC) that `tz` was at the given instant. */
+function tzOffsetMin(instant: number, tz: string): number {
+  const p = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date(instant))
+  const g = (t: string) => Number(p.find((x) => x.type === t)?.value)
+  // Hour 24 shows up at midnight in some locales/zones.
+  const asUTC = Date.UTC(g('year'), g('month') - 1, g('day'), g('hour') % 24, g('minute'), g('second'))
+  return (asUTC - instant) / 60_000
+}
+
+/**
+ * The instant at which the wall clock in `tz` reads `dateStr` `timeStr`.
+ * Two passes so DST transitions resolve correctly. Without `tz` this is the
+ * browser's own zone (old behavior).
+ */
+export function zonedDateTime(dateStr: string, timeStr: string, tz?: string | null): Date {
+  if (!tz) return new Date(`${dateStr}T${timeStr}`)
+  const naive = Date.parse(`${dateStr}T${timeStr}:00Z`)
+  if (Number.isNaN(naive)) return new Date(NaN)
+  let instant = naive - tzOffsetMin(naive, tz) * 60_000
+  instant = naive - tzOffsetMin(instant, tz) * 60_000
+  return new Date(instant)
+}
+
+/** Local-time Date from 'yyyy-mm-dd' + 'HH:mm' (in `tz` when given). */
+export function combineDateTime(dateStr: string, timeStr: string, tz?: string | null): Date {
+  return zonedDateTime(dateStr, timeStr, tz)
+}
+
+/** Short zone label for badges: "IDT", "EDT". */
+export function tzAbbrev(tz: string | null | undefined, when: Date): string {
+  if (!tz) return ''
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      timeZoneName: 'short',
+    }).formatToParts(when)
+    return parts.find((p) => p.type === 'timeZoneName')?.value ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function deviceTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
+export function todayStr(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+export function fmtTime(d: Date, tz?: string | null): string {
+  return d.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(tz ? { timeZone: tz } : {}),
+  })
+}
+
+export function fmtDayTime(d: Date, tz?: string | null): string {
+  const day = d
+    .toLocaleDateString('en-US', { weekday: 'short', ...(tz ? { timeZone: tz } : {}) })
+    .toUpperCase()
+  return `${day} ${fmtTime(d, tz)}`
+}
+
+export function fmtDur(min: number): string {
+  const m = Math.round(min)
+  if (m < 60) return `${m} min`
+  const h = Math.floor(m / 60)
+  const rest = m % 60
+  return rest === 0 ? `${h} hr` : `${h} hr ${String(rest).padStart(2, '0')} min`
+}
+
+export function fmtMiles(km: number): string {
+  return `${(km / KM_PER_MILE).toFixed(1)} mi`
+}
+
+export function fmtUSD(v: number): string {
+  return `$${v.toFixed(2)}`
+}

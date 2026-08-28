@@ -1,0 +1,138 @@
+import { useEffect, useRef, useState } from 'react'
+import type { Place } from '../types'
+import type { PlaceSuggestion, RoutingProvider } from '../providers/RoutingProvider'
+
+interface Props {
+  label: string
+  placeholder?: string
+  value: Place | null
+  onChange: (p: Place | null) => void
+  provider: RoutingProvider
+}
+
+export default function PlaceInput({ label, placeholder, value, onChange, provider }: Props) {
+  const [text, setText] = useState(value?.name ?? '')
+  const [sugs, setSugs] = useState<PlaceSuggestion[]>([])
+  const [open, setOpen] = useState(false)
+  const [hi, setHi] = useState(0)
+  const [note, setNote] = useState<string | null>(null)
+  const dirtyRef = useRef(false)
+  const seqRef = useRef(0)
+
+  useEffect(() => {
+    if (!dirtyRef.current) setText(value?.name ?? '')
+  }, [value])
+
+  useEffect(() => {
+    if (!dirtyRef.current) return
+    const q = text.trim()
+    if (q.length < 2) {
+      setSugs([])
+      setOpen(false)
+      return
+    }
+    const seq = ++seqRef.current
+    const t = setTimeout(async () => {
+      try {
+        const res = await provider.suggest(q)
+        if (seq !== seqRef.current) return
+        setSugs(res)
+        setNote(
+          res.length === 0
+            ? provider.id === 'mock'
+              ? 'No demo matches — try “Manhattan”, “Hoboken”, “Cherry Hill”…'
+              : 'No matches found.'
+            : null,
+        )
+        setHi(0)
+        setOpen(true)
+      } catch (e) {
+        if (seq !== seqRef.current) return
+        setSugs([])
+        setNote(`Search failed: ${(e as Error).message}`)
+        setOpen(true)
+      }
+    }, 250)
+    return () => clearTimeout(t)
+  }, [text, provider])
+
+  async function pick(s: PlaceSuggestion) {
+    setOpen(false)
+    dirtyRef.current = false
+    try {
+      const place = await provider.resolve(s.id)
+      setText(place.name)
+      onChange(place)
+    } catch (e) {
+      setNote((e as Error).message)
+      setOpen(true)
+    }
+  }
+
+  return (
+    <div className="field place-input">
+      <label>{label}</label>
+      <input
+        type="text"
+        value={text}
+        placeholder={placeholder ?? 'Search a place…'}
+        onChange={(e) => {
+          dirtyRef.current = true
+          setText(e.target.value)
+          if (value) onChange(null)
+        }}
+        onFocus={() => {
+          if (sugs.length && dirtyRef.current) setOpen(true)
+        }}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(e) => {
+          if (!open || !sugs.length) return
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            setHi((h) => Math.min(h + 1, sugs.length - 1))
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            setHi((h) => Math.max(h - 1, 0))
+          } else if (e.key === 'Enter') {
+            e.preventDefault()
+            void pick(sugs[hi])
+          } else if (e.key === 'Escape') {
+            setOpen(false)
+          }
+        }}
+      />
+      {value && (
+        <button
+          type="button"
+          className="clear-btn"
+          aria-label="Clear"
+          onClick={() => {
+            dirtyRef.current = false
+            setText('')
+            onChange(null)
+          }}
+        >
+          ✕
+        </button>
+      )}
+      {open && (
+        <ul className="suggestions">
+          {sugs.map((s, i) => (
+            <li
+              key={s.id}
+              className={i === hi ? 'hi' : ''}
+              onMouseDown={(e) => {
+                e.preventDefault()
+                void pick(s)
+              }}
+            >
+              {s.primary}
+              {s.secondary && <small>{s.secondary}</small>}
+            </li>
+          ))}
+          {note && <li className="empty">{note}</li>}
+        </ul>
+      )}
+    </div>
+  )
+}

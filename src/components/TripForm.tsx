@@ -1,0 +1,140 @@
+import type { Friend, Place } from '../types'
+import type { RoutingProvider } from '../providers/RoutingProvider'
+import { DEMO_TRIPS, type DemoTrip } from '../demo'
+import { tzAbbrev } from '../engine/schedule'
+import PlaceInput from './PlaceInput'
+import FriendEditor from './FriendEditor'
+
+interface Props {
+  provider: RoutingProvider
+  origin: Place | null
+  setOrigin: (p: Place | null) => void
+  destination: Place | null
+  setDestination: (p: Place | null) => void
+  eventDate: string
+  setEventDate: (v: string) => void
+  arriveBy: string
+  setArriveBy: (v: string) => void
+  roundTrip: boolean
+  setRoundTrip: (v: boolean) => void
+  /** Empty string = same day as the event. */
+  returnDate: string
+  setReturnDate: (v: string) => void
+  returnAt: string
+  setReturnAt: (v: string) => void
+  friends: Friend[]
+  setFriends: (f: Friend[]) => void
+  /** Destination timezone once resolved; null = falling back to the device zone. */
+  tripTz: string | null
+  deviceTz: string
+  busy: boolean
+  error: string | null
+  onSubmit: () => void
+  onDemo: (trip: DemoTrip) => void
+}
+
+export default function TripForm(p: Props) {
+  return (
+    <div>
+      <section className="card fade-up">
+        <div className="card-title">The run</div>
+        <div className="grid-2">
+          <PlaceInput
+            label="You start from"
+            placeholder="Your driveway…"
+            value={p.origin}
+            onChange={p.setOrigin}
+            provider={p.provider}
+          />
+          <PlaceInput
+            label="Everyone's headed to"
+            placeholder="The show, the game, the thing…"
+            value={p.destination}
+            onChange={p.setDestination}
+            provider={p.provider}
+          />
+        </div>
+        <div className="grid-3" style={{ marginTop: 16 }}>
+          <div className="field">
+            <label>Date</label>
+            <input type="date" value={p.eventDate} onChange={(e) => p.setEventDate(e.target.value)} />
+          </div>
+          <div className="field">
+            <label>Arrive by</label>
+            <input type="time" value={p.arriveBy} onChange={(e) => p.setArriveBy(e.target.value)} />
+          </div>
+          <div className="field">
+            <label>Round trip</label>
+            <div className="toggle-row" style={{ paddingTop: 6 }}>
+              <span
+                role="switch"
+                aria-checked={p.roundTrip}
+                tabIndex={0}
+                className={`toggle ${p.roundTrip ? 'on' : ''}`}
+                onClick={() => p.setRoundTrip(!p.roundTrip)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    p.setRoundTrip(!p.roundTrip)
+                  }
+                }}
+              />
+              <span className="toggle-label" onClick={() => p.setRoundTrip(!p.roundTrip)}>
+                {p.roundTrip ? 'and back again' : 'one way'}
+              </span>
+            </div>
+          </div>
+        </div>
+        <p className={`tz-note ${p.tripTz ? '' : 'warn'}`}>
+          {p.tripTz ? (
+            <>
+              🕐 times in <b>{p.tripTz.replace('_', ' ')}</b> ({tzAbbrev(p.tripTz, new Date())}) —
+              local time at the destination
+            </>
+          ) : p.destination ? (
+            <>
+              ⚠ times in your device zone (<b>{p.deviceTz.replace('_', ' ')}</b>) — enable the
+              Time Zone API on your key for destination-local times
+            </>
+          ) : (
+            <>🕐 pick a destination and times will follow its local clock</>
+          )}
+        </p>
+        {p.roundTrip && (
+          <div className="grid-3" style={{ marginTop: 16 }}>
+            <div className="field">
+              <label>Return date</label>
+              <input
+                type="date"
+                value={p.returnDate || p.eventDate}
+                min={p.eventDate}
+                onChange={(e) => p.setReturnDate(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label>Heading home at</label>
+              <input type="time" value={p.returnAt} onChange={(e) => p.setReturnAt(e.target.value)} />
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="card fade-up" style={{ animationDelay: '0.08s' }}>
+        <div className="card-title">The crew</div>
+        <FriendEditor friends={p.friends} onChange={p.setFriends} provider={p.provider} />
+      </section>
+
+      <button type="button" className="btn-primary" disabled={p.busy} onClick={p.onSubmit}>
+        {p.busy ? 'PLANNING…' : 'CALL SHOTGUN — PLAN IT'}
+      </button>
+      {p.error && <div className="error-strip">{p.error}</div>}
+      <div className="form-foot">
+        {DEMO_TRIPS.map((t) => (
+          <button key={t.label} type="button" className="link-btn" onClick={() => p.onDemo(t)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
