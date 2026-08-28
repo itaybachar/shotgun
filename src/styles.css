@@ -1143,6 +1143,12 @@ input[type='range'] {
   margin-top: 1px;
 }
 
+/* Legal but leaves a vehicle behind — louder than a footnote, quieter than blocked. */
+.station-warn.strand {
+  opacity: 1;
+  font-weight: 600;
+}
+
 /* ---------- sidebar ---------- */
 .side {
   position: sticky;

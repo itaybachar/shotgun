@@ -127,15 +127,25 @@ export default function OptionCard({
           {o.blockedReason}
         </span>
       ) : (
-        <span className="station-reason">{o.reason}</span>
+        <>
+          <span className="station-reason">{o.reason}</span>
+          {o.strandsReason && (
+            <span className="station-warn strand">
+              <Icon name="warn" size={13} />
+              {o.strandsReason}
+            </span>
+          )}
+        </>
       )}
 
-      {o.warnings.map((w, i) => (
-        <span className="station-warn" key={i}>
-          <Icon name="warn" size={13} />
-          {w}
-        </span>
-      ))}
+      {/* on a blocked option the footnotes are noise — the reason it can't happen is the point */}
+      {!o.blockedReason &&
+        o.warnings.map((w, i) => (
+          <span className="station-warn" key={i}>
+            <Icon name="warn" size={13} />
+            {w}
+          </span>
+        ))}
     </button>
   )
 }

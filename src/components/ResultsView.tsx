@@ -36,6 +36,18 @@ interface Props {
   tripTz: string | null
 }
 
+/**
+ * Options come pre-sorted by score, so the top one is the pick — unless the
+ * outbound choice made it impossible or left a car behind, in which case the
+ * BEST badge belongs on the best option that actually works.
+ */
+function recommendedId(options: TravelOption[]): string | undefined {
+  return (
+    options.find((o) => !o.blockedReason && !o.strandsReason)?.id ??
+    options.find((o) => !o.blockedReason)?.id
+  )
+}
+
 function selectedOption(
   dirRes: DirectionResult | undefined,
   m: Record<string, string>,
@@ -213,14 +225,14 @@ export default function ResultsView({
                   )}
 
                 <div className="line">
-                  {fp.options.map((o, oi) => (
+                  {fp.options.map((o) => (
                     <OptionCard
                       key={o.id}
                       option={o}
                       friendName={friend.name}
                       direction={dir}
                       selected={selMap[fp.friendId] === o.id}
-                      recommended={oi === 0}
+                      recommended={o.id === recommendedId(fp.options)}
                       onSelect={() => onSelect(dir, fp.friendId, o.id)}
                     />
                   ))}

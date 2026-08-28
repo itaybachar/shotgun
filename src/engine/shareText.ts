@@ -42,7 +42,11 @@ function outboundLines(
       const leave = plan.depart
       const reach = addMinutes(leave, -(opt.waitMin || 0))
       return [
-        `• ${ft(addMinutes(reach, -opt.friendMin))} — head to me: ${summary || `${fmtDur(opt.friendMin)} to ${point}`}`,
+        `• ${ft(addMinutes(reach, -opt.friendMin))} — head to me: ${
+          opt.bringsOwnCar
+            ? `${fmtDur(opt.friendMin)} drive to ${point}, park there for the trip`
+            : summary || `${fmtDur(opt.friendMin)} to ${point}`
+        }`,
         `• ${ft(leave)} — we pull out from ${point} together`,
       ]
     }
@@ -99,7 +103,9 @@ function returnLines(friend: Friend, opt: TravelOption, plan: CombinedPlan, tz: 
     case 'meet-driver':
       return [
         `• ${ft(plan.arrive)} — we get back to ${point}`,
-        `• ~${ft(addMinutes(plan.arrive, opt.friendMin + opt.waitMin))} — you're home (${summary || 'your own way from mine'})`,
+        `• ~${ft(addMinutes(plan.arrive, opt.friendMin + opt.waitMin))} — you're home (${
+          opt.bringsOwnCar ? 'your car is right there' : summary || 'your own way from mine'
+        })`,
       ]
     case 'meet-drive':
       return [`• ${ft(t)} — I drop you back at your car (${point})`]

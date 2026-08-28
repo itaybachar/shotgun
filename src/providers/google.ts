@@ -386,9 +386,38 @@ export class GoogleProvider implements RoutingProvider {
     }
   }
 
+  private tollCache = new Map<string, Promise<number | null>>()
+
   // Toll prices come from the Routes API (the classic Directions service never
   // returns them). Only used for toll math — routing/polylines stay on Directions.
+  // Memoised like route(): clicking between options revisits the same waypoint
+  // sets constantly, and each repeat would otherwise be a fresh billed request.
   async estimateTollsUSD(
+    origin: LatLng,
+    destination: LatLng,
+    waypoints: LatLng[],
+    departureTime?: Date,
+  ): Promise<number | null> {
+    const key = [
+      cacheKeyPoint(origin),
+      cacheKeyPoint(destination),
+      waypoints.map(cacheKeyPoint).join(';'),
+    ].join('|')
+    const hit = this.tollCache.get(key)
+    if (hit) return hit
+    const p = this.tollsImpl(origin, destination, waypoints, departureTime)
+    this.tollCache.set(key, p)
+    if (this.tollCache.size > 80) {
+      this.tollCache.delete(this.tollCache.keys().next().value as string)
+    }
+    // A failure is worth retrying; a null answer isn't cached against the user.
+    p.then((v) => {
+      if (v == null) this.tollCache.delete(key)
+    }).catch(() => this.tollCache.delete(key))
+    return p
+  }
+
+  private async tollsImpl(
     origin: LatLng,
     destination: LatLng,
     waypoints: LatLng[],

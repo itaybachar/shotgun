@@ -120,8 +120,19 @@ export interface TravelOption {
    * selectable, and never recommended.
    */
   blockedReason?: string
+  /**
+   * Set when this return option is perfectly possible but walks away from a
+   * vehicle the outbound leg parked somewhere. Selectable — just never the
+   * default.
+   */
+  strandsReason?: string
   /** How the rider reaches the meetup — drives the travel mode of their Maps link. */
   riderMode?: 'transit' | 'driving'
+  /**
+   * meet-driver: they arrive in their own car and it sits at the driver's place
+   * for the trip. Distinct from riderMode 'driving', which a cab shares.
+   */
+  bringsOwnCar?: boolean
   /** Direct options: extra tolls this detour adds vs the base route. */
   tollDeltaUSD?: number
   /** Relay options: who does the local pickup and what it costs them. */
