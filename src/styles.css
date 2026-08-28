@@ -1353,6 +1353,98 @@ input[type='range'] {
   padding-bottom: 2px;
 }
 
+/* =========================================================
+   CLOSED SIGN — the day's budget is spent
+   ========================================================= */
+.closed {
+  padding: 48px 0 20px;
+  display: flex;
+  justify-content: center;
+}
+
+.closed-sign {
+  width: min(560px, 100%);
+  border: 2px solid var(--amber);
+  border-top-width: 8px;
+  background: var(--ground-2);
+  padding: 34px 30px 26px;
+  text-align: center;
+}
+
+.closed-lead {
+  font-family: var(--f-mark);
+  font-weight: 800;
+  font-size: clamp(1.3rem, 4.4vw, 1.9rem);
+  color: var(--amber);
+  letter-spacing: var(--mark-track);
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.closed-body {
+  color: var(--muted);
+  font-size: 0.95rem;
+  max-width: 46ch;
+  margin: 14px auto 0;
+  line-height: 1.5;
+}
+
+.closed-clock {
+  margin: 26px 0 6px;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  padding: 16px 0;
+}
+
+.closed-lab {
+  font-family: var(--f-dot);
+  font-size: 0.52rem;
+  color: var(--faint);
+}
+
+.closed-count {
+  font-family: var(--f-led);
+  font-size: 3.2rem;
+  line-height: 0.95;
+  color: var(--amber);
+  font-variant-numeric: tabular-nums;
+  text-shadow: var(--mark-glow);
+}
+
+.closed-sub {
+  font-size: 0.82rem;
+  color: var(--faint);
+}
+
+.closed-actions {
+  margin-top: 22px;
+}
+
+.closed-alts {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.closed-fine {
+  margin-top: 18px;
+  font-size: 0.78rem;
+  color: var(--faint);
+}
+
+/* in NEON the tube goes dark — the design's own vocabulary */
+:root[data-skin='neon'] .closed .closed-lead {
+  color: var(--faint);
+  text-shadow: none;
+}
+
+:root[data-skin='neon'] .closed-sign {
+  border-color: var(--gravel, var(--rule));
+  border-top-color: var(--amber);
+}
+
 /* ---------- dialog ---------- */
 .dialog-overlay {
   position: fixed;

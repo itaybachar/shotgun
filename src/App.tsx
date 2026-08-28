@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CombinedPlan, CostSettings, Direction, Friend, Place } from './types'
 import type { RoutingProvider } from './providers/RoutingProvider'
-import { GoogleProvider, googleAuthFailed } from './providers/google'
+import {
+  GoogleProvider,
+  googleAuthFailed,
+  googleQuotaExhausted,
+  resetGoogleQuotaFlag,
+} from './providers/google'
+import { clearExhausted, exhaustedUntil, markExhausted } from './quota'
+import ClosedSign from './components/ClosedSign'
 import { MockProvider } from './providers/mock'
 import {
   buildCombined,
@@ -87,9 +94,13 @@ export default function App() {
       return ''
     }
   })
+  // Set when the day's Google budget is spent; the user can opt into estimates.
+  const [exhausted, setExhausted] = useState<Date | null>(exhaustedUntil)
+  const [forceMock, setForceMock] = useState(false)
+
   const provider = useMemo<RoutingProvider>(
-    () => (apiKey ? new GoogleProvider(apiKey) : new MockProvider()),
-    [apiKey],
+    () => (apiKey && !forceMock ? new GoogleProvider(apiKey) : new MockProvider()),
+    [apiKey, forceMock],
   )
 
   const [settings, setSettingsState] = useState<CostSettings>(loadSettings)
@@ -306,6 +317,12 @@ export default function App() {
       setLinkLoaded(false)
     } catch (e) {
       const msg = (e as Error).message
+      // A spent budget is not an error the user can act on — show the sign.
+      if (googleQuotaExhausted() && !googleAuthFailed()) {
+        markExhausted()
+        setExhausted(exhaustedUntil())
+        return
+      }
       setError(
         googleAuthFailed() && !msg.includes('glovebox')
           ? `${msg} — Google rejected your API key. Open the glovebox to double-check it.`
@@ -425,6 +442,23 @@ export default function App() {
         </div>
       )}
 
+      {/* keyless visitors are already on estimates — quota can't apply to them */}
+      {exhausted && apiKey && !forceMock ? (
+        <ClosedSign
+          until={exhausted}
+          onDemoMode={() => {
+            setForceMock(true)
+            setError(null)
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onRetry={() => {
+            clearExhausted()
+            resetGoogleQuotaFlag()
+            setExhausted(null)
+          }}
+        />
+      ) : (
+        <>
       <TripForm
         provider={provider}
         origin={origin}
@@ -464,6 +498,8 @@ export default function App() {
           buildTripLink={buildTripLink}
           tripTz={tripTz}
         />
+      )}
+        </>
       )}
 
       {busy && (

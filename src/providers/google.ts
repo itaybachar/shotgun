@@ -11,10 +11,36 @@ let authFailed = false
 let tollsUnavailable = false
 let tollsError: string | null = null
 let timeZoneUnavailable = false
+let quotaExhausted = false
 
 /** True while Time Zone API lookups are failing (usually: API not enabled on the key). */
 export function googleTimeZoneUnavailable(): boolean {
   return timeZoneUnavailable
+}
+
+/**
+ * True once Google refuses a call for quota reasons. Note OVER_QUERY_LIMIT
+ * covers both the per-minute rate limit and the daily cap and the client can't
+ * tell them apart — so the UI offers a retry rather than asserting "tomorrow".
+ */
+export function googleQuotaExhausted(): boolean {
+  return quotaExhausted
+}
+
+export function resetGoogleQuotaFlag(): void {
+  quotaExhausted = false
+}
+
+/** Does this failure look like a spent budget rather than a broken key? */
+function isQuotaSignal(text: string, status?: number): boolean {
+  const t = text.toUpperCase()
+  return (
+    status === 429 ||
+    t.includes('OVER_QUERY_LIMIT') ||
+    t.includes('RESOURCE_EXHAUSTED') ||
+    t.includes('QUOTA') ||
+    t.includes('RATE_LIMIT')
+  )
 }
 
 /** True once Google rejects the key (billing off, key restricted, etc.). */
@@ -71,7 +97,7 @@ function rejectOnAuthFailure<T>(p: Promise<T>): Promise<T> {
       if (authFailed) {
         clearInterval(iv)
         reject(
-          new Error('Google rejected this API key — open the glovebox (⚙) and re-paste it.'),
+          new Error('Google rejected this API key — open the glovebox and re-paste it.'),
         )
       }
     }, 400)
@@ -131,7 +157,7 @@ export class GoogleProvider implements RoutingProvider {
   async ready(): Promise<void> {
     await loadScript(this.apiKey)
     if (authFailed) {
-      throw new Error('Google rejected this API key — open the glovebox (⚙) and re-paste it.')
+      throw new Error('Google rejected this API key — open the glovebox and re-paste it.')
     }
   }
 
@@ -287,6 +313,8 @@ export class GoogleProvider implements RoutingProvider {
         await sleep(1200 * (attempt + 1))
         return this.routeWithRetry(request, attempt + 1)
       }
+      // still limited after backoff: the day's budget, most likely
+      if (isQuotaSignal(tag)) quotaExhausted = true
       throw new Error(`Directions request failed: ${tag.trim()}`)
     }
   }
@@ -307,13 +335,20 @@ export class GoogleProvider implements RoutingProvider {
   private async matrixImpl(origin: LatLng, destinations: LatLng[]): Promise<MatrixEntry[]> {
     await this.ready()
     this.matrixSvc ??= new google.maps.DistanceMatrixService()
-    const res = await rejectOnAuthFailure(
-      this.matrixSvc.getDistanceMatrix({
-        origins: [origin],
-        destinations,
-        travelMode: google.maps.TravelMode.DRIVING,
-      }),
-    )
+    let res: google.maps.DistanceMatrixResponse
+    try {
+      res = await rejectOnAuthFailure(
+        this.matrixSvc.getDistanceMatrix({
+          origins: [origin],
+          destinations,
+          travelMode: google.maps.TravelMode.DRIVING,
+        }),
+      )
+    } catch (e) {
+      const err = e as { code?: string; message?: string }
+      if (isQuotaSignal(`${err.code ?? ''} ${err.message ?? e}`)) quotaExhausted = true
+      throw e
+    }
     return res.rows[0].elements.map((el) =>
       el.status === 'OK'
         ? {
@@ -388,6 +423,7 @@ export class GoogleProvider implements RoutingProvider {
         } catch {
           // keep the status code
         }
+        if (isQuotaSignal(detail, res.status)) quotaExhausted = true
         tollsUnavailable = true
         tollsError = detail
         return null
@@ -432,6 +468,7 @@ export class GoogleProvider implements RoutingProvider {
         const res = await fetch(`https://maps.googleapis.com/maps/api/timezone/json?${params}`)
         const data = (await res.json()) as { status?: string; timeZoneId?: string }
         if (data.status !== 'OK' || !data.timeZoneId) {
+          if (isQuotaSignal(data.status ?? '', res.status)) quotaExhausted = true
           timeZoneUnavailable = true
           return null
         }

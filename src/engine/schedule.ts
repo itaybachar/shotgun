@@ -9,7 +9,7 @@ export function minutesBetween(a: Date, b: Date): number {
 }
 
 /** Offset (minutes east of UTC) that `tz` was at the given instant. */
-function tzOffsetMin(instant: number, tz: string): number {
+export function tzOffsetMin(instant: number, tz: string): number {
   const p = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
     year: 'numeric',
