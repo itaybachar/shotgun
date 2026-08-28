@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react'
+﻿import { useState, type ChangeEvent } from 'react'
 import type { CostSettings } from '../types'
 
 interface Props {
@@ -33,13 +33,14 @@ export default function SettingsDialog({
     <div className="dialog-overlay" onClick={onClose}>
       <div className="dialog" onClick={(e) => e.stopPropagation()}>
         <h2>Glovebox</h2>
+        {/* section headings are weight, not letter-spaced mono eyebrows */}
         <p className="hint">
           Keys, costs, and knobs. Everything stays in your browser. Cost & weighting changes
           apply the next time you plan.
         </p>
 
         <div className="dialog-section">
-          <div className="card-title">Route data</div>
+          <h3>Route data</h3>
           <div className="field">
             <label>Google Maps API key</label>
             <input
@@ -52,19 +53,19 @@ export default function SettingsDialog({
           <p className="hint" style={{ marginTop: 8 }}>
             No key = demo mode with rough estimates. To go live, create a key in Google Cloud with
             the <b>Maps JavaScript API</b>, <b>Places API (New)</b>, <b>Directions API</b>, and{' '}
-            <b>Distance Matrix API</b> enabled — step-by-step guide in the README. Saving reloads
-            the page.
+            <b>Distance Matrix API</b>, <b>Routes API</b> and <b>Time Zone API</b> enabled —
+            step-by-step guide in the README. Saving reloads the page.
           </p>
           {authFailed && (
             <p className="auth-error">
-              Google rejected this key. Check that billing is on, the four APIs are enabled, and
-              key restrictions allow localhost.
+              Google rejected this key. Check that billing is on, the APIs are enabled, and key
+              restrictions allow localhost.
             </p>
           )}
         </div>
 
         <div className="dialog-section">
-          <div className="card-title">Whose time counts</div>
+          <h3>Whose time counts</h3>
           <div className="field">
             <label>
               1 minute of your drive = {settings.driverWeight.toFixed(1)} rider-minutes
@@ -87,7 +88,7 @@ export default function SettingsDialog({
         </div>
 
         <div className="dialog-section">
-          <div className="card-title">Gas & tolls split</div>
+          <h3>Gas & tolls split</h3>
           <div className="grid-3">
             <div className="field">
               <label>Car MPG</label>
@@ -121,7 +122,7 @@ export default function SettingsDialog({
         </div>
 
         <div className="dialog-section">
-          <div className="card-title">Cab fare estimate</div>
+          <h3>Cab fare estimate</h3>
           <div className="grid-3">
             <div className="field">
               <label>Base $</label>

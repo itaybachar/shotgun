@@ -4,16 +4,16 @@ import { friendColor } from './FriendEditor'
 
 // Night-drive map styling to match the app chrome.
 const NIGHT_STYLE: google.maps.MapTypeStyle[] = [
-  { elementType: 'geometry', stylers: [{ color: '#1a1713' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#8a7f6d' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#131110' }] },
+  { elementType: 'geometry', stylers: [{ color: '#15171b' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#8b8577' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#0b0c0e' }] },
   { featureType: 'poi', stylers: [{ visibility: 'off' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#2a251f' }] },
-  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#3a3128' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#23272e' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#33383f' }] },
   { featureType: 'road', elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
-  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#22303f' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0e1420' }] },
-  { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#3a332b' }] },
+  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#1e2a33' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0a0f16' }] },
+  { featureType: 'administrative', elementType: 'geometry.stroke', stylers: [{ color: '#2a2e35' }] },
 ]
 
 interface Props {
@@ -99,8 +99,8 @@ export default function MapView({ plan, driverFrom, driverTo, friends, selectedO
       add(marker(o.meetingPoint.location, f.name.charAt(0).toUpperCase() || '?', color))
     })
 
-    add(marker(driverFrom.location, 'GO', '#f5b942'))
-    add(marker(driverTo.location, '★', '#f4eee1'))
+    add(marker(driverFrom.location, 'GO', '#ffb020'))
+    add(marker(driverTo.location, 'END', '#ece7dc'))
     map.fitBounds(bounds, 40)
   }, [plan, driverFrom, driverTo, friends, selectedOptions])
 

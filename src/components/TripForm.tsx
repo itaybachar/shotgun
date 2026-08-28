@@ -2,6 +2,7 @@ import type { Friend, Place } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
 import { DEMO_TRIPS, type DemoTrip } from '../demo'
 import { tzAbbrev } from '../engine/schedule'
+import Icon from './Icons'
 import PlaceInput from './PlaceInput'
 import FriendEditor from './FriendEditor'
 
@@ -36,8 +37,11 @@ interface Props {
 export default function TripForm(p: Props) {
   return (
     <div>
-      <section className="card fade-up">
-        <div className="card-title">The run</div>
+      <section className="section">
+        <div className="section-head">
+          <h2>The run</h2>
+          <span className="hint">where you start, where everyone's headed</span>
+        </div>
         <div className="grid-2">
           <PlaceInput
             label="You start from"
@@ -86,18 +90,21 @@ export default function TripForm(p: Props) {
           </div>
         </div>
         <p className={`tz-note ${p.tripTz ? '' : 'warn'}`}>
+          <Icon name={p.tripTz || !p.destination ? 'clock' : 'warn'} size={14} />
           {p.tripTz ? (
-            <>
-              🕐 times in <b>{p.tripTz.replace('_', ' ')}</b> ({tzAbbrev(p.tripTz, new Date())}) —
+            <span>
+              times in <b>{p.tripTz.replace('_', ' ')}</b> ({tzAbbrev(p.tripTz, new Date())}) —
               local time at the destination
-            </>
+            </span>
           ) : p.destination ? (
-            <>
-              ⚠ times in your device zone (<b>{p.deviceTz.replace('_', ' ')}</b>) — enable the
-              Time Zone API on your key for destination-local times
-            </>
+            <span>
+              times in your device zone (<b>{p.deviceTz.replace('_', ' ')}</b>)
+              {p.provider.id === 'google'
+                ? ' — add the Time Zone API to your key for destination-local times'
+                : ' — demo mode can’t look up the destination’s clock'}
+            </span>
           ) : (
-            <>🕐 pick a destination and times will follow its local clock</>
+            <span>pick a destination and times will follow its local clock</span>
           )}
         </p>
         {p.roundTrip && (
@@ -119,13 +126,16 @@ export default function TripForm(p: Props) {
         )}
       </section>
 
-      <section className="card fade-up" style={{ animationDelay: '0.08s' }}>
-        <div className="card-title">The crew</div>
+      <section className="section">
+        <div className="section-head">
+          <h2>The crew</h2>
+          <span className="hint">up to three riders</span>
+        </div>
         <FriendEditor friends={p.friends} onChange={p.setFriends} provider={p.provider} />
       </section>
 
       <button type="button" className="btn-primary" disabled={p.busy} onClick={p.onSubmit}>
-        {p.busy ? 'PLANNING…' : 'CALL SHOTGUN — PLAN IT'}
+        {p.busy ? 'PLANNING…' : 'CALL SHOTGUN'}
       </button>
       {p.error && <div className="error-strip">{p.error}</div>}
       <div className="form-foot">

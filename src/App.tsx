@@ -17,6 +17,8 @@ import TripForm from './components/TripForm'
 import ResultsView from './components/ResultsView'
 import SettingsDialog from './components/SettingsDialog'
 import { makeFriend } from './components/FriendEditor'
+import Icon, { IconSprite } from './components/Icons'
+import { loadSkin, saveSkin, type Skin } from './skin'
 
 const KEY_STORAGE = 'shotgun.gmaps-key'
 const COSTS_STORAGE = 'shotgun.costs'
@@ -110,6 +112,17 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [combinedBusy, setCombinedBusy] = useState(false)
   const [linkLoaded, setLinkLoaded] = useState(false)
+  const [skin, setSkinState] = useState<Skin>(loadSkin)
+
+  useEffect(() => {
+    document.documentElement.dataset.skin = skin
+  }, [skin])
+
+  function setSkin(next: Skin) {
+    setSkinState(next)
+    saveSkin(next)
+  }
+
   // Trip times mean local time at the destination, not on this device.
   const [tripTz, setTripTz] = useState<string | null>(null)
   const seqRef = useRef(0)
@@ -295,7 +308,7 @@ export default function App() {
       const msg = (e as Error).message
       setError(
         googleAuthFailed() && !msg.includes('glovebox')
-          ? `${msg} — Google rejected your API key. Open the glovebox (⚙) to double-check it.`
+          ? `${msg} — Google rejected your API key. Open the glovebox to double-check it.`
           : msg,
       )
     } finally {
@@ -348,14 +361,33 @@ export default function App() {
 
   return (
     <div className="shell">
+      <IconSprite />
       <header className="masthead">
         <h1 className="wordmark">
-          SHOTGUN
+          SHOT<span>GUN</span>
           <small>everyone rides smarter</small>
         </h1>
         <div className="masthead-side">
+          <div className="skin-switch" role="group" aria-label="Sign finish">
+            <button
+              type="button"
+              className={skin === 'plate' ? 'on' : ''}
+              aria-pressed={skin === 'plate'}
+              onClick={() => setSkin('plate')}
+            >
+              PLATE
+            </button>
+            <button
+              type="button"
+              className={skin === 'neon' ? 'on' : ''}
+              aria-pressed={skin === 'neon'}
+              onClick={() => setSkin('neon')}
+            >
+              NEON
+            </button>
+          </div>
           <span className={`provider-chip ${provider.id === 'google' ? 'live' : ''}`}>
-            {provider.id === 'google' ? '● live maps' : '○ demo data'}
+            {provider.id === 'google' ? 'LIVE MAPS' : 'DEMO DATA'}
           </span>
           <button
             type="button"
@@ -363,32 +395,33 @@ export default function App() {
             aria-label="Open settings"
             onClick={() => setSettingsOpen(true)}
           >
-            ⚙
+            <Icon name="gear" size={19} />
           </button>
         </div>
       </header>
-      <div className="roadline" />
 
       {linkLoaded && (
-        <div className="demo-banner" role="status">
+        <div className="notice" role="status">
+          <Icon name="link" size={17} />
           <span>
-            🔗 <b>Trip loaded from a link.</b> Review the crew, then hit CALL SHOTGUN to plan it.
+            <b>Trip loaded from a link.</b> Review the crew, then hit CALL SHOTGUN to plan it.{' '}
+            <button type="button" onClick={() => setLinkLoaded(false)}>
+              dismiss
+            </button>
           </span>
-          <button type="button" onClick={() => setLinkLoaded(false)}>
-            dismiss
-          </button>
         </div>
       )}
 
       {provider.id === 'mock' && (
-        <div className="demo-banner">
+        <div className="notice">
+          <Icon name="warn" size={17} />
           <span>
             <b>Demo mode.</b> Routes and transit times are rough estimates over a small NYC/NJ
-            gazetteer.
+            gazetteer.{' '}
+            <button type="button" onClick={() => setSettingsOpen(true)}>
+              Add a Google Maps key for real routes
+            </button>
           </span>
-          <button type="button" onClick={() => setSettingsOpen(true)}>
-            Add a Google Maps key for real routes →
-          </button>
         </div>
       )}
 
@@ -435,10 +468,8 @@ export default function App() {
 
       {busy && (
         <div className="loading-overlay">
-          <div className="loading-road">
-            <span className="loading-car">🚗</span>
-          </div>
-          <div className="loading-msg">{busy}</div>
+          <div className="loading-road" />
+          <div className="loading-msg">{busy.toUpperCase()}</div>
         </div>
       )}
 

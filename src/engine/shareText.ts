@@ -164,6 +164,52 @@ export function friendShareText(a: FriendShareArgs): string {
   return L.join('\n')
 }
 
+/** Same content as the share text, shaped for the printed stub. */
+export function stubFromPlan(a: FriendShareArgs): import('../components/RiderStub').RiderStubData {
+  const tz = a.tz
+  const strip = (s: string) => s.replace(/^[•~]\s*/, '')
+  const split = (lines: string[]) =>
+    lines.map((l) => {
+      const m = /^•\s*(~?[\d:]+\s*[AP]M)\s*—\s*(.*)$/.exec(l)
+      return m ? { time: m[1], text: m[2] } : { time: '', text: strip(l) }
+    })
+
+  return {
+    riderName: a.friend.name,
+    serial: `NO ${String(Math.abs(hashish(a.friend.id)) % 10000).padStart(4, '0')}`,
+    dateLabel: a.outPlan ? dateLabel(a.outPlan.arrive, tz).toUpperCase() : '',
+    from: a.friend.place?.name ?? '—',
+    to: a.destination.name,
+    out:
+      a.outPlan && a.outOption
+        ? [
+            ...split(outboundLines(a.friend, a.outOption, a.outPlan, tz)),
+            ...(a.outOption.kind !== 'full-transit'
+              ? [{ time: fmtTime(a.outPlan.arrive, tz), text: `arrive · ${a.destination.name}` }]
+              : []),
+          ]
+        : [],
+    home:
+      a.retPlan && a.retOption
+        ? split(returnLines(a.friend, a.retOption, a.retPlan, tz))
+        : undefined,
+    share:
+      a.outPlan &&
+      a.outOption &&
+      a.outOption.kind !== 'full-transit' &&
+      a.outOption.kind !== 'relay'
+        ? fmtUSD(a.outPlan.costPerPersonUSD)
+        : undefined,
+    navUrl: a.riderUrl ?? null,
+  }
+}
+
+function hashish(s: string): number {
+  let h = 0
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
+  return h
+}
+
 export function fullPlanText(
   destination: Place,
   outPlan?: CombinedPlan,

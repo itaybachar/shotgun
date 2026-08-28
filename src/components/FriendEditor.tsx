@@ -1,8 +1,9 @@
 import type { Friend } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
 import PlaceInput from './PlaceInput'
+import Icon, { type IconName } from './Icons'
 
-export const FRIEND_COLORS = ['#7fb3e3', '#e39ec1', '#58b183']
+export const FRIEND_COLORS = ['#6fb2ef', '#ff5c7a', '#35d0a5']
 
 export function friendColor(index: number): string {
   return FRIEND_COLORS[index % FRIEND_COLORS.length]
@@ -18,10 +19,10 @@ export function makeFriend(name: string): Friend {
   }
 }
 
-const MODE_LABELS: { key: keyof Friend['modes']; label: string }[] = [
-  { key: 'drive', label: '🚙 can drive' },
-  { key: 'transit', label: '🚌 transit ok' },
-  { key: 'taxi', label: '🚕 taxi ok' },
+const MODE_LABELS: { key: keyof Friend['modes']; label: string; icon: IconName }[] = [
+  { key: 'drive', label: 'can drive', icon: 'car' },
+  { key: 'transit', label: 'transit ok', icon: 'bus' },
+  { key: 'taxi', label: 'taxi ok', icon: 'cab' },
 ]
 
 interface Props {
@@ -37,9 +38,9 @@ export default function FriendEditor({ friends, onChange, provider }: Props) {
   return (
     <div>
       {friends.map((f, i) => (
-        <div className="friend-card" key={f.id}>
+        <div className="friend-block" key={f.id}>
           <div className="friend-head">
-            <span className="friend-dot" style={{ background: friendColor(i) }} />
+            <span className="friend-bar" style={{ background: friendColor(i) }} />
             <input
               type="text"
               value={f.name}
@@ -53,10 +54,11 @@ export default function FriendEditor({ friends, onChange, provider }: Props) {
                 aria-label={`Remove ${f.name}`}
                 onClick={() => onChange(friends.filter((x) => x.id !== f.id))}
               >
-                ✕
+                <Icon name="close" size={17} />
               </button>
             )}
           </div>
+
           <PlaceInput
             label="Starting from"
             placeholder="Where do they start?"
@@ -64,12 +66,14 @@ export default function FriendEditor({ friends, onChange, provider }: Props) {
             onChange={(place) => update(f.id, { place })}
             provider={provider}
           />
+
           <div className="mode-pills">
-            {MODE_LABELS.map(({ key, label }) => (
+            {MODE_LABELS.map(({ key, label, icon }) => (
               <span
                 key={key}
                 role="checkbox"
                 aria-checked={f.modes[key]}
+                aria-label={label}
                 tabIndex={0}
                 className={`mode-pill ${f.modes[key] ? 'on' : ''}`}
                 onClick={() => update(f.id, { modes: { ...f.modes, [key]: !f.modes[key] } })}
@@ -80,20 +84,24 @@ export default function FriendEditor({ friends, onChange, provider }: Props) {
                   }
                 }}
               >
+                <Icon name={icon} size={15} />
                 {label}
               </span>
             ))}
           </div>
+
           {f.relay ? (
             <div className="relay-box">
-              <div className="friend-head" style={{ marginBottom: 8 }}>
-                <span>🤝</span>
+              <div className="friend-head">
+                <Icon name="relay" size={17} />
                 <input
                   type="text"
                   value={f.relay.name}
                   placeholder="Relay driver's name"
                   onChange={(e) =>
-                    update(f.id, { relay: { ...(f.relay as NonNullable<Friend['relay']>), name: e.target.value } })
+                    update(f.id, {
+                      relay: { ...(f.relay as NonNullable<Friend['relay']>), name: e.target.value },
+                    })
                   }
                 />
                 <button
@@ -102,7 +110,7 @@ export default function FriendEditor({ friends, onChange, provider }: Props) {
                   aria-label="Remove relay driver"
                   onClick={() => update(f.id, { relay: undefined })}
                 >
-                  ✕
+                  <Icon name="close" size={17} />
                 </button>
               </div>
               <PlaceInput
@@ -110,7 +118,9 @@ export default function FriendEditor({ friends, onChange, provider }: Props) {
                 placeholder="Their place, nearer the venue…"
                 value={f.relay.place}
                 onChange={(place) =>
-                  update(f.id, { relay: { ...(f.relay as NonNullable<Friend['relay']>), place } })
+                  update(f.id, {
+                    relay: { ...(f.relay as NonNullable<Friend['relay']>), place },
+                  })
                 }
                 provider={provider}
               />
@@ -119,22 +129,23 @@ export default function FriendEditor({ friends, onChange, provider }: Props) {
             <button
               type="button"
               className="link-btn"
-              style={{ marginTop: 10, padding: 0 }}
               onClick={() => update(f.id, { relay: { name: 'Relay', place: null } })}
             >
-              🤝 add a relay driver — another attendee who could grab {f.name || 'them'} near the
-              venue
+              <Icon name="relay" size={15} />
+              add a relay driver — someone who could grab {f.name || 'them'} near the venue
             </button>
           )}
         </div>
       ))}
+
       {friends.length < 3 && (
         <button
           type="button"
           className="add-friend"
           onClick={() => onChange([...friends, makeFriend(`Friend ${friends.length + 1}`)])}
         >
-          + call another rider
+          <Icon name="plus" size={16} />
+          call another rider
         </button>
       )}
     </div>

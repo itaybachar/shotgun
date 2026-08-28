@@ -24,25 +24,18 @@ export default function SchematicView({ originName, destName, friends, selectedO
 
   return (
     <svg className="schematic" viewBox="0 0 600 132" role="img" aria-label="Route schematic">
-      <rect x="24" y="52" width="552" height="28" rx="14" fill="#26211c" stroke="#3b332c" />
-      <line
-        x1="44"
-        y1="66"
-        x2="556"
-        y2="66"
-        stroke="#f5b942"
-        strokeWidth="2.5"
-        strokeDasharray="14 12"
-        opacity="0.6"
-      />
-      <circle cx="44" cy="66" r="9" fill="#f5b942" stroke="#131110" strokeWidth="2" />
-      <text x="44" y="106" textAnchor="start" fill="#a99c89" fontSize="11" fontFamily="Overpass Mono">
+      <rect x="24" y="56" width="552" height="20" fill="#23272e" />
+      <line x1="44" y1="66" x2="556" y2="66" stroke="#ffb020" strokeWidth="7" />
+      <circle cx="44" cy="66" r="9" fill="#0b0c0e" stroke="#ffb020" strokeWidth="5" />
+      <text x="44" y="104" textAnchor="start" fill="#8b8577" fontSize="11" fontFamily="Overpass">
         {originName}
       </text>
-      <text x="556" y="40" textAnchor="end" fontSize="15">
-        🏁
-      </text>
-      <text x="556" y="106" textAnchor="end" fill="#a99c89" fontSize="11" fontFamily="Overpass Mono">
+      {/* destination: a drawn flag, not an emoji */}
+      <g stroke="#ece7dc" strokeWidth="1.7" fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M556 78V44" />
+        <path d="M556 46h13l-3 4.2 3 4.2h-13" />
+      </g>
+      <text x="556" y="104" textAnchor="end" fill="#8b8577" fontSize="11" fontFamily="Overpass">
         {destName}
       </text>
       {pins.map((p) => (

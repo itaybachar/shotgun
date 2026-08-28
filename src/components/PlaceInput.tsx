@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Place } from '../types'
 import type { PlaceSuggestion, RoutingProvider } from '../providers/RoutingProvider'
+import Icon from './Icons'
 
 interface Props {
   label: string
@@ -112,7 +113,7 @@ export default function PlaceInput({ label, placeholder, value, onChange, provid
             onChange(null)
           }}
         >
-          ✕
+          <Icon name="close" size={16} />
         </button>
       )}
       {open && (

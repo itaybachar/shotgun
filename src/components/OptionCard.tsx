@@ -1,35 +1,22 @@
 import type { Direction, TravelOption } from '../types'
 import { fmtDur, fmtUSD } from '../engine/schedule'
+import Icon, { vehicleIcon, type IconName } from './Icons'
 
-const KIND_ICON: Record<TravelOption['kind'], string> = {
-  direct: '🚗',
-  'meet-driver': '🏠',
-  'meet-drive': '🅿️',
-  'meet-transit': '🚌',
-  'meet-taxi': '🚕',
-  'full-transit': '🚆',
-  relay: '🤝',
-}
-
-const VEHICLE_ICON: Record<string, string> = {
-  BUS: '🚌',
-  INTERCITY_BUS: '🚌',
-  TROLLEYBUS: '🚌',
-  SUBWAY: '🚇',
-  METRO_RAIL: '🚇',
-  TRAM: '🚊',
-  COMMUTER_TRAIN: '🚆',
-  HEAVY_RAIL: '🚆',
-  RAIL: '🚆',
-  HIGH_SPEED_TRAIN: '🚄',
-  FERRY: '⛴️',
+const KIND_ICON: Record<TravelOption['kind'], IconName> = {
+  direct: 'car',
+  'meet-driver': 'home',
+  'meet-drive': 'park',
+  'meet-transit': 'bus',
+  'meet-taxi': 'cab',
+  'full-transit': 'train',
+  relay: 'relay',
 }
 
 const COST_LABEL: Partial<Record<TravelOption['kind'], string>> = {
-  'meet-drive': 'their gas',
-  'meet-taxi': 'cab',
-  'meet-driver': 'their trip',
-  direct: 'tolls',
+  'meet-drive': 'THEIR FUEL',
+  'meet-taxi': 'CAB',
+  'meet-driver': 'THEIR TRIP',
+  direct: 'TOLLS',
 }
 
 interface Props {
@@ -41,80 +28,93 @@ interface Props {
   onSelect: () => void
 }
 
+/** One option, drawn as a station hanging off the route line. */
 export default function OptionCard({
-  option,
+  option: o,
   friendName,
   direction,
   selected,
   recommended,
   onSelect,
 }: Props) {
-  const o = option
   return (
     <button
       type="button"
-      className={`opt opt--${o.kind} ${selected ? 'selected' : ''}`}
+      className={`station station--${o.kind} ${selected ? 'selected' : ''}`}
       onClick={onSelect}
       aria-pressed={selected}
     >
-      <div className="opt-top">
-        <span className="opt-icon">{KIND_ICON[o.kind]}</span>
-        <span className="opt-title">{o.title}</span>
-        {o.meetingPoint && o.kind !== 'direct' && (
-          <span className="opt-place" title={o.meetingPoint.address}>
-            📍 {o.meetingPoint.name}
-          </span>
-        )}
-        {recommended && <span className="best-badge">BEST</span>}
-      </div>
-      {o.meetingPoint?.address && o.kind !== 'direct' && (
-        <div className="opt-address">{o.meetingPoint.address}</div>
+      <span className="station-name">
+        <Icon name={KIND_ICON[o.kind]} size={19} />
+        {o.title}
+        {selected && <span className="pick-tag">PICKED</span>}
+        {recommended && !selected && <span className="best-tag">BEST</span>}
+      </span>
+
+      {o.meetingPoint && o.kind !== 'direct' && (
+        <span className="station-where">
+          <Icon name="pin" size={14} />
+          {/* don't echo the name when the address already opens with it */}
+          {o.meetingPoint.address?.startsWith(o.meetingPoint.name)
+            ? o.meetingPoint.address
+            : o.meetingPoint.name +
+              (o.meetingPoint.address ? ` · ${o.meetingPoint.address}` : '')}
+        </span>
       )}
-      <div className="opt-stats">
-        <span className="stat">
-          YOU <b>+{fmtDur(o.driverAddedMin)}</b>
+
+      <span className="figs">
+        <span className={`fig ${o.driverAddedMin === 0 ? 'zero' : ''}`}>
+          YOU +{fmtDur(o.driverAddedMin).toUpperCase()}
         </span>
         {o.relayName != null && o.relayAddedMin != null && (
-          <span className="stat">
-            {o.relayName.toUpperCase()} <b>+{fmtDur(o.relayAddedMin)}</b>
+          <span className="fig">
+            {o.relayName.toUpperCase()} +{fmtDur(o.relayAddedMin).toUpperCase()}
           </span>
         )}
-        <span className="stat">
-          {friendName.toUpperCase()} <b>{o.friendMin === 0 ? 'NO EFFORT' : fmtDur(o.friendMin)}</b>
+        <span className="fig">
+          {friendName.toUpperCase()}{' '}
+          {o.friendMin === 0 ? 'NOTHING' : fmtDur(o.friendMin).toUpperCase()}
         </span>
-        {o.waitMin >= 5 && <span className="stat wait">WAIT ~{fmtDur(o.waitMin)}</span>}
+        {o.waitMin >= 5 && <span className="fig wait">WAIT {fmtDur(o.waitMin).toUpperCase()}</span>}
         {o.costUSD != null && o.costUSD > 0 && (
-          <span className="stat cost">
-            ≈ <b>{fmtUSD(o.costUSD)}</b> {COST_LABEL[o.kind] ?? 'cost'}
+          <span className="fig cost">
+            {fmtUSD(o.costUSD)} {COST_LABEL[o.kind] ?? 'COST'}
           </span>
         )}
         {o.doorToShowMin != null && o.doorToShowMin > 0 && (
-          <span className="stat">
-            {direction === 'outbound' ? 'DOOR→SHOW' : 'SHOW→HOME'} {fmtDur(o.doorToShowMin)}
+          <span className="fig soft">
+            {direction === 'outbound' ? 'DOOR–SHOW' : 'SHOW–HOME'}{' '}
+            {fmtDur(o.doorToShowMin).toUpperCase()}
           </span>
         )}
-      </div>
+      </span>
+
       {o.transitSteps && o.transitSteps.length > 0 && (
-        <div className="transit-line">
+        <span className="legs">
           {o.transitSteps.map((s, i) =>
             s.kind === 'transit' ? (
-              <span className="line-badge" key={i}>
-                {VEHICLE_ICON[s.vehicle ?? ''] ?? '🚌'} {s.lineName}
+              <span className="leg" key={i}>
+                <Icon name={vehicleIcon(s.vehicle)} size={14} />
+                {s.lineName}
                 {s.arriveStop ? ` → ${s.arriveStop}` : ''}
               </span>
             ) : (
-              <span className="walk-badge" key={i}>
-                🚶 {Math.round(s.durationMin)}m
+              <span className="leg-walk" key={i}>
+                <Icon name="walk" size={13} />
+                {Math.round(s.durationMin)}m
               </span>
             ),
           )}
-        </div>
+        </span>
       )}
-      <p className="opt-reason">{o.reason}</p>
+
+      <span className="station-reason">{o.reason}</span>
+
       {o.warnings.map((w, i) => (
-        <p className="opt-warning" key={i}>
-          ⚠ {w}
-        </p>
+        <span className="station-warn" key={i}>
+          <Icon name="warn" size={13} />
+          {w}
+        </span>
       ))}
     </button>
   )

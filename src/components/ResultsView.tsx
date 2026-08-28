@@ -1,16 +1,27 @@
 import type { CombinedPlan, Direction, TravelOption } from '../types'
 import type { DirectionInput, DirectionResult } from '../engine/optimizer'
 import type { PlanBundle, Selections } from '../planBundle'
-import { fmtDayTime, fmtDur, fmtMiles, fmtUSD, tzAbbrev } from '../engine/schedule'
-import { friendShareText, fullPlanText } from '../engine/shareText'
+import { fmtDayTime, fmtDur, fmtMiles, fmtTime, fmtUSD, tzAbbrev } from '../engine/schedule'
+import { friendShareText, fullPlanText, stubFromPlan } from '../engine/shareText'
 import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
 import { googleTollsError, googleTollsUnavailable } from '../providers/google'
 import ShareButton from './ShareButton'
 import { friendColor } from './FriendEditor'
 import OptionCard from './OptionCard'
-import ItineraryTimeline from './ItineraryTimeline'
 import MapView from './MapView'
 import SchematicView from './SchematicView'
+import RiderStub from './RiderStub'
+import Icon, { type IconName } from './Icons'
+
+const EVENT_ICON: Record<string, IconName> = {
+  depart: 'car',
+  drive: 'car',
+  taxi: 'cab',
+  transit: 'bus',
+  pickup: 'relay',
+  dropoff: 'relay',
+  arrive: 'flag',
+}
 
 interface Props {
   bundle: PlanBundle
@@ -59,32 +70,48 @@ export default function ResultsView({
     .filter((o): o is TravelOption => !!o)
   const riders = selectedOptions.filter((o) => o.kind !== 'full-transit')
 
+  const blind = `${input.driverFrom.name.toUpperCase()} >>> ${input.driverTo.name.toUpperCase()}`
+
   return (
-    <section className="results">
-      <div className="results-head">
-        <h2 className="results-title">THE PLAN</h2>
+    <section className="section">
+      {/* the meter */}
+      <div className="meter">
+        <div className="blind">
+          {blind} · {plan ? fmtDayTime(plan.depart, tripTz).split(' ')[0] : ''} ·{' '}
+          {bundle.friends.length} RIDER{bundle.friends.length === 1 ? '' : 'S'}
+        </div>
         {plan && (
-          <div className="summary-chips">
-            <span className="chip">
-              LEAVE <b>{fmtDayTime(plan.depart, tripTz)}</b>
-            </span>
-            <span className="chip">
-              ARRIVE <b>{fmtDayTime(plan.arrive, tripTz)}</b>
-              {tripTz ? ` ${tzAbbrev(tripTz, plan.arrive)}` : ''}
-            </span>
-            <span className="chip">
-              DRIVE <b>{fmtDur(plan.driverRoute.durationMin)}</b> · {fmtMiles(plan.driverRoute.distanceKm)}
-            </span>
-            <span className="chip gas">
-              COSTS <b>{fmtUSD(plan.costPerPersonUSD)}</b>/HEAD
-            </span>
+          <div className="readout">
+            <div className="cell">
+              <div className="cell-lab">DEPART</div>
+              <div className="cell-val">{fmtTime(plan.depart, tripTz).replace(/\s?[AP]M/, '')}</div>
+              <div className="cell-sub">{fmtDayTime(plan.depart, tripTz)}</div>
+            </div>
+            <div className="cell">
+              <div className="cell-lab">ARRIVE</div>
+              <div className="cell-val">{fmtTime(plan.arrive, tripTz).replace(/\s?[AP]M/, '')}</div>
+              <div className="cell-sub">
+                {tripTz ? tzAbbrev(tripTz, plan.arrive) : fmtDayTime(plan.arrive, tripTz)}
+              </div>
+            </div>
+            <div className="cell">
+              <div className="cell-lab">DRIVE</div>
+              <div className="cell-val">{Math.round(plan.driverRoute.durationMin)}</div>
+              <div className="cell-sub">min · {fmtMiles(plan.driverRoute.distanceKm)}</div>
+            </div>
+            <div className="cell">
+              <div className="cell-lab">EACH</div>
+              <div className="cell-val green">{plan.costPerPersonUSD.toFixed(2)}</div>
+              <div className="cell-sub">gas + tolls</div>
+            </div>
           </div>
         )}
       </div>
 
       <div className="share-row">
         <ShareButton
-          label="📤 share full plan"
+          label="share full plan"
+          icon="share"
           title="Shotgun plan"
           buildText={() =>
             fullPlanText(
@@ -96,16 +123,16 @@ export default function ResultsView({
             )
           }
         />
-        <ShareButton label="🔗 copy trip link" buildText={buildTripLink} />
+        <ShareButton label="copy trip link" icon="link" buildText={buildTripLink} />
         {plan && (
           <a
             className="share-btn"
             href={driverRouteUrl(input, plan)}
             target="_blank"
             rel="noopener noreferrer"
-            title="Opens your full drive — start, every stop, destination"
           >
-            🧭 my route in Maps
+            <Icon name="nav" size={15} />
+            my route in Maps
           </a>
         )}
       </div>
@@ -117,19 +144,19 @@ export default function ResultsView({
             className={`dir-tab ${!isReturn ? 'active' : ''}`}
             onClick={() => onTab('outbound')}
           >
-            ▶ heading out
+            heading out
           </button>
           <button
             type="button"
             className={`dir-tab ${isReturn ? 'active' : ''}`}
             onClick={() => onTab('return')}
           >
-            ◀ ride home
+            ride home
           </button>
         </div>
       )}
 
-      <div className="results-grid">
+      <div className="results-grid" style={{ opacity: combinedBusy ? 0.6 : 1 }}>
         <div>
           {dirRes.friendPlans.map((fp) => {
             const idx = bundle.friends.findIndex((f) => f.id === fp.friendId)
@@ -137,10 +164,22 @@ export default function ResultsView({
             if (!friend) return null
             const chosenOpt = selectedOption(dirRes, selMap, fp.friendId)
             const riderUrl = chosenOpt ? riderRouteUrl(friend, chosenOpt, input) : null
+            const shareArgs = {
+              friend,
+              destination: bundle.outInput.driverTo,
+              outOption: selectedOption(bundle.out, sel.out, fp.friendId),
+              outPlan: combined.out,
+              retOption: bundle.ret
+                ? selectedOption(bundle.ret, sel.ret, fp.friendId)
+                : undefined,
+              retPlan: combined.ret,
+              tz: tripTz,
+              riderUrl,
+            }
             return (
-              <div className="friend-section" key={fp.friendId}>
-                <div className="friend-section-head">
-                  <span className="friend-dot" style={{ background: friendColor(idx) }} />
+              <div className="rider" key={fp.friendId}>
+                <div className="rider-head">
+                  <span className="friend-bar" style={{ background: friendColor(idx) }} />
                   <h3>{friend.name}</h3>
                   <span className="from">from {friend.place?.name}</span>
                   <span className="flex-spacer" />
@@ -150,109 +189,139 @@ export default function ResultsView({
                       href={riderUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title={`${friend.name}'s own leg to the meetup`}
                     >
-                      🧭 {friend.name}'s route
+                      <Icon name="nav" size={15} />
+                      their route
                     </a>
                   )}
                   <ShareButton
-                    label={`📤 send ${friend.name}`}
+                    label={`send ${friend.name}`}
+                    icon="share"
                     title={`Shotgun plan for ${friend.name}`}
-                    buildText={() =>
-                      friendShareText({
-                        friend,
-                        destination: bundle.outInput.driverTo,
-                        outOption: selectedOption(bundle.out, sel.out, fp.friendId),
-                        outPlan: combined.out,
-                        retOption: bundle.ret ? selectedOption(bundle.ret, sel.ret, fp.friendId) : undefined,
-                        retPlan: combined.ret,
-                        tz: tripTz,
-                        riderUrl,
-                      })
-                    }
+                    buildText={() => friendShareText(shareArgs)}
                   />
                 </div>
+
                 {fp.error && <div className="error-strip">{fp.error}</div>}
+
                 {isReturn &&
-                  bundle.out.friendPlans
-                    .find((p) => p.friendId === fp.friendId)
-                    ?.options.find((o) => o.id === sel.out[fp.friendId])?.kind === 'relay' && (
-                    <p className="opt-warning" style={{ marginBottom: 10 }}>
-                      ⚠ {friend.name} rode in with the relay driver — plan the ride home below
-                      (relay legs aren't planned for the return yet).
+                  selectedOption(bundle.out, sel.out, fp.friendId)?.kind === 'relay' && (
+                    <p className="station-warn" style={{ marginBottom: 14 }}>
+                      <Icon name="warn" size={13} />
+                      {friend.name} rode in with the relay driver — pick their ride home below.
                     </p>
                   )}
-                {fp.options.map((o, oi) => (
-                  <OptionCard
-                    key={o.id}
-                    option={o}
-                    friendName={friend.name}
-                    direction={dir}
-                    selected={selMap[fp.friendId] === o.id}
-                    recommended={oi === 0}
-                    onSelect={() => onSelect(dir, fp.friendId, o.id)}
-                  />
-                ))}
+
+                <div className="line">
+                  {fp.options.map((o, oi) => (
+                    <OptionCard
+                      key={o.id}
+                      option={o}
+                      friendName={friend.name}
+                      direction={dir}
+                      selected={selMap[fp.friendId] === o.id}
+                      recommended={oi === 0}
+                      onSelect={() => onSelect(dir, fp.friendId, o.id)}
+                    />
+                  ))}
+                </div>
+
+                {combined.out && chosenOpt && (
+                  <>
+                    <div className="panel-title" style={{ marginTop: 26 }}>
+                      {friend.name}'s stub
+                    </div>
+                    <RiderStub data={stubFromPlan(shareArgs)} />
+                  </>
+                )}
               </div>
             )
           })}
         </div>
 
-        <aside className="results-side" style={{ opacity: combinedBusy ? 0.55 : 1 }}>
+        <aside className="side">
           {plan && (
             <>
-              <div className="card">
-                <div className="card-title">{isReturn ? 'The ride home' : 'The itinerary'}</div>
-                <ItineraryTimeline events={plan.timeline} tz={tripTz} />
+              <div>
+                <div className="panel-title">{isReturn ? 'The ride home' : 'The run'}</div>
+                <table className="timetable">
+                  <tbody>
+                    {plan.timeline.map((ev, i) => (
+                      <tr key={i}>
+                        <td className="tt-time">{fmtTime(ev.time, tripTz)}</td>
+                        <td className="tt-icon">
+                          <Icon name={EVENT_ICON[ev.icon] ?? 'car'} size={17} />
+                        </td>
+                        <td>
+                          {ev.who !== 'driver' && <span className="tt-who">{ev.who}</span>}
+                          {ev.text}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              <div className="card">
-                <div className="card-title">Trip costs</div>
-                <div className="gas-figures">
-                  <span className="gas-big">{fmtUSD(plan.costPerPersonUSD)}</span>
-                  <span className="gas-sub">each · {plan.occupants} in the car</span>
+
+              <div>
+                <div className="panel-title">Trip costs</div>
+                <div className="costs">
+                  <span className="costs-big">{fmtUSD(plan.costPerPersonUSD)}</span>
+                  <span className="costs-sub">each · {plan.occupants} in the car</span>
                 </div>
-                <div className="gas-meta">
-                  <span className="chip">
-                    GAS <b>{fmtUSD(plan.gasTotalUSD)}</b>
-                  </span>
-                  <span className="chip">
-                    TOLLS <b>{fmtUSD(plan.tollsUSD)}</b>
-                  </span>
-                  <span className="chip">{fmtMiles(plan.driverRoute.distanceKm)}</span>
+                <div className="costs-rows">
+                  <div>
+                    <span>Gas</span>
+                    <b>{fmtUSD(plan.gasTotalUSD)}</b>
+                  </div>
+                  <div>
+                    <span>Tolls</span>
+                    <b>{fmtUSD(plan.tollsUSD)}</b>
+                  </div>
+                  <div>
+                    <span>Distance</span>
+                    <b>{fmtMiles(plan.driverRoute.distanceKm)}</b>
+                  </div>
+                  <div>
+                    <span>Driving</span>
+                    <b>{fmtDur(plan.driverRoute.durationMin)}</b>
+                  </div>
                 </div>
                 {providerId === 'google' && googleTollsUnavailable() && (
-                  <p className="opt-warning">
-                    ⚠ Live toll estimates failed
-                    {googleTollsError() ? <> — Google said: “{googleTollsError()}”</> : null}.
-                    Most common fix: your key's <b>API restrictions</b> list (Cloud console →
-                    Credentials → your key) must include “Routes API” — enabling the API on the
-                    project alone isn't enough. Using your manual tolls value for now.
+                  <p className="station-warn">
+                    <Icon name="warn" size={13} />
+                    Live tolls failed
+                    {googleTollsError() ? ` — Google said: “${googleTollsError()}”` : ''}. Add
+                    “Routes API” to your key's API restrictions; using your manual toll value.
                   </p>
-                )}
-              </div>
-              <div className="card">
-                <div className="card-title">{providerId === 'google' ? 'The map' : 'Route sketch'}</div>
-                {providerId === 'google' ? (
-                  <MapView
-                    plan={plan}
-                    driverFrom={input.driverFrom}
-                    driverTo={input.driverTo}
-                    friends={bundle.friends}
-                    selectedOptions={riders}
-                  />
-                ) : (
-                  <SchematicView
-                    originName={input.driverFrom.name}
-                    destName={input.driverTo.name}
-                    friends={bundle.friends}
-                    selectedOptions={riders}
-                  />
                 )}
               </div>
             </>
           )}
         </aside>
       </div>
+
+      {plan && (
+        <div className="bleed" style={{ marginTop: 34 }}>
+          {providerId === 'google' ? (
+            <MapView
+              plan={plan}
+              driverFrom={input.driverFrom}
+              driverTo={input.driverTo}
+              friends={bundle.friends}
+              selectedOptions={riders.filter((o) => o.meetingPoint)}
+            />
+          ) : (
+            <div className="shell">
+              <SchematicView
+                originName={input.driverFrom.name}
+                destName={input.driverTo.name}
+                friends={bundle.friends}
+                selectedOptions={riders.filter((o) => o.meetingPoint)}
+              />
+            </div>
+          )}
+        </div>
+      )}
     </section>
   )
 }
