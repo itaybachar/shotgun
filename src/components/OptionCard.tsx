@@ -1,6 +1,23 @@
-import type { Direction, TravelOption } from '../types'
+import type { Direction, ParkingInfo, TravelOption } from '../types'
 import { fmtDur, fmtUSD } from '../engine/schedule'
 import Icon, { vehicleIcon, type IconName } from './Icons'
+
+/**
+ * What a rider needs to know before leaving a car somewhere they don't know.
+ * Free beats paid where both are flagged — it's the one they'll look for.
+ * Empty when Google told us nothing, which is most of the time.
+ */
+function parkingLabels(p: ParkingInfo | undefined): string[] {
+  if (!p) return []
+  const out: string[] = []
+  if (p.freeLot) out.push('FREE LOT')
+  else if (p.paidLot) out.push('PAID LOT')
+  if (p.freeGarage) out.push('FREE GARAGE')
+  else if (p.paidGarage) out.push('PAID GARAGE')
+  if (p.freeStreet) out.push('FREE STREET')
+  else if (p.paidStreet) out.push('PAID STREET')
+  return out
+}
 
 const KIND_ICON: Record<TravelOption['kind'], IconName> = {
   direct: 'car',
@@ -38,6 +55,7 @@ export default function OptionCard({
   recommended,
   onSelect,
 }: Props) {
+  const parking = parkingLabels(o.meetingPoint?.parking)
   return (
     <button
       type="button"
@@ -65,6 +83,17 @@ export default function OptionCard({
               : o.meetingPoint.name +
                 (o.meetingPoint.address ? ` · ${o.meetingPoint.address}` : '')}
           </span>
+        </span>
+      )}
+
+      {parking.length > 0 && (
+        <span className="station-parking">
+          <Icon name="park" size={13} />
+          {parking.map((label) => (
+            <span className={`park-tag ${label.startsWith('FREE') ? 'free' : 'paid'}`} key={label}>
+              {label}
+            </span>
+          ))}
         </span>
       )}
 

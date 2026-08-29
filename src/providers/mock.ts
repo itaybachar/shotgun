@@ -1,12 +1,20 @@
-import type { LatLng, Place, RouteResult, TransitStep } from '../types'
+import type { LatLng, ParkingInfo, Place, RouteResult, TransitStep } from '../types'
 import type {
   MatrixEntry,
+  MatrixRequest,
   PlaceSuggestion,
   RouteRequest,
   RoutingProvider,
 } from './RoutingProvider'
 import { haversineKm } from '../engine/geo'
 import { addMinutes, minutesBetween } from '../engine/schedule'
+
+/** Free / paid / unknown, in the proportions Google actually returns them. */
+const DEMO_PARKING: (ParkingInfo | undefined)[] = [
+  { freeLot: true, freeStreet: true },
+  { paidLot: true, paidStreet: true },
+  undefined,
+]
 
 interface GazEntry {
   name: string
@@ -316,11 +324,42 @@ export class MockProvider implements RoutingProvider {
     }
   }
 
-  async driveMatrix(origin: LatLng, destinations: LatLng[]): Promise<MatrixEntry[]> {
-    return destinations.map((d) => {
-      const km = haversineKm(origin, d) * ROAD_FACTOR
-      return { durationMin: driveMinutes(km), distanceKm: km }
-    })
+  async matrix(
+    origins: LatLng[],
+    destinations: LatLng[],
+    req: MatrixRequest,
+  ): Promise<MatrixEntry[][]> {
+    // Transit is answered by running the mock's own itinerary model per pair.
+    // Free here, and it means the transit-matrix path can be exercised offline
+    // rather than only against the live provider.
+    if (req.mode === 'transit') {
+      const rows: MatrixEntry[][] = []
+      for (const o of origins) {
+        const row: MatrixEntry[] = []
+        for (const d of destinations) {
+          const r = await this.route({
+            origin: o,
+            destination: d,
+            mode: 'transit',
+            departureTime: req.departureTime,
+            arrivalTime: req.arrivalTime,
+          })
+          row.push(
+            r
+              ? { durationMin: r.durationMin, distanceKm: r.distanceKm }
+              : { durationMin: Infinity, distanceKm: Infinity },
+          )
+        }
+        rows.push(row)
+      }
+      return rows
+    }
+    return origins.map((o) =>
+      destinations.map((d) => {
+        const km = haversineKm(o, d) * ROAD_FACTOR
+        return { durationMin: driveMinutes(km), distanceKm: km }
+      }),
+    )
   }
 
   async describePoint(p: LatLng): Promise<string> {
@@ -340,6 +379,10 @@ export class MockProvider implements RoutingProvider {
       name: purpose === 'park' ? `${entry.name} park & ride` : `${entry.name} main stop`,
       address: `${entry.name} (demo)`,
       location: { lat: entry.lat, lng: entry.lng },
+      // Cycle free / paid / nothing-known across the gazetteer so demo mode
+      // exercises all three renderings — the third is what Google actually
+      // returns most of the time, so it has to look deliberate rather than broken.
+      parking: purpose !== 'park' ? undefined : DEMO_PARKING[entry.name.charCodeAt(0) % 3],
     }
   }
 

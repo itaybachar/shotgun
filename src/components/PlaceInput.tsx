@@ -19,6 +19,9 @@ export default function PlaceInput({ label, placeholder, value, onChange, provid
   const [note, setNote] = useState<string | null>(null)
   const dirtyRef = useRef(false)
   const seqRef = useRef(0)
+  // One autocomplete session per input, stable for the life of the field, so
+  // several inputs on screen don't interleave and invalidate each other.
+  const sessionRef = useRef(`place-${Math.random().toString(36).slice(2)}`)
 
   useEffect(() => {
     if (!dirtyRef.current) setText(value?.name ?? '')
@@ -35,7 +38,7 @@ export default function PlaceInput({ label, placeholder, value, onChange, provid
     const seq = ++seqRef.current
     const t = setTimeout(async () => {
       try {
-        const res = await provider.suggest(q)
+        const res = await provider.suggest(q, sessionRef.current)
         if (seq !== seqRef.current) return
         setSugs(res)
         setNote(
@@ -61,7 +64,7 @@ export default function PlaceInput({ label, placeholder, value, onChange, provid
     setOpen(false)
     dirtyRef.current = false
     try {
-      const place = await provider.resolve(s.id)
+      const place = await provider.resolve(s.id, sessionRef.current)
       setText(place.name)
       onChange(place)
     } catch (e) {

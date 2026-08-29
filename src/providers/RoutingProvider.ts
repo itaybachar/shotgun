@@ -17,6 +17,14 @@ export interface MatrixEntry {
   distanceKm: number
 }
 
+export interface MatrixRequest {
+  mode: TravelMode
+  /** Driving: traffic model anchor. Transit: leave-at time. */
+  departureTime?: Date
+  /** Transit only: arrive-by time. */
+  arrivalTime?: Date
+}
+
 export interface PlaceSuggestion {
   id: string
   primary: string
@@ -28,13 +36,32 @@ export interface RoutingProvider {
   readonly label: string
   /** Resolves once the provider is usable (e.g. Maps script loaded). Safe to call repeatedly. */
   ready(): Promise<void>
-  suggest(query: string): Promise<PlaceSuggestion[]>
+  /**
+   * `sessionKey` ties the keystrokes of one search to the resolve that ends it,
+   * so Places bills the lot as a single Autocomplete session instead of one
+   * request per keystroke plus a full-rate details lookup. Each input field
+   * passes its own stable key, since several are on screen at once.
+   */
+  suggest(query: string, sessionKey?: string): Promise<PlaceSuggestion[]>
   /** Resolve a suggestion from the most recent suggest() call into a concrete Place. */
-  resolve(suggestionId: string): Promise<Place>
+  resolve(suggestionId: string, sessionKey?: string): Promise<Place>
   /** null means no route exists (e.g. no transit service for that window). */
   route(req: RouteRequest): Promise<RouteResult | null>
-  /** Driving durations/distances from one origin to many destinations, one call. */
-  driveMatrix(origin: LatLng, destinations: LatLng[]): Promise<MatrixEntry[]>
+  /**
+   * Durations/distances for every origin×destination pair, one call. Rows follow
+   * `origins`, columns follow `destinations`.
+   *
+   * Many-to-many rather than the one-to-many shape the legacy Distance Matrix
+   * imposed: the questions worth asking here — "how far is each candidate from
+   * both ends of the trip" and "which of these points can the rider reach by
+   * transit" — are matrices, and asking them one row at a time is what makes
+   * them expensive.
+   */
+  matrix(
+    origins: LatLng[],
+    destinations: LatLng[],
+    req: MatrixRequest,
+  ): Promise<MatrixEntry[][]>
   /** Short human name for an arbitrary coordinate ("Ridgefield Park, NJ"). */
   describePoint(p: LatLng): Promise<string>
   /**

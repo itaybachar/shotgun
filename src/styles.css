@@ -1057,6 +1057,39 @@ input[type='range'] {
   min-width: 0;
 }
 
+/* Parking at a mid-route meetup: the rider is leaving a car somewhere they
+   don't know, so free-vs-paid is the thing they want before they agree to it.
+   Absent whenever Google has nothing, which is most spots. */
+.station-parking {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  color: var(--faint);
+}
+
+.station-parking svg {
+  flex: none;
+}
+
+.park-tag {
+  font-family: var(--f-display);
+  font-weight: 700;
+  font-size: 0.6rem;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border: 1px solid currentColor;
+}
+
+.park-tag.free {
+  color: var(--guide);
+}
+
+.park-tag.paid {
+  color: var(--amber);
+}
+
 .figs {
   display: flex;
   gap: 1px;

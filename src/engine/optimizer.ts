@@ -122,37 +122,24 @@ function score(driverPartyMin: number, riderTotalMin: number, s: CostSettings): 
 }
 
 /**
- * How much faster driving yourself has to be before the app recommends it.
- *
- * Left to pure minutes, self-driving wins almost every time — no detour, no
- * waiting — and a carpool app that routinely says "everyone drive separately"
- * has argued itself out of a job. The benefits of sharing a car are real but
- * aren't measured in minutes, so nothing in the score can see them. Money
- * can't stand in either: pricing the extra fuel is worth pennies against tens
- * of minutes, and Google exposes no parking-difficulty signal to borrow (both
- * checked against live data on 2026-08-29).
- *
- * So this is a stated product stance, not a measurement: a second car at the
- * destination is worth about this many rider-minutes. Deliberately internal —
- * it's ours to tune, not a dial to hand the user.
- */
-const SECOND_CAR_PENALTY_MIN = 25
-
-/** Only a car left at the destination counts — a car parked at a park-and-ride
- *  or on the driver's street is still one car arriving. */
-const addsCarAtDestination = (o: TravelOption) => o.kind === 'own-car'
-
-/**
  * Score and order a rider's options from the figures printed on their own
  * cards. Deliberately a single pass after every option is built rather than a
  * number each builder computes for itself — that is how the ranking and the
  * displayed total drifted apart in the first place.
+ *
+ * Time only. A flat 25-minute penalty on arriving in your own car used to sit
+ * here, standing in for "a second car at the destination is worth something".
+ * Itay's call to remove it: whether a second car is worth avoiding is genuinely
+ * subjective and situational — obvious on a long haul (gas, company), obvious
+ * in a city with bad parking, and unreasonable over short distances unless the
+ * rider is already on the way — and a single constant can't tell those apart.
+ * Money can't stand in either: parking rates don't exist in any Google API, and
+ * gas prices are car-dependent guesses. So every option is shown and ranked on
+ * minutes alone, and the rider picks.
  */
 function rankOptions(options: TravelOption[], s: CostSettings): void {
   for (const o of options) {
-    o.totalScoreMin =
-      score(o.driverAddedMin, o.riderTotalMin, s) +
-      (addsCarAtDestination(o) ? SECOND_CAR_PENALTY_MIN : 0)
+    o.totalScoreMin = score(o.driverAddedMin, o.riderTotalMin, s)
   }
   options.sort((a, b) => a.totalScoreMin - b.totalScoreMin)
 }
@@ -448,11 +435,16 @@ async function planFriend(
   let selfDrive: { durationMin: number; distanceKm: number } | null = null
   if (friend.modes.drive || friend.modes.taxi) {
     try {
-      const rows = await provider.driveMatrix(loc, [
-        ...candidates.map((c) => c.point),
-        driverEndPoint,
-        tripFarEnd.location,
-      ])
+      // No departureTime: this stays traffic-unaware, as it has always been.
+      // Adding one would move every figure on every card at once, which is a
+      // change to make deliberately and verify, not a side effect of reshaping
+      // the call.
+      const [row] = await provider.matrix(
+        [loc],
+        [...candidates.map((c) => c.point), driverEndPoint, tripFarEnd.location],
+        { mode: 'driving' },
+      )
+      const rows = row ?? []
       matrix = rows.slice(0, candidates.length)
       const finite = (m?: { durationMin: number; distanceKm: number }) =>
         m && Number.isFinite(m.durationMin) ? m : null
@@ -545,11 +537,12 @@ async function planFriend(
     const park = carSpots[i]
     try {
       const dr = await driverRouteVia(park.location)
-      const home = await provider.driveMatrix(park.location, [loc])
+      const home = await provider.matrix([park.location], [loc], { mode: 'driving' })
       const driverAdded = dr
         ? Math.max(0, dr.durationMin - base.durationMin) + loadMin
         : loadMin
-      const friendMin = Number.isFinite(home[0]?.durationMin) ? home[0].durationMin : 0
+      const homeEntry = home[0]?.[0]
+      const friendMin = Number.isFinite(homeEntry?.durationMin) ? homeEntry.durationMin : 0
       const fraction = nearestFraction(base.path, park.location)
       options.push({
         id: `${friend.id}:meet-drive:${i}`,
@@ -868,15 +861,10 @@ async function planFriend(
     if (fullTransit && best !== fullTransit && vsTransit >= 3) {
       best.reason += ` Saves ${friend.name} ${fmtDur(vsTransit)} vs full transit.`
     }
-    // Say out loud when we've chosen sharing a car over the rider's fastest
-    // option. The stance belongs on the card, not buried inside the score.
-    const ownCar = options.find(addsCarAtDestination)
-    if (ownCar && best !== ownCar) {
-      const faster = best.riderTotalMin - ownCar.riderTotalMin
-      if (faster >= 5) {
-        best.reason += ` ${friend.name} could shave ${fmtDur(faster)} driving themselves — worth it if they'd rather, but that's another car at ${input.driverTo.name}.`
-      }
-    }
+    // The "you could shave N min driving yourself" line lived here to explain
+    // the second-car penalty. With ranking on minutes alone it can never fire:
+    // own-car costs the driver nothing, so any option that outranks it is
+    // already the shorter journey for the rider.
     best.warnings.push(...planWarnings)
   }
 

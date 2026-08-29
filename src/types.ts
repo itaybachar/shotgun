@@ -3,12 +3,33 @@ export interface LatLng {
   lng: number
 }
 
+/**
+ * What Google will say about leaving a car somewhere. Every field is optional
+ * and the whole object is absent more often than not — three of the four lots
+ * around Lumen Field carry nothing. Treat "unknown" as the normal case.
+ */
+export interface ParkingInfo {
+  paidLot?: boolean
+  freeLot?: boolean
+  paidGarage?: boolean
+  freeGarage?: boolean
+  paidStreet?: boolean
+  freeStreet?: boolean
+}
+
 export interface Place {
   name: string
   address?: string
   location: LatLng
   /** Google place id, when known — lets Maps links show a real name, not coordinates. */
   placeId?: string
+  /**
+   * Only populated for drive-and-park meetups. A rider parking mid-route is
+   * usually somewhere they don't know, so free-vs-paid and lot-vs-street is
+   * shown on the card rather than used as a silent tiebreaker — it is billed
+   * at the Places Enterprise rate and has to earn that.
+   */
+  parking?: ParkingInfo
 }
 
 export type TravelMode = 'driving' | 'transit'

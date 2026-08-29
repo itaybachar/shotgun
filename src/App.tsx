@@ -8,7 +8,6 @@ import type {
   RiderOutcome,
   TravelOption,
 } from './types'
-import type { RoutingProvider } from './providers/RoutingProvider'
 import {
   GoogleProvider,
   googleAuthFailed,
@@ -16,6 +15,8 @@ import {
   resetGoogleQuotaFlag,
 } from './providers/google'
 import { clearExhausted, exhaustedUntil, markExhausted } from './quota'
+import { countingProvider, type CountingProvider } from './providers/counting'
+import { resolveTripTimeZone } from './engine/timezone'
 import ClosedSign from './components/ClosedSign'
 import { MockProvider } from './providers/mock'
 import {
@@ -198,8 +199,11 @@ export default function App() {
   const [exhausted, setExhausted] = useState<Date | null>(exhaustedUntil)
   const [forceMock, setForceMock] = useState(false)
 
-  const provider = useMemo<RoutingProvider>(
-    () => (apiKey && !forceMock ? new GoogleProvider(apiKey) : new MockProvider()),
+  // Wrapped in the call counter always — it costs nothing and it is the only
+  // way to tell whether a change to the engine spent more or less, without
+  // spending live calls to find out.
+  const provider = useMemo<CountingProvider>(
+    () => countingProvider(apiKey && !forceMock ? new GoogleProvider(apiKey) : new MockProvider()),
     [apiKey, forceMock],
   )
 
@@ -246,7 +250,9 @@ export default function App() {
     let cancelled = false
     void (async () => {
       try {
-        const tz = await provider.timeZoneAt(destination.location, new Date())
+        const tz = await resolveTripTimeZone(destination.location, deviceTimeZone(), () =>
+          provider.timeZoneAt(destination.location, new Date()),
+        )
         if (!cancelled) setTripTz(tz)
       } catch {
         if (!cancelled) setTripTz(null)
@@ -343,7 +349,9 @@ export default function App() {
     let tz = tripTz
     if (!tz) {
       try {
-        tz = await provider.timeZoneAt(destination.location, new Date())
+        tz = await resolveTripTimeZone(destination.location, deviceTimeZone(), () =>
+          provider.timeZoneAt(destination.location, new Date()),
+        )
         setTripTz(tz)
       } catch {
         tz = null
@@ -368,6 +376,7 @@ export default function App() {
 
     setError(null)
     setBusy('Firing up…')
+    provider.reset()
     try {
       await provider.ready()
       const outInput: DirectionInput = {
@@ -438,6 +447,11 @@ export default function App() {
       setCombined({ out: outCombined, ret: retCombined })
       setTab('outbound')
       setLinkLoaded(false)
+      // What this plan cost, split the way Google bills. The daily request cap
+      // is not the binding constraint — the per-SKU monthly free thresholds are
+      // — so the atmosphere and toll counts matter more than the totals.
+      if (import.meta.env.DEV) console.info('[shotgun] plan spend —', provider.summary())
+      ;(window as unknown as Record<string, unknown>).__shotgunSpend = provider.tally()
     } catch (e) {
       const msg = (e as Error).message
       // A spent budget is not an error the user can act on — show the sign.

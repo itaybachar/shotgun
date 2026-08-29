@@ -1,6 +1,7 @@
-import type { LatLng, Place, RouteResult, TransitStep } from '../types'
+import type { LatLng, ParkingInfo, Place, RouteResult, TransitStep } from '../types'
 import type {
   MatrixEntry,
+  MatrixRequest,
   PlaceSuggestion,
   RouteRequest,
   RoutingProvider,
@@ -118,6 +119,24 @@ function toLatLng(l: google.maps.LatLng | null | undefined): LatLng | undefined 
   return l ? { lat: l.lat(), lng: l.lng() } : undefined
 }
 
+/**
+ * Google's parkingOptions, narrowed to the flags a rider actually needs before
+ * leaving a car somewhere unfamiliar. Returns undefined when nothing is known,
+ * which is the common case — the field is absent on most results, so the card
+ * has to render happily without it.
+ */
+function toParkingInfo(o: Record<string, unknown> | null | undefined): ParkingInfo | undefined {
+  if (!o) return undefined
+  const info: ParkingInfo = {}
+  if (o.hasPaidParkingLot === true) info.paidLot = true
+  if (o.hasFreeParkingLot === true) info.freeLot = true
+  if (o.hasPaidGarageParking === true) info.paidGarage = true
+  if (o.hasFreeGarageParking === true) info.freeGarage = true
+  if (o.hasPaidStreetParking === true) info.paidStreet = true
+  if (o.hasFreeStreetParking === true) info.freeStreet = true
+  return Object.keys(info).length ? info : undefined
+}
+
 function parseStep(step: google.maps.DirectionsStep): TransitStep {
   const durationMin = (step.duration?.value ?? 0) / 60
   if (String(step.travel_mode) === 'TRANSIT' && step.transit) {
@@ -161,7 +180,25 @@ export class GoogleProvider implements RoutingProvider {
     }
   }
 
-  async suggest(query: string): Promise<PlaceSuggestion[]> {
+  /**
+   * One live autocomplete session per input field. Without a token every
+   * debounced keystroke bills as its own Autocomplete request and the details
+   * lookup bills again at full rate; with one, the whole search bills as a
+   * single session. Keyed by field because several inputs share this provider
+   * and interleaved sessions invalidate each other's tokens.
+   */
+  private sessionTokens = new Map<string, unknown>()
+
+  private sessionToken(places: Record<string, any>, key: string): unknown {
+    let t = this.sessionTokens.get(key)
+    if (!t) {
+      t = new places.AutocompleteSessionToken()
+      this.sessionTokens.set(key, t)
+    }
+    return t
+  }
+
+  async suggest(query: string, sessionKey = 'default'): Promise<PlaceSuggestion[]> {
     await this.ready()
     const places = (google.maps as unknown as { places?: Record<string, any> }).places
     this.suggestionResolvers.clear()
@@ -170,6 +207,7 @@ export class GoogleProvider implements RoutingProvider {
     if (places?.AutocompleteSuggestion?.fetchAutocompleteSuggestions) {
       const { suggestions } = await places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
         input: query,
+        sessionToken: this.sessionToken(places, sessionKey),
       })
       const out: PlaceSuggestion[] = []
       for (const s of suggestions ?? []) {
@@ -220,14 +258,21 @@ export class GoogleProvider implements RoutingProvider {
     })
   }
 
-  async resolve(suggestionId: string): Promise<Place> {
+  async resolve(suggestionId: string, sessionKey = 'default'): Promise<Place> {
     const fn = this.suggestionResolvers.get(suggestionId)
     if (!fn) throw new Error('Suggestion expired — type the place again.')
-    return fn()
+    try {
+      return await fn()
+    } finally {
+      // The details call the SDK makes inside fn() closes the session. Reusing a
+      // spent token makes Google bill every request in the next search
+      // individually, so retire it whether or not the lookup succeeded.
+      this.sessionTokens.delete(sessionKey)
+    }
   }
 
   private routeCache = new Map<string, Promise<RouteResult | null>>()
-  private matrixCache = new Map<string, Promise<MatrixEntry[]>>()
+  private matrixCache = new Map<string, Promise<MatrixEntry[][]>>()
 
   // Session memo: re-plans and selection-click rebuilds ask for routes the plan
   // already fetched; identical requests within a session cost zero quota.
@@ -319,11 +364,21 @@ export class GoogleProvider implements RoutingProvider {
     }
   }
 
-  async driveMatrix(origin: LatLng, destinations: LatLng[]): Promise<MatrixEntry[]> {
-    const key = `${cacheKeyPoint(origin)}|${destinations.map(cacheKeyPoint).join(';')}`
+  async matrix(
+    origins: LatLng[],
+    destinations: LatLng[],
+    req: MatrixRequest,
+  ): Promise<MatrixEntry[][]> {
+    const key = [
+      req.mode,
+      origins.map(cacheKeyPoint).join(';'),
+      destinations.map(cacheKeyPoint).join(';'),
+      cacheKeyTime(req.departureTime),
+      cacheKeyTime(req.arrivalTime),
+    ].join('|')
     const hit = this.matrixCache.get(key)
     if (hit) return hit
-    const p = this.matrixImpl(origin, destinations)
+    const p = this.matrixImpl(origins, destinations, req)
     this.matrixCache.set(key, p)
     if (this.matrixCache.size > 50) {
       this.matrixCache.delete(this.matrixCache.keys().next().value as string)
@@ -333,17 +388,24 @@ export class GoogleProvider implements RoutingProvider {
   }
 
   private async matrixImpl(
-    origin: LatLng,
+    origins: LatLng[],
     destinations: LatLng[],
+    req: MatrixRequest,
     attempt = 0,
-  ): Promise<MatrixEntry[]> {
+  ): Promise<MatrixEntry[][]> {
+    if (req.mode === 'transit') {
+      // Deliberately unimplemented on the legacy service rather than faked: the
+      // transit matrix belongs on Routes' computeRouteMatrix, which supports
+      // arrivalTime and bills at the Essentials tier. Nothing calls this yet.
+      throw new Error('Transit matrix needs the Routes library — not available on this provider yet.')
+    }
     await this.ready()
     this.matrixSvc ??= new google.maps.DistanceMatrixService()
     let res: google.maps.DistanceMatrixResponse
     try {
       res = await rejectOnAuthFailure(
         this.matrixSvc.getDistanceMatrix({
-          origins: [origin],
+          origins,
           destinations,
           travelMode: google.maps.TravelMode.DRIVING,
         }),
@@ -356,18 +418,20 @@ export class GoogleProvider implements RoutingProvider {
       // Directions does; failing here silently drops a rider's driving options.
       if (tag.includes('OVER_QUERY_LIMIT') && attempt < 2) {
         await sleep(1200 * (attempt + 1))
-        return this.matrixImpl(origin, destinations, attempt + 1)
+        return this.matrixImpl(origins, destinations, req, attempt + 1)
       }
       if (isQuotaSignal(tag)) quotaExhausted = true
       throw e
     }
-    return res.rows[0].elements.map((el) =>
-      el.status === 'OK'
-        ? {
-            durationMin: (el.duration?.value ?? 0) / 60,
-            distanceKm: (el.distance?.value ?? 0) / 1000,
-          }
-        : { durationMin: Infinity, distanceKm: Infinity },
+    return res.rows.map((row) =>
+      row.elements.map((el) =>
+        el.status === 'OK'
+          ? {
+              durationMin: (el.duration?.value ?? 0) / 60,
+              distanceKm: (el.distance?.value ?? 0) / 1000,
+            }
+          : { durationMin: Infinity, distanceKm: Infinity },
+      ),
     )
   }
 
@@ -571,9 +635,16 @@ export class GoogleProvider implements RoutingProvider {
             'gas_station',
             'convenience_store',
           ]
+    // parkingOptions is an Atmosphere field: asking for it moves the whole
+    // request from Nearby Search Pro (5,000 free/month) to Enterprise +
+    // Atmosphere (1,000). Worth it where a rider is leaving a car somewhere
+    // they don't know and the free/paid answer goes on their card — not worth
+    // it for a cab drop-off, where nobody parks.
+    const fields = ['displayName', 'location', 'formattedAddress', 'types']
+    if (purpose === 'park') fields.push('parkingOptions')
     try {
       const { places: results } = await places.Place.searchNearby({
-        fields: ['displayName', 'location', 'formattedAddress', 'parkingOptions', 'types'],
+        fields,
         locationRestriction: { center: p, radius: 3000 },
         includedTypes,
         // Headroom for the filters below to have something left to choose from.
@@ -639,6 +710,7 @@ export class GoogleProvider implements RoutingProvider {
         address: chosen.formattedAddress ?? undefined,
         location: { lat: loc.lat(), lng: loc.lng() },
         placeId: chosen.id ?? undefined,
+        parking: purpose === 'park' ? toParkingInfo(chosen.parkingOptions) : undefined,
       }
     } catch {
       return null
