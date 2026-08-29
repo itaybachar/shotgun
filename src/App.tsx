@@ -311,9 +311,18 @@ export default function App() {
     setEventDate(trip.eventDate ?? todayStr())
     setArriveBy(trip.arriveBy)
     setReturnAt(trip.returnAt)
-    setReturnDate('')
+    setReturnDate(trip.returnDate ?? '')
+    setRoundTrip(trip.roundTrip ?? true)
+    // Scenario overrides are applied for the run but never written to storage —
+    // clicking a preset shouldn't quietly rewrite the user's own settings.
+    setSettingsState(trip.settings ? { ...loadSettings(), ...trip.settings } : loadSettings())
     setFriends(
-      trip.friends.map((f) => ({ ...makeFriend(f.name), place: f.place, modes: { ...f.modes } })),
+      trip.friends.map((f) => ({
+        ...makeFriend(f.name),
+        place: f.place,
+        modes: { ...f.modes },
+        loadMin: f.loadMin,
+      })),
     )
     setError(null)
   }

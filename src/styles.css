@@ -657,11 +657,25 @@ input[type='range'] {
 .form-foot {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 16px;
   align-items: flex-start;
   margin-top: 8px;
   border-top: 1px solid var(--rule);
-  padding-top: 8px;
+  padding-top: 12px;
+}
+
+.demo-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+}
+
+.demo-group-name {
+  font-family: var(--f-dot);
+  font-size: 0.56rem;
+  color: var(--faint);
+  margin-bottom: 4px;
 }
 
 .error-strip {

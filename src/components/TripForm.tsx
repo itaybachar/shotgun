@@ -1,6 +1,11 @@
 import type { Friend, Place } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
 import { DEMO_TRIPS, type DemoTrip } from '../demo'
+
+/** Presets filed under their region, in the order they appear in demo.ts. */
+const DEMO_GROUPS: [DemoTrip['group'], DemoTrip[]][] = [...new Set(DEMO_TRIPS.map((t) => t.group))].map(
+  (g) => [g, DEMO_TRIPS.filter((t) => t.group === g)],
+)
 import { tzAbbrev } from '../engine/schedule'
 import Icon from './Icons'
 import PlaceInput from './PlaceInput'
@@ -139,10 +144,15 @@ export default function TripForm(p: Props) {
       </button>
       {p.error && <div className="error-strip">{p.error}</div>}
       <div className="form-foot">
-        {DEMO_TRIPS.map((t) => (
-          <button key={t.label} type="button" className="link-btn" onClick={() => p.onDemo(t)}>
-            {t.label}
-          </button>
+        {DEMO_GROUPS.map(([group, trips]) => (
+          <div className="demo-group" key={group}>
+            <span className="demo-group-name">{group}</span>
+            {trips.map((t) => (
+              <button key={t.label} type="button" className="link-btn" onClick={() => p.onDemo(t)}>
+                {t.label}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
     </div>
