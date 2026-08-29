@@ -1,6 +1,6 @@
 import type { CombinedPlan, Friend, Place, TravelOption } from '../types'
 import { addMinutes, fmtDayTime, fmtDur, fmtTime, fmtUSD, tzAbbrev } from './schedule'
-import { transitSummary } from './optimizer'
+import { transitSummary, travelsSeparately } from './optimizer'
 
 // All share text is written in the driver's first person — the driver is the
 // one texting it to the rider. Times are destination-local and zone-labeled so
@@ -170,12 +170,7 @@ export function friendShareText(a: FriendShareArgs): string {
     L.push(`🌙 Ride home — leaving ${fmtDayTime(a.retPlan.depart, tz)}`)
     L.push(...returnLines(a.friend, a.retOption, a.retPlan, tz))
   }
-  if (
-    a.outPlan &&
-    a.outOption &&
-    a.outOption.kind !== 'full-transit' &&
-    a.outOption.kind !== 'relay'
-  ) {
+  if (a.outPlan && a.outOption && !travelsSeparately(a.outOption)) {
     L.push(`⛽ split: ${fmtUSD(a.outPlan.costPerPersonUSD)} each way (gas + tolls)`)
   }
   L.push(`— sent with Shotgun 🚗`)
@@ -212,10 +207,7 @@ export function stubFromPlan(a: FriendShareArgs): import('../components/RiderStu
         ? split(returnLines(a.friend, a.retOption, a.retPlan, tz))
         : undefined,
     share:
-      a.outPlan &&
-      a.outOption &&
-      a.outOption.kind !== 'full-transit' &&
-      a.outOption.kind !== 'relay'
+      a.outPlan && a.outOption && !travelsSeparately(a.outOption)
         ? fmtUSD(a.outPlan.costPerPersonUSD)
         : undefined,
     navUrl: a.riderUrl ?? null,

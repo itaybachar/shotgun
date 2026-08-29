@@ -100,7 +100,11 @@ function blockedBy(
     return `${name}'s car isn't at your place — there'd be nothing to drive off in.`
   }
   if (o.kind === 'own-car' && !sameSpot(oc.carAt, trip.destination)) {
-    return `${name} didn't bring their own car.`
+    // "didn't bring their own car" reads as false when it's parked at the
+    // driver's house — which the card directly above often says. Name where it is.
+    return oc.carAt
+      ? `${name}'s car is ${carWhere(oc.carAt, trip)}, not at ${trip.destination.name}.`
+      : `${name} didn't drive here, so there's no car to drive home.`
   }
   return undefined
 }

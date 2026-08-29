@@ -51,6 +51,18 @@ export function tripEnds(input: DirectionInput): TripEnds {
     : { driverHome: input.driverFrom, destination: input.driverTo }
 }
 
+/**
+ * Travelling under their own steam: no seat in your car, so no share of its
+ * running cost. The single source of truth for both the occupancy count and
+ * every place a cost share is printed — they drifted apart once already, and
+ * riders driving themselves ended up billed for a car they were never in.
+ */
+export function travelsSeparately(option: TravelOption): boolean {
+  return (
+    option.kind === 'full-transit' || option.kind === 'relay' || option.kind === 'own-car'
+  )
+}
+
 /** Where a rider and their vehicle stand at the end of the outbound leg. */
 export function outcomeOf(option: TravelOption, trip: TripEnds): RiderOutcome {
   const base = { kind: option.kind, riderMode: option.riderMode }
@@ -996,9 +1008,7 @@ export async function buildCombined(
   // where it already starts (or leave it where it already ends).
   const atDriver = chosen.filter((o) => o.kind === 'meet-driver')
   // Travelling under their own steam: no waypoint, no seat, no cost split.
-  const solo = chosen.filter(
-    (o) => o.kind === 'full-transit' || o.kind === 'relay' || o.kind === 'own-car',
-  )
+  const solo = chosen.filter(travelsSeparately)
   const friendOf = (id: string) => friends.find((f) => f.id === id) as Friend
 
   let route = base
