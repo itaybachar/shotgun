@@ -105,9 +105,31 @@ const DEPART_SLACK_MIN = 10
 const round1 = (n: number) => Math.round(n * 10) / 10
 const round2 = (n: number) => Math.round(n * 100) / 100
 
-/** Ranking rule: one driver-minute costs `driverWeight` rider-minutes; waiting is half effort. */
-function score(driverPartyMin: number, riderMin: number, waitMin: number, s: CostSettings): number {
-  return driverPartyMin * s.driverWeight + riderMin + waitMin * 0.5
+/**
+ * Ranking rule: one driver-minute costs `driverWeight` rider-minutes, and the
+ * rider is charged for their whole journey — door to destination, waiting
+ * included at face value.
+ *
+ * The rider term used to be the leg up to the rendezvous only, which meant an
+ * option that got them into the car early scored well however long and
+ * roundabout the ride afterwards was. Field testing found the ranking coming
+ * out as the exact inverse of the rider's real door-to-door time, and proved
+ * driverWeight can't correct it: the options in question cost the driver
+ * nothing, and the weight multiplies zero.
+ */
+function score(driverPartyMin: number, riderTotalMin: number, s: CostSettings): number {
+  return driverPartyMin * s.driverWeight + riderTotalMin
+}
+
+/**
+ * Score and order a rider's options from the figures printed on their own
+ * cards. Deliberately a single pass after every option is built rather than a
+ * number each builder computes for itself — that is how the ranking and the
+ * displayed total drifted apart in the first place.
+ */
+function rankOptions(options: TravelOption[], s: CostSettings): void {
+  for (const o of options) o.totalScoreMin = score(o.driverAddedMin, o.riderTotalMin, s)
+  options.sort((a, b) => a.totalScoreMin - b.totalScoreMin)
 }
 
 /** Same spot on the ground, allowing for geocoding jitter (~60m). */
@@ -372,7 +394,7 @@ async function planFriend(
         waitMin: 0,
         costUSD: tollDeltaUSD && tollDeltaUSD > 0.5 ? tollDeltaUSD : undefined,
         tollDeltaUSD,
-        totalScoreMin: score(driverAdded, 0, 0, s),
+        totalScoreMin: 0, // rankOptions() sets this
         reason: isReturn
           ? `You take ${friend.name} all the way home — zero effort for them.`
           : `Zero effort for ${friend.name} — you handle the full detour.`,
@@ -426,7 +448,7 @@ async function planFriend(
       friendMin: round1(selfDrive.durationMin),
       waitMin: 0,
       costUSD: round2(gasCostUSD(selfDrive.distanceKm, s)),
-      totalScoreMin: score(0, selfDrive.durationMin, 0, s),
+      totalScoreMin: 0,
       reason: isReturn
         ? `${friend.name} drives their own car home — nothing for you to do.`
         : `${friend.name} takes their own car door to door — you don't detour, but it's a second vehicle.`,
@@ -475,7 +497,7 @@ async function planFriend(
           friendMin: round1(best),
           waitMin: 0,
           costUSD: round2(gasCostUSD(matrix[bi].distanceKm, s)),
-          totalScoreMin: score(driverAdded, best, 0, s),
+          totalScoreMin: 0,
           reason: `${friend.name} drives ${fmtDur(best)} to ${spot.name}, parks, and rides with you from there.`,
           warnings: input.roundTrip
             ? [`${friend.name}'s car stays parked at ${spot.name} — the ride home drops them back there.`]
@@ -509,7 +531,7 @@ async function planFriend(
         driverAddedMin: round1(driverAdded),
         friendMin: round1(friendMin),
         waitMin: 0,
-        totalScoreMin: score(driverAdded, friendMin, 0, s),
+        totalScoreMin: 0,
         reason: `${friend.name}'s car is waiting ${park.name.startsWith('near ') ? park.name : `at ${park.name}`} from the ride out — you swing back past it.`,
         warnings: [],
         meetFraction: fraction,
@@ -616,13 +638,15 @@ async function planFriend(
     // Emit the best car-free way and the best drive-over as separate options
     // rather than collapsing to one winner: which of the two you take decides
     // where their car spends the trip, and the ride home has to mirror it.
+    // Picking a representative within one family, not ranking against other
+    // options: every sub-mode shares the same onward leg, so their own travel
+    // plus waiting is the whole difference between them.
+    const cost = (sub: Sub) => sub.riderMin + sub.waitMin
     const bestOf = (wantsCar: boolean): Sub | null => {
       let best: Sub | null = null
       for (const sub of subs) {
         if (!!sub.bringsCar !== wantsCar) continue
-        if (!best || score(0, sub.riderMin, sub.waitMin, s) < score(0, best.riderMin, best.waitMin, s)) {
-          best = sub
-        }
+        if (!best || cost(sub) < cost(best)) best = sub
       }
       return best
     }
@@ -647,7 +671,7 @@ async function planFriend(
         waitMin: round1(sub.waitMin),
         costUSD: sub.costUSD,
         bringsOwnCar: drives || undefined,
-        totalScoreMin: score(0, sub.riderMin, sub.waitMin, s),
+        totalScoreMin: 0,
         reason: isReturn
           ? drives
             ? `You drive straight home; ${friend.name}'s car is waiting at ${driverPlace.name} and they drive off from there — no detour for you at all.`
@@ -699,7 +723,7 @@ async function planFriend(
           friendMin: round1(m.durationMin),
           waitMin: 0,
           costUSD: round2(bestFare),
-          totalScoreMin: score(driverAdded, m.durationMin, 0, s),
+          totalScoreMin: 0,
           reason: isReturn
             ? `You drop ${friend.name} at ${spot.name}; a cab covers the last stretch home.`
             : `A cab drops ${friend.name} at ${spot.name}, right on your way — quick for everyone, for a price.`,
@@ -743,7 +767,7 @@ async function planFriend(
           driverAddedMin: 0,
           friendMin: round1(r.durationMin),
           waitMin: 0,
-          totalScoreMin: score(0, r.durationMin, 0, s),
+          totalScoreMin: 0,
           reason: `${friend.name} makes their own way${lineSummary ? ` (${lineSummary})` : ''} — nothing changes for you.`,
           warnings: [`${friend.name} isn't in the car, so they're not part of the cost split.`],
           transitSteps: r.transitSteps,
@@ -781,7 +805,7 @@ async function planFriend(
         driverAddedMin: round1(meetup.hostAddedMin),
         friendMin: round1(meetup.friendMin),
         waitMin: round1(meetup.waitMin),
-        totalScoreMin: score(meetup.hostAddedMin, meetup.friendMin, meetup.waitMin, s),
+        totalScoreMin: 0,
         reason: isReturn
           ? `You drop ${friend.name} at ${meetup.meetingPoint.name}; ${lineSummary || 'transit'} takes them home.`
           : `${friend.name} rides ${lineSummary || 'transit'} to ${meetup.meetingPoint.name}; you swing ${fmtDur(meetup.hostAddedMin)} off your path.`,
@@ -797,9 +821,10 @@ async function planFriend(
     planWarnings.push('No transit service found for this window.')
   }
 
-  options.sort((a, b) => a.totalScoreMin - b.totalScoreMin)
+  rankOptions(options, s)
 
-  // Spell out the trade the winner is making.
+  // Spell out the trade the winner is making, in the same terms it was ranked
+  // on — door to door, not the leg up to the rendezvous.
   const best = options[0]
   if (best) {
     const direct = options.find((o) => o.kind === 'direct')
@@ -807,11 +832,12 @@ async function planFriend(
     if (best.kind !== 'direct' && direct) {
       const youSave = direct.driverAddedMin - best.driverAddedMin
       if (youSave >= 3) {
-        best.reason += ` Trade: ${friend.name} puts in ${fmtDur(best.friendMin + best.waitMin)} and you save ${fmtDur(youSave)} vs the door ${isReturn ? 'drop-off' : 'pickup'}.`
+        best.reason += ` Trade: ${friend.name}'s trip runs ${fmtDur(best.riderTotalMin)} door to door and you save ${fmtDur(youSave)} vs the door ${isReturn ? 'drop-off' : 'pickup'}.`
       }
     }
-    if (fullTransit && best !== fullTransit && fullTransit.friendMin - best.friendMin >= 3) {
-      best.reason += ` Saves ${friend.name} ${fmtDur(fullTransit.friendMin - best.friendMin)} vs full transit.`
+    const vsTransit = fullTransit ? fullTransit.riderTotalMin - best.riderTotalMin : 0
+    if (fullTransit && best !== fullTransit && vsTransit >= 3) {
+      best.reason += ` Saves ${friend.name} ${fmtDur(vsTransit)} vs full transit.`
     }
     best.warnings.push(...planWarnings)
   }

@@ -109,8 +109,12 @@ export interface TravelOption {
   transitSteps?: TransitStep[]
   /** 0..1 position along the driver's base route, for the schematic view. */
   meetFraction?: number
-  /** Rider's full door-to-destination (or back) time estimate — display only, not scored. */
-  riderTotalMin?: number
+  /**
+   * The rider's whole journey, door to destination (or back). This is what the
+   * ranking scores them on, and what the card shows — required so the two
+   * can't disagree.
+   */
+  riderTotalMin: number
   /**
    * Set when the current outbound choice makes this return option impossible
    * (e.g. dropping someone at a car they never drove). Shown, but not
