@@ -555,15 +555,19 @@ export class GoogleProvider implements RoutingProvider {
     // stop, and in a dense corridor those fill all the nearest-first result
     // slots before any real lot appears — which is how riders were sent to
     // park at bare street intersections. Park-and-rides carry 'parking' anyway.
+    // 'rest_stop' is dropped from both: probing it downtown returned a chimney
+    // cleaning company, so it is mis-tagged often enough to be a liability.
+    // There is no public-vs-private type — 'public_parking' is rejected as
+    // unsupported — so 'park_and_ride' is the strongest signal Google offers
+    // that somewhere is meant for leaving a car all day.
     const includedTypes =
       purpose === 'park'
-        ? ['parking', 'shopping_mall', 'supermarket', 'rest_stop']
+        ? ['park_and_ride', 'parking', 'shopping_mall', 'supermarket']
         : [
             'parking',
             'shopping_mall',
             'supermarket',
             'transit_station',
-            'rest_stop',
             'gas_station',
             'convenience_store',
           ]
@@ -618,9 +622,13 @@ export class GoogleProvider implements RoutingProvider {
             o.hasFreeGarageParking === true)
         )
       }
+      // A park-and-ride is purpose-built for exactly this, so it outranks a
+      // merely-parking-typed result even if that one is nearer.
+      const isParkAndRide = (r: Candidate) => !!r.types?.includes('park_and_ride')
       const chosen =
         purpose === 'park'
-          ? usable.find((r) => isPublicFacility(r) && isParkingTyped(r)) ??
+          ? usable.find(isParkAndRide) ??
+            usable.find((r) => isPublicFacility(r) && isParkingTyped(r)) ??
             usable.find(isParkingTyped) ??
             usable[0]
           : usable[0]
