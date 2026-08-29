@@ -166,6 +166,12 @@ export interface CombinedPlan {
   timeline: TimelineEvent[]
   gasTotalUSD: number
   tollsUSD: number
+  /**
+   * False when the provider knows this route has tolls but has no price for
+   * them, so `tollsUSD` is the manual fallback rather than a real figure.
+   * A toll-free route is `true` with a genuine 0.
+   */
+  tollsKnown: boolean
   /** (gas + tolls) / occupants. */
   costPerPersonUSD: number
   occupants: number

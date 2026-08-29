@@ -279,7 +279,18 @@ export default function ResultsView({
                   </div>
                   <div>
                     <span>Tolls</span>
-                    <b>{fmtUSD(plan.tollsUSD)}</b>
+                    {/* $0.00 for a route we know is tolled is a lie even with "est."
+                        on it — say nothing rather than a number nobody set. */}
+                    {plan.tollsKnown ? (
+                      <b>{fmtUSD(plan.tollsUSD)}</b>
+                    ) : (
+                      <b
+                        className="unknown"
+                        title="This route has tolls, but Google has no price for them."
+                      >
+                        {plan.tollsUSD > 0 ? `${fmtUSD(plan.tollsUSD)} est.` : 'not priced'}
+                      </b>
+                    )}
                   </div>
                   <div>
                     <span>Distance</span>
@@ -290,6 +301,15 @@ export default function ResultsView({
                     <b>{fmtDur(plan.driverRoute.durationMin)}</b>
                   </div>
                 </div>
+                {!plan.tollsKnown && (
+                  <p className="station-warn">
+                    <Icon name="warn" size={13} />
+                    This route has tolls but Google doesn't price them
+                    {plan.tollsUSD > 0
+                      ? ' — using your manual figure from the glovebox.'
+                      : ", and there's no manual figure set, so the per-head split leaves them out entirely."}
+                  </p>
+                )}
                 {providerId === 'google' && googleTollsUnavailable() && (
                   <p className="station-warn">
                     <Icon name="warn" size={13} />

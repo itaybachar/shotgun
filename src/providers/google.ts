@@ -478,8 +478,18 @@ export class GoogleProvider implements RoutingProvider {
           }
         }[]
       }
-      const prices = data.routes?.[0]?.travelAdvisory?.tollInfo?.estimatedPrice
-      if (!prices?.length) return 0
+      // Three states, captured against live responses on 2026-08-29 and
+      // distinguishable — see notes/field-test-log.md. Collapsing the middle
+      // one into 0 is what reported a whole trip's tolls as one rider's detour.
+      const advisory = data.routes?.[0]?.travelAdvisory
+      const tollInfo = advisory?.tollInfo
+      //   tollInfo absent          — this route is toll-free. A real answer: cacheable.
+      if (!tollInfo) return 0
+      const prices = tollInfo.estimatedPrice
+      //   tollInfo present, empty  — tolls exist, Google has no price for them.
+      //   Not recoverable by asking again TRAFFIC_AWARE; the corridor simply
+      //   isn't priced. Unknown, so it isn't cached and isn't differenced.
+      if (!prices?.length) return null
       let usd = 0
       for (const p of prices) {
         if (p.currencyCode && p.currencyCode !== 'USD') continue

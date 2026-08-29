@@ -370,6 +370,10 @@ async function planFriend(
     if (r) {
       const driverAdded = Math.max(0, r.durationMin - base.durationMin) + loadMin
       let tollDeltaUSD: number | undefined
+      // Both lookups must come back priced. Toll pricing is route-specific, not
+      // corridor-specific — the same origin and destination can be priced with
+      // waypoints and unpriced without — so differencing a priced route against
+      // an unpriced one reports the whole trip's tolls as this detour's cost.
       if (baseTollsUSD != null) {
         try {
           const t = await provider.estimateTollsUSD(
@@ -923,6 +927,9 @@ export async function buildCombined(
   } catch {
     tolls = null
   }
+  // "This route is toll-free" and "Google has no price for this route's tolls"
+  // must not both render as $0.00 — the second is a number nobody should trust.
+  const tollsKnown = tolls != null
   const tollsUSD = round2(tolls ?? s.manualTollsUSD)
 
   const stops: CombinedStop[] = []
@@ -1106,6 +1113,7 @@ export async function buildCombined(
     timeline: ev,
     gasTotalUSD: round2(gasTotalUSD),
     tollsUSD,
+    tollsKnown,
     costPerPersonUSD: round2(splitEvenUSD(gasTotalUSD + tollsUSD, occupants)),
     occupants,
   }

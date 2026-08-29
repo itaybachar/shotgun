@@ -745,3 +745,65 @@ Fix candidates: scroll the results header into view on completion, hold a visibl
 the results region, or stamp the plan with a "computed at" marker that changes.
 Real risk beyond annoyance: a user tweaks a setting, sees no reaction, assumes it didn't apply, and
 either re-clicks (burning quota) or trusts a stale reading of the screen.
+
+---
+
+## Raw API captures — 2026-08-29 (for the toll fix and the parking question)
+
+Executed against the live key with the *exact* request body `tollsImpl` builds
+(fieldMask `routes.travelAdvisory.tollInfo`).
+
+### Toll responses — a three-state signal exists
+
+| Case | Route | Raw response |
+|---|---|---|
+| **A** genuinely toll-free | Tenafly → Mountain Creek, Vernon NJ | `{"routes":[{"travelAdvisory":{}}]}` — **no `tollInfo` key** |
+| **B** tolled, unpriced | Tenafly → Wells Fargo Center, Philadelphia | `{"routes":[{"travelAdvisory":{"tollInfo":{}}}]}` — **present, empty** |
+| **C** tolled, priced | Magnolia → Lumen Field (SR-99 tunnel) | `tollInfo.estimatedPrice = [{USD, units:"1", nanos:500000000}]` = **$1.50** |
+| **D** B retried TRAFFIC_AWARE + departureTime | Tenafly → Philadelphia | `{"tollInfo":{}}` — **unchanged** |
+
+**The discriminator #23 needs is real, and the fix is the narrow one — no quota leak:**
+- `tollInfo` **absent** → the route has no tolls → return `0`, safe to cache, never retried.
+- `tollInfo` **present with no `estimatedPrice`** → tolls exist, price unknown → return `null`.
+- `tollInfo` **with prices** → sum as today.
+
+**D rules out the traffic-mode theory.** Switching to TRAFFIC_AWARE with a `departureTime` does not
+recover the Philadelphia price, so that corridor's toll simply is not priced in Google's data on
+that route. `manualTollsUSD` is the only fallback, and the UI must say *tolls unknown* rather than
+*$0.00*.
+
+**Extra nuance that changes the fix:** N6's combined route (Tenafly → Philadelphia **with three
+waypoints**) *did* return $29.20, while the same origin/destination with **no waypoints** returns
+case B. Toll pricing availability is **route-specific**, so a base and a detoured route can differ in
+whether a price exists at all. Therefore: **only compute `tollDeltaUSD` when both the base and the
+detoured lookup returned actual prices.** A delta between a priced route and an unpriced one is
+meaningless, which is exactly how the $29.20 artefact was produced.
+
+### Parking — Places API (New) returns availability, never rates
+
+`places:searchText` with fieldMask `places.parkingOptions`, live on the current key:
+
+```
+Lumen Field → parkingOptions: {paidParkingLot, freeStreetParking, paidStreetParking, paidGarageParking}
+Lumen Field Parking Garage → {paidParkingLot, paidStreetParking, paidGarageParking}
+LAZ Parking - 505 1st Ave S Garage → {paidParkingLot}
+Diamond Parking Service → (field absent entirely)
+```
+
+Confirmed by probe: `parkingOptions` is available, cheap, and works on the destination itself as
+well as on candidate meetup spots. It gives **free vs paid and lot/garage/street** — and **no price
+whatsoever**. There is no Google Maps Platform API that returns parking rates; the consumer app's
+"parking difficulty" hint is not exposed. Rate data means a commercial provider (Parkopedia,
+SpotHero, ParkWhiz, INRIX), none of which are client-side-safe with a user-supplied key.
+
+Note the field is **frequently absent** (Diamond Parking, Metro Parking Garage, several others), so
+any model must treat "unknown" as a first-class state — the same lesson as #23.
+
+Two immediate uses that need no new data source:
+1. **`parkingOptions` as a filter for #18.** A private residential garage or a bare intersection
+   will not carry `paidParkingLot` / `paidGarageParking`; requiring one of those flags is a direct
+   fix for the S3 condo-garage and S4/S3-B unnamed-intersection failures.
+2. **The cost split is an unused lever.** Every rider who drives separately shrinks the denominator
+   and raises everyone else's share. `buildCombined` already computes this and `score()` ignores it
+   entirely — so the "drive themselves wins for everyone" regression has a fix that needs no
+   external data and no new setting.

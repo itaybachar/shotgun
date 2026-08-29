@@ -1255,6 +1255,12 @@ input[type='range'] {
   font-variant-numeric: tabular-nums;
 }
 
+/* a figure we're standing in for, not one we were told */
+.costs-rows b.unknown {
+  color: var(--amber);
+  cursor: help;
+}
+
 .map-box {
   width: 100%;
   height: 340px;
