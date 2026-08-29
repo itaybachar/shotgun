@@ -115,9 +115,45 @@ function rejectOnAuthFailure<T>(p: Promise<T>): Promise<T> {
   })
 }
 
-function toLatLng(l: google.maps.LatLng | null | undefined): LatLng | undefined {
-  return l ? { lat: l.lat(), lng: l.lng() } : undefined
+/**
+ * The Routes library, loaded once. Not in the `libraries` URL parameter because
+ * importLibrary is the documented route in and a failure here stays local
+ * instead of taking the whole Maps bootstrap down with it.
+ *
+ * Typed as `any`: `google.maps.routes` is newer than the @types package, the
+ * same reason the Places calls above are cast. Every field name below was read
+ * off live responses rather than inferred, because the JS library and the REST
+ * API disagree in ways that fail silently: steps carry `staticDurationMillis`
+ * and no `durationMillis`, legs carry no departure or arrival time at all, and
+ * toll prices arrive under `estimatedPrices` with numeric `units` where REST
+ * says `estimatedPrice` with a string.
+ */
+let routesLibPromise: Promise<Record<string, any>> | null = null
+
+function routesLib(): Promise<Record<string, any>> {
+  routesLibPromise ??= (
+    google.maps as unknown as { importLibrary: (n: string) => Promise<Record<string, any>> }
+  ).importLibrary('routes')
+  return routesLibPromise
 }
+
+/** Routes returns LatLngAltitude-ish objects; accept every shape they come in. */
+function toPoint(p: any): LatLng | undefined {
+  if (!p) return undefined
+  const v = typeof p.toJSON === 'function' ? p.toJSON() : p
+  const lat = typeof v.lat === 'function' ? v.lat() : v.lat
+  const lng = typeof v.lng === 'function' ? v.lng() : v.lng
+  return typeof lat === 'number' && typeof lng === 'number' ? { lat, lng } : undefined
+}
+
+function toDate(d: any): Date | undefined {
+  if (!d) return undefined
+  if (d instanceof Date) return d
+  const parsed = new Date(d)
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed
+}
+
+const msToMin = (ms: number | null | undefined) => (ms ?? 0) / 60_000
 
 /**
  * Google's parkingOptions, narrowed to the flags a rider actually needs before
@@ -137,34 +173,88 @@ function toParkingInfo(o: Record<string, unknown> | null | undefined): ParkingIn
   return Object.keys(info).length ? info : undefined
 }
 
-function parseStep(step: google.maps.DirectionsStep): TransitStep {
-  const durationMin = (step.duration?.value ?? 0) / 60
-  if (String(step.travel_mode) === 'TRANSIT' && step.transit) {
-    const t = step.transit
-    const lineName = t.line?.short_name ?? t.line?.name ?? 'Transit'
+/**
+ * A Routes leg step. Note `staticDurationMillis`: steps carry no
+ * `durationMillis` at all, which is easy to miss and silently renders every
+ * walk leg as 0 min.
+ */
+function parseStep(step: any): TransitStep {
+  const durationMin = msToMin(step.staticDurationMillis)
+  const td = step.transitDetails
+  if (td) {
+    const line = td.transitLine
+    const lineName = line?.shortName ?? line?.name ?? 'Transit'
     return {
       kind: 'transit',
-      label: `${lineName} → ${t.arrival_stop?.name ?? ''}`,
-      vehicle: t.line?.vehicle?.type ? String(t.line.vehicle.type) : undefined,
+      label: `${lineName} → ${td.arrivalStop?.name ?? ''}`,
+      vehicle: line?.vehicle?.vehicleType ? String(line.vehicle.vehicleType) : undefined,
       lineName,
-      departStop: t.departure_stop?.name,
-      departStopLocation: toLatLng(t.departure_stop?.location),
-      arriveStop: t.arrival_stop?.name,
-      arriveStopLocation: toLatLng(t.arrival_stop?.location),
-      departTime: t.departure_time?.value,
-      arriveTime: t.arrival_time?.value,
+      departStop: td.departureStop?.name,
+      departStopLocation: toPoint(td.departureStop?.location),
+      arriveStop: td.arrivalStop?.name,
+      arriveStopLocation: toPoint(td.arrivalStop?.location),
+      departTime: toDate(td.departureTime),
+      arriveTime: toDate(td.arrivalTime),
       durationMin,
     }
   }
   return { kind: 'walk', label: 'Walk', durationMin }
 }
 
+/**
+ * Fold runs of walking into one leg each.
+ *
+ * The legacy service returned a walk to the stop, the ride, and a walk at the
+ * far end. Routes breaks the same walking into a step per turn — a Bainbridge
+ * itinerary came back as ten steps, seven of them walks under a minute, so the
+ * card rendered a row of "0m" chips. Same journey either way; this is the shape
+ * the UI was written for and the one a rider can read.
+ */
+function coalesceWalks(steps: TransitStep[]): TransitStep[] {
+  const out: TransitStep[] = []
+  for (const s of steps) {
+    const prev = out[out.length - 1]
+    if (s.kind === 'walk' && prev?.kind === 'walk') prev.durationMin += s.durationMin
+    else out.push({ ...s })
+  }
+  // A walk Google measures in seconds is still a walk; don't let rounding to
+  // zero make the itinerary look like it skips a step.
+  return out.filter((s) => s.kind !== 'walk' || s.durationMin >= 0.5)
+}
+
+/**
+ * When the rider leaves home and when they get where they're going.
+ *
+ * The legacy DirectionsLeg carried `departure_time` / `arrival_time`; a Routes
+ * leg carries neither, and only the transit steps are on a schedule. So anchor
+ * on the first and last boarding and stretch out over the walks at each end.
+ * Without this `waitMin` silently becomes zero everywhere, which is the whole
+ * reason a 30-minute ferry wait or a 7-hour dawn wait is visible at all.
+ */
+function transitWindow(steps: TransitStep[]): { departureTime?: Date; arrivalTime?: Date } {
+  const first = steps.findIndex((s) => s.kind === 'transit')
+  if (first < 0) return {}
+  let last = first
+  for (let i = steps.length - 1; i > first; i--) {
+    if (steps[i].kind === 'transit') {
+      last = i
+      break
+    }
+  }
+  const leadMin = steps.slice(0, first).reduce((a, s) => a + s.durationMin, 0)
+  const trailMin = steps.slice(last + 1).reduce((a, s) => a + s.durationMin, 0)
+  const dep = steps[first].departTime
+  const arr = steps[last].arriveTime
+  return {
+    departureTime: dep ? new Date(dep.getTime() - leadMin * 60_000) : undefined,
+    arrivalTime: arr ? new Date(arr.getTime() + trailMin * 60_000) : undefined,
+  }
+}
+
 export class GoogleProvider implements RoutingProvider {
   readonly id = 'google' as const
   readonly label = 'Google Maps'
   private apiKey: string
-  private directions?: google.maps.DirectionsService
-  private matrixSvc?: google.maps.DistanceMatrixService
   private geocoder?: google.maps.Geocoder
   private suggestionResolvers = new Map<string, () => Promise<Place>>()
   private describeCache = new Map<string, string>()
@@ -299,68 +389,85 @@ export class GoogleProvider implements RoutingProvider {
 
   private async routeImpl(req: RouteRequest): Promise<RouteResult | null> {
     await this.ready()
-    const g = google.maps
-    const request: google.maps.DirectionsRequest = {
+    const isTransit = req.mode === 'transit'
+    const fields = ['path', 'legs', 'distanceMeters', 'durationMillis']
+    if (req.optimizeWaypoints) fields.push('optimizedIntermediateWaypointIndices')
+
+    const request: Record<string, unknown> = {
       origin: req.origin,
       destination: req.destination,
-      travelMode: req.mode === 'transit' ? g.TravelMode.TRANSIT : g.TravelMode.DRIVING,
-      waypoints: req.waypoints?.map((l) => ({ location: l, stopover: true })),
-      optimizeWaypoints: req.optimizeWaypoints,
+      travelMode: isTransit ? 'TRANSIT' : 'DRIVING',
+      fields,
     }
-    if (req.mode === 'transit') {
-      request.transitOptions = req.arrivalTime
-        ? { arrivalTime: req.arrivalTime }
-        : req.departureTime
-          ? { departureTime: req.departureTime }
-          : {}
+    if (req.waypoints?.length) {
+      request.intermediates = req.waypoints.map((l) => ({ location: l }))
+      if (req.optimizeWaypoints) request.optimizeWaypointOrder = true
+    }
+    if (isTransit) {
+      // arrive-by wins when both are set; Routes rejects the pair.
+      if (req.arrivalTime) request.arrivalTime = req.arrivalTime
+      else if (req.departureTime) request.departureTime = req.departureTime
     } else if (req.departureTime && req.departureTime.getTime() > Date.now()) {
-      request.drivingOptions = {
-        departureTime: req.departureTime,
-        trafficModel: g.TrafficModel.BEST_GUESS,
-      }
+      request.departureTime = req.departureTime
+      // TRAFFIC_AWARE_OPTIMAL is what the legacy service applied whenever
+      // departure_time was set, so it is the like-for-like choice everywhere it
+      // is allowed.
+      //
+      // It is not allowed alongside waypoint optimisation: Routes rejects the
+      // pair outright with "optimizeWaypointOrder is not supported for
+      // RoutingPreference TRAFFIC_AWARE_OPTIMAL", where the legacy service
+      // accepted both happily. Every multi-rider plan asks for exactly that
+      // combination, so without this the whole app 400s the moment a second
+      // rider is added. TRAFFIC_AWARE is still traffic-aware and still the same
+      // billing tier — it trades a little ETA quality for latency.
+      request.routingPreference = req.optimizeWaypoints ? 'TRAFFIC_AWARE' : 'TRAFFIC_AWARE_OPTIMAL'
     }
 
-    const res = await this.routeWithRetry(request)
-    if (!res) return null
-    const route = res.routes[0]
+    const route = await this.routeWithRetry(request)
     if (!route) return null
-    const legs = route.legs
-    const legDurationsMin = legs.map(
-      (l) => ((l.duration_in_traffic ?? l.duration)?.value ?? 0) / 60,
-    )
+
+    const legs: any[] = route.legs ?? []
+    const legDurationsMin = legs.map((l) => msToMin(l.durationMillis))
+    const path = (route.path ?? [])
+      .map(toPoint)
+      .filter((p: LatLng | undefined): p is LatLng => !!p)
+    const order: number[] = route.optimizedIntermediateWaypointIndices ?? []
     const result: RouteResult = {
-      durationMin: legDurationsMin.reduce((a, b) => a + b, 0),
-      distanceKm: legs.reduce((a, l) => a + (l.distance?.value ?? 0), 0) / 1000,
-      path: route.overview_path.map((p) => ({ lat: p.lat(), lng: p.lng() })),
+      durationMin: msToMin(route.durationMillis),
+      distanceKm: (route.distanceMeters ?? 0) / 1000,
+      path,
       legDurationsMin,
-      waypointOrder: route.waypoint_order?.length ? route.waypoint_order : undefined,
+      waypointOrder: order.length ? order : undefined,
     }
-    if (req.mode === 'transit') {
-      const leg = legs[0]
-      result.departureTime = leg.departure_time?.value
-      result.arrivalTime = leg.arrival_time?.value
-      result.transitSteps = leg.steps.map(parseStep)
+    if (isTransit) {
+      const steps = coalesceWalks((legs[0]?.steps ?? []).map(parseStep))
+      result.transitSteps = steps
+      Object.assign(result, transitWindow(steps))
     }
     return result
   }
 
   private async routeWithRetry(
-    request: google.maps.DirectionsRequest,
+    request: Record<string, unknown>,
     attempt = 0,
-  ): Promise<google.maps.DirectionsResult | null> {
+  ): Promise<any | null> {
     try {
-      return await rejectOnAuthFailure(this.dir().route(request))
+      const { Route } = await routesLib()
+      const { routes } = await rejectOnAuthFailure<any>(Route.computeRoutes(request))
+      // No route at all — no transit service in this window, typically. A real
+      // answer, not a failure: the transit gate is built on it.
+      return routes?.[0] ?? null
     } catch (e) {
       const err = e as { code?: string; message?: string }
       const tag = `${err.code ?? ''} ${err.message ?? e}`
-      if (tag.includes('ZERO_RESULTS')) return null
-      if (tag.includes('OVER_QUERY_LIMIT') && attempt < 2) {
+      if (tag.includes('ZERO_RESULTS') || tag.includes('NOT_FOUND')) return null
+      if ((tag.includes('OVER_QUERY_LIMIT') || tag.includes('RESOURCE_EXHAUSTED')) && attempt < 2) {
         await sleep(1200 * (attempt + 1))
         return this.routeWithRetry(request, attempt + 1)
       }
       // still limited after backoff: the day's budget, most likely
       if (isQuotaSignal(tag)) quotaExhausted = true
-      throw new Error(`Directions request failed: ${tag.trim()}`)
+      throw new Error(`Route request failed: ${tag.trim()}`)
     }
   }
 
@@ -393,42 +500,48 @@ export class GoogleProvider implements RoutingProvider {
     req: MatrixRequest,
     attempt = 0,
   ): Promise<MatrixEntry[][]> {
-    if (req.mode === 'transit') {
-      // Deliberately unimplemented on the legacy service rather than faked: the
-      // transit matrix belongs on Routes' computeRouteMatrix, which supports
-      // arrivalTime and bills at the Essentials tier. Nothing calls this yet.
-      throw new Error('Transit matrix needs the Routes library — not available on this provider yet.')
-    }
     await this.ready()
-    this.matrixSvc ??= new google.maps.DistanceMatrixService()
-    let res: google.maps.DistanceMatrixResponse
+    const isTransit = req.mode === 'transit'
+    const request: Record<string, unknown> = {
+      origins,
+      destinations,
+      travelMode: isTransit ? 'TRANSIT' : 'DRIVING',
+      fields: ['durationMillis', 'distanceMeters', 'condition'],
+    }
+    if (isTransit) {
+      // routingPreference is rejected outside DRIVING, which is also why the
+      // transit matrix never escalates past the Essentials tier.
+      if (req.arrivalTime) request.arrivalTime = req.arrivalTime
+      else if (req.departureTime) request.departureTime = req.departureTime
+    }
+    // Driving stays deliberately untimed and therefore traffic-unaware, exactly
+    // as the legacy Distance Matrix call was. Adding a time here would move
+    // every drive figure at once and push the matrix onto the Pro tier.
+
+    let matrix: any
     try {
-      res = await rejectOnAuthFailure(
-        this.matrixSvc.getDistanceMatrix({
-          origins,
-          destinations,
-          travelMode: google.maps.TravelMode.DRIVING,
-        }),
-      )
+      const { RouteMatrix } = await routesLib()
+      const res = await rejectOnAuthFailure<any>(RouteMatrix.computeRouteMatrix(request))
+      matrix = res.matrix
     } catch (e) {
       const err = e as { code?: string; message?: string }
       const tag = `${err.code ?? ''} ${err.message ?? e}`
       // Matrix elements are spent in bursts — one plan fires a row per rider
       // per leg — so the per-minute limit is easy to clip. Back off like
-      // Directions does; failing here silently drops a rider's driving options.
-      if (tag.includes('OVER_QUERY_LIMIT') && attempt < 2) {
+      // routes do; failing here silently drops a rider's driving options.
+      if ((tag.includes('OVER_QUERY_LIMIT') || tag.includes('RESOURCE_EXHAUSTED')) && attempt < 2) {
         await sleep(1200 * (attempt + 1))
         return this.matrixImpl(origins, destinations, req, attempt + 1)
       }
       if (isQuotaSignal(tag)) quotaExhausted = true
       throw e
     }
-    return res.rows.map((row) =>
-      row.elements.map((el) =>
-        el.status === 'OK'
+    return (matrix.rows ?? []).map((row: any) =>
+      (row.items ?? []).map((item: any) =>
+        String(item.condition) === 'ROUTE_EXISTS'
           ? {
-              durationMin: (el.duration?.value ?? 0) / 60,
-              distanceKm: (el.distance?.value ?? 0) / 1000,
+              durationMin: msToMin(item.durationMillis),
+              distanceKm: (item.distanceMeters ?? 0) / 1000,
             }
           : { durationMin: Infinity, distanceKm: Infinity },
       ),
@@ -499,61 +612,37 @@ export class GoogleProvider implements RoutingProvider {
     waypoints: LatLng[],
     _departureTime?: Date,
   ): Promise<number | null> {
-    const point = (p: LatLng) => ({ location: { latLng: { latitude: p.lat, longitude: p.lng } } })
-    // No departureTime here: the default TRAFFIC_UNAWARE routing mode rejects it,
-    // and TRAFFIC_AWARE is a pricier SKU. Toll prices barely depend on it anyway.
-    const body: Record<string, unknown> = {
-      origin: point(origin),
-      destination: point(destination),
-      intermediates: waypoints.map(point),
-      travelMode: 'DRIVE',
+    // No departureTime and no routingPreference: this stays traffic-unaware.
+    // Toll prices barely depend on it, and asking for TOLLS has already put the
+    // request on the Enterprise tier, so there is nothing further to save.
+    const request: Record<string, unknown> = {
+      origin,
+      destination,
+      travelMode: 'DRIVING',
       extraComputations: ['TOLLS'],
       routeModifiers: { vehicleInfo: { emissionType: 'GASOLINE' } },
+      fields: ['travelAdvisory'],
     }
+    if (waypoints.length) request.intermediates = waypoints.map((l) => ({ location: l }))
     try {
-      const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Api-Key': this.apiKey,
-          'X-Goog-FieldMask': 'routes.travelAdvisory.tollInfo',
-        },
-        body: JSON.stringify(body),
-      })
-      if (!res.ok) {
-        let detail = `HTTP ${res.status}`
-        try {
-          const body = (await res.json()) as { error?: { message?: string; status?: string } }
-          detail = body?.error?.message ?? detail
-        } catch {
-          // keep the status code
-        }
-        if (isQuotaSignal(detail, res.status)) quotaExhausted = true
-        tollsUnavailable = true
-        tollsError = detail
-        return null
-      }
+      const { Route } = await routesLib()
+      const { routes } = await rejectOnAuthFailure<any>(Route.computeRoutes(request))
       tollsUnavailable = false
       tollsError = null
-      const data = (await res.json()) as {
-        routes?: {
-          travelAdvisory?: {
-            tollInfo?: { estimatedPrice?: { currencyCode?: string; units?: string | number; nanos?: number }[] }
-          }
-        }[]
-      }
-      // Three states, captured against live responses on 2026-08-29 and
-      // distinguishable — see notes/field-test-log.md. Collapsing the middle
-      // one into 0 is what reported a whole trip's tolls as one rider's detour.
-      const advisory = data.routes?.[0]?.travelAdvisory
-      const tollInfo = advisory?.tollInfo
-      //   tollInfo absent          — this route is toll-free. A real answer: cacheable.
+      // Three states, captured against live responses and distinguishable — see
+      // notes/field-test-log.md. Collapsing the middle one into 0 is what
+      // reported a whole trip's tolls as one rider's detour.
+      const tollInfo = routes?.[0]?.travelAdvisory?.tollInfo
+      //   no tollInfo             — this route is toll-free. A real answer: cacheable.
       if (!tollInfo) return 0
-      const prices = tollInfo.estimatedPrice
-      //   tollInfo present, empty  — tolls exist, Google has no price for them.
-      //   Not recoverable by asking again TRAFFIC_AWARE; the corridor simply
+      //   tollInfo, no prices     — tolls exist, Google has no price for them.
+      //   Not recoverable by asking again traffic-aware; the corridor simply
       //   isn't priced. Unknown, so it isn't cached and isn't differenced.
-      if (!prices?.length) return null
+      //   Note the JS library spells this `estimatedPrices`, plural, where the
+      //   REST API says `estimatedPrice` — and returns `units` as a number
+      //   rather than a string.
+      const prices: any[] = tollInfo.estimatedPrices ?? tollInfo.estimatedPrice ?? []
+      if (!prices.length) return null
       let usd = 0
       for (const p of prices) {
         if (p.currencyCode && p.currencyCode !== 'USD') continue
@@ -561,8 +650,10 @@ export class GoogleProvider implements RoutingProvider {
       }
       return usd
     } catch (e) {
+      const tag = (e as Error).message || String(e)
+      if (isQuotaSignal(tag)) quotaExhausted = true
       tollsUnavailable = true
-      tollsError = (e as Error).message || String(e)
+      tollsError = tag
       return null
     }
   }
@@ -717,10 +808,6 @@ export class GoogleProvider implements RoutingProvider {
     }
   }
 
-  private dir(): google.maps.DirectionsService {
-    this.directions ??= new google.maps.DirectionsService()
-    return this.directions
-  }
 
   private geo(): google.maps.Geocoder {
     this.geocoder ??= new google.maps.Geocoder()

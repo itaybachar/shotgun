@@ -14,7 +14,7 @@ import type {
   TravelOption,
 } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
-import { dedupeSamples, haversineKm, mapLimit, nearestFraction, samplePath } from './geo'
+import { dedupeSamples, haversineKm, nearestFraction, samplePath } from './geo'
 import { addMinutes, fmtDur, minutesBetween } from './schedule'
 import { gasCostUSD, splitEvenUSD } from './gas'
 import { taxiFareUSD } from './taxi'
@@ -239,49 +239,50 @@ async function bestTransitMeetup(
   riderLoc: LatLng,
   isReturn: boolean,
   loadMin: number,
+  candidates: Candidate[],
 ): Promise<TransitMeetup | null> {
-  const probe = async (c: Candidate, errors: Error[]) => {
-    try {
-      const r = await provider.route(
-        isReturn
-          ? { origin: c.point, destination: riderLoc, mode: 'transit', departureTime: c.eta }
-          : { origin: riderLoc, destination: c.point, mode: 'transit', arrivalTime: c.eta },
-      )
-      return r ? { c, r } : null
-    } catch (e) {
-      errors.push(e as Error)
-      return null
-    }
-  }
-  const isHit = (h: { c: Candidate; r: RouteResult } | null): h is { c: Candidate; r: RouteResult } =>
-    h !== null
+  if (!candidates.length) return null
 
-  // Coarse pass, then refine around the winner — lands on (nearly) the same
-  // meetup as a dense 9-point scan for about half the Directions calls.
-  const coarseErrors: Error[] = []
-  const coarse = makeCandidates(host.base, host.depart, [0.2, 0.5, 0.8])
-  const coarseHits = (await mapLimit(coarse, 3, (c) => probe(c, coarseErrors))).filter(isHit)
-  if (!coarseHits.length) {
-    if (coarse.length > 0 && coarseErrors.length === coarse.length) throw coarseErrors[0]
-    return null
-  }
-  let best = coarseHits[0]
-  for (const h of coarseHits) if (h.r.durationMin < best.r.durationMin) best = h
+  // One matrix over every candidate at once, then a single real lookup for the
+  // winner. This replaces a three-point coarse scan plus a two-point refinement
+  // — five route calls to compare three or four places. Measured, transit was
+  // two thirds of all routing a plan did.
+  //
+  // The trade: a matrix takes one time for every pair, while each candidate is
+  // really passed at its own moment. So the ranking is done against the middle
+  // of the drive and the winner is then priced at its true eta. Transit
+  // *duration* from a rider to a point moves far less over an hour than the
+  // choice of point does, and the old coarse pass was a rougher approximation
+  // in space than this is in time.
+  const anchor = candidates[Math.floor(candidates.length / 2)]?.eta ?? host.depart
+  const points = candidates.map((c) => c.point)
+  const rows = isReturn
+    ? await provider.matrix(points, [riderLoc], { mode: 'transit', departureTime: anchor })
+    : await provider.matrix([riderLoc], points, { mode: 'transit', arrivalTime: anchor })
 
-  const probedPoints = coarse.map((c) => c.point)
-  const fine: Candidate[] = []
-  for (const f of [best.c.fraction - 0.12, best.c.fraction + 0.12]) {
-    if (f < 0.05 || f > 0.95) continue
-    for (const c of makeCandidates(host.base, host.depart, [f])) {
-      if (probedPoints.every((p) => haversineKm(p, c.point) >= 1.5)) {
-        fine.push(c)
-        probedPoints.push(c.point)
-      }
+  const durations = isReturn
+    ? points.map((_, i) => rows[i]?.[0]?.durationMin ?? Infinity)
+    : points.map((_, i) => rows[0]?.[i]?.durationMin ?? Infinity)
+
+  let bi = -1
+  let bestMin = Infinity
+  durations.forEach((d, i) => {
+    if (Number.isFinite(d) && d < bestMin) {
+      bestMin = d
+      bi = i
     }
-  }
-  const fineErrors: Error[] = []
-  const fineHits = (await mapLimit(fine, 2, (c) => probe(c, fineErrors))).filter(isHit)
-  for (const h of fineHits) if (h.r.durationMin < best.r.durationMin) best = h
+  })
+  // Every candidate unreachable by transit — a real answer, not a failure.
+  if (bi < 0) return null
+
+  const winner = candidates[bi]
+  const r = await provider.route(
+    isReturn
+      ? { origin: winner.point, destination: riderLoc, mode: 'transit', departureTime: winner.eta }
+      : { origin: riderLoc, destination: winner.point, mode: 'transit', arrivalTime: winner.eta },
+  )
+  if (!r) return null
+  const best = { c: winner, r }
 
   const steps = best.r.transitSteps ?? []
   const transitLegs = steps.filter((st) => st.kind === 'transit')
@@ -811,6 +812,7 @@ async function planFriend(
       loc,
       isReturn,
       loadMin,
+      candidates,
     )
     if (meetup) {
       const lineSummary = meetup.steps
