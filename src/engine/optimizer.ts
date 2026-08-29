@@ -100,7 +100,21 @@ interface Candidate {
   eta: Date
 }
 
-const SAMPLE_FRACTIONS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+/**
+ * Where along the driver's route we look for somewhere to meet.
+ *
+ * Every point costs a matrix element per rider per leg, and once the transit
+ * scan moved onto a matrix those elements became the binding constraint on how
+ * many plans a month fit inside Google's free tier — nine points capped it at
+ * about 81, five lifts it to about 128.
+ *
+ * Five is not the quality loss it looks like. The scan this replaced probed
+ * three points and then refined around the winner, so for transit meetups this
+ * is equal or better coverage than every figure in the field-test record was
+ * measured on. Only the drive-and-park search gets coarser, and it snaps to a
+ * real parking facility afterwards anyway.
+ */
+const SAMPLE_FRACTIONS = [0.15, 0.3, 0.5, 0.7, 0.85]
 const DEPART_SLACK_MIN = 10
 const round1 = (n: number) => Math.round(n * 10) / 10
 const round2 = (n: number) => Math.round(n * 100) / 100
