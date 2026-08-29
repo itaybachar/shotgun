@@ -106,51 +106,6 @@ export default function FriendEditor({ friends, onChange, provider }: Props) {
             />
           </div>
 
-          {f.relay ? (
-            <div className="relay-box">
-              <div className="friend-head">
-                <Icon name="relay" size={17} />
-                <input
-                  type="text"
-                  value={f.relay.name}
-                  placeholder="Relay driver's name"
-                  onChange={(e) =>
-                    update(f.id, {
-                      relay: { ...(f.relay as NonNullable<Friend['relay']>), name: e.target.value },
-                    })
-                  }
-                />
-                <button
-                  type="button"
-                  className="friend-remove"
-                  aria-label="Remove relay driver"
-                  onClick={() => update(f.id, { relay: undefined })}
-                >
-                  <Icon name="close" size={17} />
-                </button>
-              </div>
-              <PlaceInput
-                label="Relay driver starts from"
-                placeholder="Their place, nearer the destination…"
-                value={f.relay.place}
-                onChange={(place) =>
-                  update(f.id, {
-                    relay: { ...(f.relay as NonNullable<Friend['relay']>), place },
-                  })
-                }
-                provider={provider}
-              />
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="link-btn"
-              onClick={() => update(f.id, { relay: { name: 'Relay', place: null } })}
-            >
-              <Icon name="relay" size={15} />
-              add a relay driver — someone who could grab {f.name || 'them'} near the destination
-            </button>
-          )}
         </div>
       ))}
 

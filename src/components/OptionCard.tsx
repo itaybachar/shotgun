@@ -10,7 +10,6 @@ const KIND_ICON: Record<TravelOption['kind'], IconName> = {
   'meet-taxi': 'cab',
   'full-transit': 'train',
   'own-car': 'nav',
-  relay: 'relay',
 }
 
 const COST_LABEL: Partial<Record<TravelOption['kind'], string>> = {
@@ -73,11 +72,6 @@ export default function OptionCard({
         <span className={`fig ${o.driverAddedMin === 0 ? 'zero' : ''}`}>
           YOU +{fmtDur(o.driverAddedMin).toUpperCase()}
         </span>
-        {o.relayName != null && o.relayAddedMin != null && (
-          <span className="fig">
-            {o.relayName.toUpperCase()} +{fmtDur(o.relayAddedMin).toUpperCase()}
-          </span>
-        )}
         <span className="fig">
           {friendName.toUpperCase()}{' '}
           {o.friendMin === 0 ? 'NOTHING' : fmtDur(o.friendMin).toUpperCase()}

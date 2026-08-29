@@ -143,9 +143,6 @@ function mirrorOf(
         legal.find((o) => o.kind === 'meet-driver' && !!o.bringsOwnCar === !!outOpt.bringsOwnCar) ??
         legal.find((o) => o.kind === 'meet-driver')
       )
-    // a relay driver has no return-leg twin — fall through to the ranking
-    case 'relay':
-      return undefined
     default:
       return legal.find((o) => o.kind === outOpt.kind)
   }

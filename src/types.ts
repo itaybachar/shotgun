@@ -53,8 +53,6 @@ export interface Friend {
   modes: FriendModes
   /** Minutes to load this rider and their gear; overrides the trip default. */
   loadMin?: number
-  /** Another attendee (near the destination) willing to grab this friend from a transit hub. */
-  relay?: { name: string; place: Place | null }
 }
 
 export interface CostSettings {
@@ -79,7 +77,6 @@ export type OptionKind =
   | 'meet-taxi'
   | 'full-transit'
   | 'own-car'
-  | 'relay'
 
 /**
  * Where a rider and their car end up after a leg. The return leg is planned
@@ -135,11 +132,6 @@ export interface TravelOption {
   bringsOwnCar?: boolean
   /** Direct options: extra tolls this detour adds vs the base route. */
   tollDeltaUSD?: number
-  /** Relay options: who does the local pickup and what it costs them. */
-  relayName?: string
-  relayAddedMin?: number
-  /** Relay options: minutes before venue arrival when the relay pickup happens. */
-  relayPickupMin?: number
 }
 
 export interface FriendPlan {

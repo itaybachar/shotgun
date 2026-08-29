@@ -59,7 +59,7 @@ export function tripEnds(input: DirectionInput): TripEnds {
  */
 export function travelsSeparately(option: TravelOption): boolean {
   return (
-    option.kind === 'full-transit' || option.kind === 'relay' || option.kind === 'own-car'
+    option.kind === 'full-transit' || option.kind === 'own-car'
   )
 }
 
@@ -75,7 +75,6 @@ export function outcomeOf(option: TravelOption, trip: TripEnds): RiderOutcome {
       return { ...base, carAt: option.bringsOwnCar ? trip.driverHome : null, inDriverCar: true }
     case 'own-car':
       return { ...base, carAt: trip.destination, inDriverCar: false }
-    case 'relay':
     case 'full-transit':
       return { ...base, carAt: null, inDriverCar: false }
     // door pickup, transit meetup, cab meetup: they arrive with no vehicle
@@ -197,7 +196,7 @@ interface TransitMeetup {
 
 /**
  * Best station for the rider to reach a host driver's route by transit.
- * The host is the main driver normally, or a relay driver for relay options.
+ * The host is whoever's route is being met — today always the main driver.
  * Throws only if every candidate lookup errored (bad key etc.).
  */
 async function bestTransitMeetup(
@@ -337,7 +336,7 @@ async function planFriend(
       departureTime: departApprox,
     })
   // Rider time once they're in a car headed to the venue is deliberately free:
-  // that travel is already costed once through the (relay) driver's minutes.
+  // that travel is already costed once through the driver's minutes.
   const riderTotalVia = (fraction: number, friendMin: number, waitMin: number) =>
     isReturn
       ? fraction * base.durationMin + friendMin + waitMin
@@ -713,8 +712,7 @@ async function planFriend(
   }
 
   // D. Baseline: friend takes transit the whole way, no pickup. Computed before
-  // the meetup scan (no service to the venue ⇒ don't burn probes) and before
-  // the relay option, which intercepts stations along this very journey.
+  // the meetup scan so that no service to the venue means we don't burn probes.
   let fullTransitRoute: RouteResult | null = null
   if (friend.modes.transit) {
     try {
@@ -799,146 +797,6 @@ async function planFriend(
     planWarnings.push('No transit service found for this window.')
   }
 
-  // F. Relay pickup: rider takes long-haul transit toward the venue; another
-  // attendee collects them at a station along the RIDER's journey (out-and-back
-  // detours included — crucial when the relay driver lives near the venue).
-  // Outbound only.
-  if (!isReturn && friend.modes.transit && friend.relay?.place && input.arriveBy) {
-    const relay = friend.relay as { name: string; place: Place }
-    try {
-      const relayBase = await provider.route({
-        origin: relay.place.location,
-        destination: input.driverTo.location,
-        mode: 'driving',
-      })
-      if (relayBase) {
-        let built = false
-
-        // Intercept hubs = transit-leg arrival stops of the rider's own journey.
-        const ftSteps = fullTransitRoute?.transitSteps ?? []
-        interface Hub {
-          name: string
-          location: LatLng
-          riderMin: number
-          stepIdx: number
-        }
-        const hubs: Hub[] = []
-        let cum = 0
-        ftSteps.forEach((st, i) => {
-          cum += st.durationMin
-          if (st.kind !== 'transit' || !st.arriveStop || !st.arriveStopLocation) return
-          if (haversineKm(st.arriveStopLocation, loc) < 2) return
-          if (hubs.some((hb) => haversineKm(hb.location, st.arriveStopLocation as LatLng) < 0.3))
-            return
-          const riderMin =
-            fullTransitRoute?.departureTime && st.arriveTime
-              ? minutesBetween(fullTransitRoute.departureTime, st.arriveTime)
-              : cum
-          hubs.push({ name: st.arriveStop, location: st.arriveStopLocation, riderMin, stepIdx: i })
-        })
-
-        let bestHub: { hub: Hub; dr: RouteResult; relayAdded: number; sc: number } | null = null
-        // Venue-end stops are the plausible intercepts; cap refinement calls.
-        for (const hub of hubs.slice(-4)) {
-          try {
-            const dr = await provider.route({
-              origin: relay.place.location,
-              destination: input.driverTo.location,
-              waypoints: [hub.location],
-              mode: 'driving',
-            })
-            if (!dr) continue
-            const relayAdded =
-              Math.max(0, dr.durationMin - relayBase.durationMin) + loadMin
-            const sc = score(relayAdded, hub.riderMin, 0, s)
-            if (!bestHub || sc < bestHub.sc) bestHub = { hub, dr, relayAdded, sc }
-          } catch {
-            // skip this hub
-          }
-        }
-
-        if (bestHub) {
-          const steps = ftSteps.slice(0, bestHub.hub.stepIdx + 1)
-          const lineSummary = steps
-            .filter((st) => st.kind === 'transit')
-            .map((l) => l.lineName)
-            .filter(Boolean)
-            .join(' → ')
-          const remainderMin = (bestHub.dr.legDurationsMin[1] ?? 0) + loadMin
-          options.push({
-            id: `${friend.id}:relay`,
-            kind: 'relay',
-            friendId: friend.id,
-            title: `Relay — ${relay.name} grabs them`,
-            meetingPoint: { name: bestHub.hub.name, location: bestHub.hub.location },
-            driverAddedMin: 0,
-            relayName: relay.name,
-            relayAddedMin: round1(bestHub.relayAdded),
-            relayPickupMin: round1(remainderMin),
-            friendMin: round1(bestHub.hub.riderMin),
-            waitMin: 0,
-            totalScoreMin: bestHub.sc,
-            reason: `${friend.name} rides ${lineSummary || 'transit'} to ${bestHub.hub.name}; ${relay.name} runs ${fmtDur(bestHub.relayAdded)} out from ${relay.place.name} to grab them — costs you nothing.`,
-            warnings: [
-              `${friend.name} rides in ${relay.name}'s car — they split gas with ${relay.name}, not you.`,
-            ],
-            transitSteps: steps,
-            riderTotalMin: round1(bestHub.hub.riderMin + remainderMin),
-          })
-          built = true
-        }
-
-        // Fallback: no usable hubs on the rider's journey — scan the relay
-        // driver's own route the way v1.1 did.
-        if (!built) {
-          const relayDepart = addMinutes(
-            input.arriveBy,
-            -(relayBase.durationMin + DEPART_SLACK_MIN),
-          )
-          const meetup = await bestTransitMeetup(
-            provider,
-            { from: relay.place, to: input.driverTo, base: relayBase, depart: relayDepart },
-            loc,
-            false,
-            loadMin,
-          )
-          if (meetup) {
-            const lineSummary = meetup.steps
-              .filter((st) => st.kind === 'transit')
-              .map((l) => l.lineName)
-              .filter(Boolean)
-              .join(' → ')
-            const relayPickupMin = (1 - meetup.fraction) * relayBase.durationMin
-            options.push({
-              id: `${friend.id}:relay`,
-              kind: 'relay',
-              friendId: friend.id,
-              title: `Relay — ${relay.name} grabs them`,
-              meetingPoint: meetup.meetingPoint,
-              driverAddedMin: 0,
-              relayName: relay.name,
-              relayAddedMin: round1(meetup.hostAddedMin),
-              relayPickupMin: round1(relayPickupMin),
-              friendMin: round1(meetup.friendMin),
-              waitMin: round1(meetup.waitMin),
-              totalScoreMin: score(meetup.hostAddedMin, meetup.friendMin, meetup.waitMin, s),
-              reason: `${friend.name} rides ${lineSummary || 'transit'} toward the venue; ${relay.name} collects them at ${meetup.meetingPoint.name} on their own way in — costs you nothing.`,
-              warnings: [
-                `${friend.name} rides in ${relay.name}'s car — they split gas with ${relay.name}, not you.`,
-              ],
-              transitSteps: meetup.steps,
-              riderTotalMin: round1(meetup.friendMin + meetup.waitMin + relayPickupMin),
-            })
-          } else {
-            planWarnings.push(`No transit link-up onto ${relay.name}'s route.`)
-          }
-        }
-      }
-    } catch (e) {
-      planWarnings.push(`Relay option unavailable: ${(e as Error).message}`)
-    }
-  }
-
   options.sort((a, b) => a.totalScoreMin - b.totalScoreMin)
 
   // Spell out the trade the winner is making.
@@ -995,14 +853,10 @@ export async function buildCombined(
 ): Promise<CombinedPlan> {
   const s = input.settings
   const isReturn = input.direction === 'return'
-  // Relay riders travel in the other attendee's car — like full-transit friends,
-  // they're not a waypoint for your car and not part of your cost split.
+  // Riders your car actually stops for. Anyone making their own way isn't a
+  // waypoint, and neither is someone who meets the car where it already starts.
   const riders = chosen.filter(
-    (o) =>
-      o.kind !== 'full-transit' &&
-      o.kind !== 'relay' &&
-      o.kind !== 'meet-driver' &&
-      o.meetingPoint,
+    (o) => !travelsSeparately(o) && o.kind !== 'meet-driver' && o.meetingPoint,
   )
   // In the car for the whole trip, but never a waypoint — they meet the car
   // where it already starts (or leave it where it already ends).
@@ -1182,28 +1036,6 @@ export async function buildCombined(
         who: f.name,
         icon: 'arrive',
         text: isReturn ? `${f.name} gets home` : `${f.name} meets you there`,
-      })
-    } else if (o.kind === 'relay' && !isReturn) {
-      const setOff = addMinutes(arrive, -(o.riderTotalMin ?? o.friendMin))
-      ev.push({
-        time: setOff,
-        who: f.name,
-        icon: 'transit',
-        text: `${f.name} heads for ${o.meetingPoint?.name ?? 'the hub'} — ${transitSummary(o.transitSteps) || 'transit'}`,
-      })
-      if (o.relayPickupMin != null && o.relayName) {
-        ev.push({
-          time: addMinutes(arrive, -o.relayPickupMin),
-          who: o.relayName,
-          icon: 'pickup',
-          text: `${o.relayName} grabs ${f.name} — ${o.meetingPoint?.name ?? 'the hub'}`,
-        })
-      }
-      ev.push({
-        time: arrive,
-        who: f.name,
-        icon: 'arrive',
-        text: `${f.name} rolls in with ${o.relayName ?? 'the relay'}`,
       })
     } else if (!isReturn) {
       ev.push({

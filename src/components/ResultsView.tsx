@@ -18,8 +18,8 @@ const EVENT_ICON: Record<string, IconName> = {
   drive: 'car',
   taxi: 'cab',
   transit: 'bus',
-  pickup: 'relay',
-  dropoff: 'relay',
+  pickup: 'handoff',
+  dropoff: 'handoff',
   arrive: 'flag',
 }
 
@@ -215,14 +215,6 @@ export default function ResultsView({
                 </div>
 
                 {fp.error && <div className="error-strip">{fp.error}</div>}
-
-                {isReturn &&
-                  selectedOption(bundle.out, sel.out, fp.friendId)?.kind === 'relay' && (
-                    <p className="station-warn" style={{ marginBottom: 14 }}>
-                      <Icon name="warn" size={13} />
-                      {friend.name} rode in with the relay driver — pick their ride home below.
-                    </p>
-                  )}
 
                 <div className="line">
                   {fp.options.map((o) => (

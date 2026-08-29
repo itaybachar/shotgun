@@ -65,15 +65,6 @@ function outboundLines(
         `• ${ft(setOff)} — set off: ${summary || 'transit'}`,
         `• ${ft(t)} — I grab you at ${point}`,
       ]
-    case 'relay': {
-      const start = addMinutes(plan.arrive, -(opt.riderTotalMin ?? opt.friendMin))
-      const grab =
-        opt.relayPickupMin != null ? addMinutes(plan.arrive, -opt.relayPickupMin) : plan.arrive
-      return [
-        `• ${ft(start)} — set off: ${summary || 'transit'}`,
-        `• ${ft(grab)} — ${opt.relayName ?? 'the relay'} grabs you at ${point}`,
-      ]
-    }
     case 'full-transit': {
       const start = addMinutes(plan.arrive, -opt.friendMin)
       return [
@@ -118,8 +109,6 @@ function returnLines(friend: Friend, opt: TravelOption, plan: CombinedPlan, tz: 
         `• ${ft(t)} — I drop you at ${point}`,
         `• ~${ft(addMinutes(t, opt.friendMin + opt.waitMin))} — home (${summary || 'transit'})`,
       ]
-    case 'relay':
-      return []
     case 'full-transit':
       return [
         `• ${ft(plan.depart)} — your route home: ${summary || 'transit'}`,

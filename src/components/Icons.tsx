@@ -10,7 +10,7 @@ export type IconName =
   | 'train'
   | 'cab'
   | 'home'
-  | 'relay'
+  | 'handoff'
   | 'pin'
   | 'flag'
   | 'nav'
@@ -70,7 +70,8 @@ export function IconSprite() {
           <path d="M3.6 11.2L12 4.5l8.4 6.7" />
           <path d="M6.2 10.3v9.2h11.6v-9.2" />
         </symbol>
-        <symbol id="ic-relay" viewBox="0 0 24 24" {...S}>
+        {/* converging arcs — the timeline's pickup / drop-off mark */}
+        <symbol id="ic-handoff" viewBox="0 0 24 24" {...S}>
           <path d="M3 15.5l3.6-3.6a2.4 2.4 0 0 1 3.4 0l1.3 1.3" />
           <path d="M21 15.5l-3.6-3.6a2.4 2.4 0 0 0-3.4 0l-1.3 1.3" />
           <path d="M8.4 8.2l2.2-2.2a2 2 0 0 1 2.8 0l2.2 2.2" />

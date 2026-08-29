@@ -64,9 +64,7 @@ export function riderRouteUrl(
 
   const mode: MapsMode =
     option.riderMode ??
-    (option.kind === 'meet-transit' || option.kind === 'relay' || option.kind === 'full-transit'
-      ? 'transit'
-      : 'driving')
+    (option.kind === 'meet-transit' || option.kind === 'full-transit' ? 'transit' : 'driving')
 
   // Full transit never meets the car — the rider goes all the way to the venue.
   const destination =

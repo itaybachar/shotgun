@@ -565,12 +565,6 @@ input[type='range'] {
   margin-top: 14px;
 }
 
-.relay-box {
-  margin-top: 14px;
-  border-left: 3px solid var(--violet);
-  padding: 4px 0 4px 15px;
-}
-
 .add-friend,
 .link-btn {
   background: none;
@@ -970,7 +964,6 @@ input[type='range'] {
 .station--meet-drive { --kind: var(--rose); }
 .station--meet-transit { --kind: var(--guide); }
 .station--meet-taxi { --kind: var(--amber); }
-.station--relay { --kind: var(--violet); }
 .station--full-transit { --kind: var(--faint); }
 .station--own-car { --kind: #d8a0ff; }
 
