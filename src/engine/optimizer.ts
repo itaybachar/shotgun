@@ -122,13 +122,38 @@ function score(driverPartyMin: number, riderTotalMin: number, s: CostSettings): 
 }
 
 /**
+ * How much faster driving yourself has to be before the app recommends it.
+ *
+ * Left to pure minutes, self-driving wins almost every time — no detour, no
+ * waiting — and a carpool app that routinely says "everyone drive separately"
+ * has argued itself out of a job. The benefits of sharing a car are real but
+ * aren't measured in minutes, so nothing in the score can see them. Money
+ * can't stand in either: pricing the extra fuel is worth pennies against tens
+ * of minutes, and Google exposes no parking-difficulty signal to borrow (both
+ * checked against live data on 2026-08-29).
+ *
+ * So this is a stated product stance, not a measurement: a second car at the
+ * destination is worth about this many rider-minutes. Deliberately internal —
+ * it's ours to tune, not a dial to hand the user.
+ */
+const SECOND_CAR_PENALTY_MIN = 25
+
+/** Only a car left at the destination counts — a car parked at a park-and-ride
+ *  or on the driver's street is still one car arriving. */
+const addsCarAtDestination = (o: TravelOption) => o.kind === 'own-car'
+
+/**
  * Score and order a rider's options from the figures printed on their own
  * cards. Deliberately a single pass after every option is built rather than a
  * number each builder computes for itself — that is how the ranking and the
  * displayed total drifted apart in the first place.
  */
 function rankOptions(options: TravelOption[], s: CostSettings): void {
-  for (const o of options) o.totalScoreMin = score(o.driverAddedMin, o.riderTotalMin, s)
+  for (const o of options) {
+    o.totalScoreMin =
+      score(o.driverAddedMin, o.riderTotalMin, s) +
+      (addsCarAtDestination(o) ? SECOND_CAR_PENALTY_MIN : 0)
+  }
   options.sort((a, b) => a.totalScoreMin - b.totalScoreMin)
 }
 
@@ -842,6 +867,15 @@ async function planFriend(
     const vsTransit = fullTransit ? fullTransit.riderTotalMin - best.riderTotalMin : 0
     if (fullTransit && best !== fullTransit && vsTransit >= 3) {
       best.reason += ` Saves ${friend.name} ${fmtDur(vsTransit)} vs full transit.`
+    }
+    // Say out loud when we've chosen sharing a car over the rider's fastest
+    // option. The stance belongs on the card, not buried inside the score.
+    const ownCar = options.find(addsCarAtDestination)
+    if (ownCar && best !== ownCar) {
+      const faster = best.riderTotalMin - ownCar.riderTotalMin
+      if (faster >= 5) {
+        best.reason += ` ${friend.name} could shave ${fmtDur(faster)} driving themselves — worth it if they'd rather, but that's another car at ${input.driverTo.name}.`
+      }
     }
     best.warnings.push(...planWarnings)
   }
