@@ -551,9 +551,13 @@ export class GoogleProvider implements RoutingProvider {
     const places = (google.maps as unknown as { places?: Record<string, any> }).places
     if (!places?.Place?.searchNearby) return null
     // Conservative, known-valid type set (an unknown type fails the whole call).
+    // 'transit_station' is deliberately absent for 'park': it matches every bus
+    // stop, and in a dense corridor those fill all the nearest-first result
+    // slots before any real lot appears — which is how riders were sent to
+    // park at bare street intersections. Park-and-rides carry 'parking' anyway.
     const includedTypes =
       purpose === 'park'
-        ? ['parking', 'shopping_mall', 'supermarket', 'transit_station', 'rest_stop']
+        ? ['parking', 'shopping_mall', 'supermarket', 'rest_stop']
         : [
             'parking',
             'shopping_mall',
@@ -565,19 +569,68 @@ export class GoogleProvider implements RoutingProvider {
           ]
     try {
       const { places: results } = await places.Place.searchNearby({
-        fields: ['displayName', 'location', 'formattedAddress'],
+        fields: ['displayName', 'location', 'formattedAddress', 'parkingOptions', 'types'],
         locationRestriction: { center: p, radius: 3000 },
         includedTypes,
-        maxResultCount: 3,
+        // Headroom for the filters below to have something left to choose from.
+        maxResultCount: 8,
         rankPreference: places.SearchNearbyRankPreference?.DISTANCE ?? 'DISTANCE',
       })
-      const first = results?.[0]
-      if (!first?.location) return null
+      type Candidate = {
+        location?: { lat: () => number; lng: () => number }
+        displayName?: string
+        formattedAddress?: string
+        id?: string
+        types?: string[]
+        parkingOptions?: Record<string, unknown> | null
+      }
+      let usable = ((results ?? []) as Candidate[]).filter((r) => r.location)
+
+      if (purpose === 'park') {
+        // A bus stop is not somewhere to leave a car for six hours. They come
+        // back because transit_station is in the search set (which earns its
+        // place for the drop-off purpose), so filter them out here instead.
+        const isStop = (r: Candidate) =>
+          !!r.types?.some((t) => t === 'bus_stop' || t === 'transit_stop')
+        // Google's `parking` type covers residential garages, and gives nothing
+        // to tell them from a commercial lot — around the Beacon Hill sample
+        // both the condo garage and a real lot came back with no types or flags
+        // to separate them. The name is the only signal there is.
+        const isResidential = (r: Candidate) =>
+          /\b(condo|condominium|apartment|residen)/i.test(r.displayName ?? '')
+        const filtered = usable.filter((r) => !isStop(r) && !isResidential(r))
+        if (filtered.length) usable = filtered
+      }
+      if (!usable.length) return null
+
+      // Positive evidence of a public facility, where Google offers any. Both
+      // signals are absent far more often than not, so they rank rather than
+      // gate: three of four lots around Lumen Field carry no parkingOptions.
+      const isParkingTyped = (r: Candidate) =>
+        !!r.types?.some((t) => t === 'parking' || t === 'parking_lot' || t === 'parking_garage')
+      const isPublicFacility = (r: Candidate) => {
+        const o = r.parkingOptions
+        return (
+          !!o &&
+          (o.hasPaidParkingLot === true ||
+            o.hasFreeParkingLot === true ||
+            o.hasPaidGarageParking === true ||
+            o.hasFreeGarageParking === true)
+        )
+      }
+      const chosen =
+        purpose === 'park'
+          ? usable.find((r) => isPublicFacility(r) && isParkingTyped(r)) ??
+            usable.find(isParkingTyped) ??
+            usable[0]
+          : usable[0]
+      const loc = chosen.location
+      if (!loc) return null
       return {
-        name: first.displayName ?? 'Meetup spot',
-        address: first.formattedAddress ?? undefined,
-        location: { lat: first.location.lat(), lng: first.location.lng() },
-        placeId: first.id ?? undefined,
+        name: chosen.displayName ?? 'Meetup spot',
+        address: chosen.formattedAddress ?? undefined,
+        location: { lat: loc.lat(), lng: loc.lng() },
+        placeId: chosen.id ?? undefined,
       }
     } catch {
       return null
