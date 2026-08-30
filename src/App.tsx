@@ -43,6 +43,11 @@ import { loadSkin, saveSkin, type Skin } from './skin'
 import { devMode, resolveApiKey, setDevMode } from './devMode'
 
 const KEY_STORAGE = 'shotgun.gmaps-key'
+/** However fast a plan actually resolves, the overlay stays up at least this
+ *  long — long enough to read as "it did something", short enough that a
+ *  real multi-second plan never feels artificially held back. */
+const MIN_BUSY_MS = 500
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const COSTS_STORAGE = 'shotgun.costs'
 
 const DEFAULT_SETTINGS: CostSettings = {
@@ -392,6 +397,15 @@ function Planner() {
     setBusy('Firing up…')
     provider.reset()
     const startedAt = performance.now()
+    // A re-plan that hits nothing but the session cache — same trip, a settings
+    // tweak that doesn't change any request — can finish in under 20ms. Every
+    // provider call up to that point resolves through microtasks with no real
+    // I/O, so the browser never gets a macrotask boundary to paint on, and the
+    // busy overlay is set and cleared without ever being drawn: the screen
+    // looks like it did nothing, then jumps straight to the answer.
+    // One forced frame guarantees it paints at all; MIN_BUSY_MS guarantees it's
+    // visible long enough to read as "this worked" rather than a flicker.
+    await new Promise(requestAnimationFrame)
     try {
       await provider.ready()
       // A venue geocodes to the middle of its footprint, which for a stadium or
@@ -501,6 +515,8 @@ function Planner() {
           : msg,
       )
     } finally {
+      const elapsedMs = performance.now() - startedAt
+      if (elapsedMs < MIN_BUSY_MS) await sleep(MIN_BUSY_MS - elapsedMs)
       setBusy(null)
     }
   }
