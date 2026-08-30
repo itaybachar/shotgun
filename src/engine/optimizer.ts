@@ -186,12 +186,18 @@ function preferSharingWhenItsClose(options: TravelOption[]): void {
   if (!own || options[0] !== own) return
 
   const tolerance = Math.max(SHARE_TOLERANCE_FLOOR_MIN, SHARE_TOLERANCE_FRACTION * own.riderTotalMin)
+  // The driver never spends longer collecting someone than that person's whole
+  // journey would have taken. Without this the five-minute floor turns absurd on
+  // short trips: a rider three minutes from the arena was getting a door pickup
+  // that cost the driver five, which is the same mistake the old second-car
+  // penalty made from the other direction.
+  const driverCeiling = Math.min(tolerance, own.riderTotalMin)
   const shared = options.filter(
     (o) =>
       o !== own &&
       !travelsSeparately(o) &&
       o.riderTotalMin - own.riderTotalMin <= tolerance &&
-      o.driverAddedMin <= tolerance,
+      o.driverAddedMin <= driverCeiling,
   )
   if (!shared.length) return
 
