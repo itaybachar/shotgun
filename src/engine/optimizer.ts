@@ -100,7 +100,21 @@ interface Candidate {
   eta: Date
 }
 
-const SAMPLE_FRACTIONS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+/**
+ * Where along the driver's route we look for somewhere to meet.
+ *
+ * Every point costs a matrix element per rider per leg, and once the transit
+ * scan moved onto a matrix those elements became the binding constraint on how
+ * many plans a month fit inside Google's free tier — nine points capped it at
+ * about 81, five lifts it to about 128.
+ *
+ * Five is not the quality loss it looks like. The scan this replaced probed
+ * three points and then refined around the winner, so for transit meetups this
+ * is equal or better coverage than every figure in the field-test record was
+ * measured on. Only the drive-and-park search gets coarser, and it snaps to a
+ * real parking facility afterwards anyway.
+ */
+const SAMPLE_FRACTIONS = [0.15, 0.3, 0.5, 0.7, 0.85]
 const DEPART_SLACK_MIN = 10
 const round1 = (n: number) => Math.round(n * 10) / 10
 const round2 = (n: number) => Math.round(n * 100) / 100
@@ -122,39 +136,80 @@ function score(driverPartyMin: number, riderTotalMin: number, s: CostSettings): 
 }
 
 /**
- * How much faster driving yourself has to be before the app recommends it.
- *
- * Left to pure minutes, self-driving wins almost every time — no detour, no
- * waiting — and a carpool app that routinely says "everyone drive separately"
- * has argued itself out of a job. The benefits of sharing a car are real but
- * aren't measured in minutes, so nothing in the score can see them. Money
- * can't stand in either: pricing the extra fuel is worth pennies against tens
- * of minutes, and Google exposes no parking-difficulty signal to borrow (both
- * checked against live data on 2026-08-29).
- *
- * So this is a stated product stance, not a measurement: a second car at the
- * destination is worth about this many rider-minutes. Deliberately internal —
- * it's ours to tune, not a dial to hand the user.
- */
-const SECOND_CAR_PENALTY_MIN = 25
-
-/** Only a car left at the destination counts — a car parked at a park-and-ride
- *  or on the driver's street is still one car arriving. */
-const addsCarAtDestination = (o: TravelOption) => o.kind === 'own-car'
-
-/**
  * Score and order a rider's options from the figures printed on their own
  * cards. Deliberately a single pass after every option is built rather than a
  * number each builder computes for itself — that is how the ranking and the
  * displayed total drifted apart in the first place.
+ *
+ * Time only. A flat 25-minute penalty on arriving in your own car used to sit
+ * here, standing in for "a second car at the destination is worth something".
+ * Itay's call to remove it: whether a second car is worth avoiding is genuinely
+ * subjective and situational — obvious on a long haul (gas, company), obvious
+ * in a city with bad parking, and unreasonable over short distances unless the
+ * rider is already on the way — and a single constant can't tell those apart.
+ * Money can't stand in either: parking rates don't exist in any Google API, and
+ * gas prices are car-dependent guesses. So every option is shown and ranked on
+ * minutes alone, and the rider picks.
  */
 function rankOptions(options: TravelOption[], s: CostSettings): void {
   for (const o of options) {
-    o.totalScoreMin =
-      score(o.driverAddedMin, o.riderTotalMin, s) +
-      (addsCarAtDestination(o) ? SECOND_CAR_PENALTY_MIN : 0)
+    o.totalScoreMin = score(o.driverAddedMin, o.riderTotalMin, s)
   }
   options.sort((a, b) => a.totalScoreMin - b.totalScoreMin)
+  preferSharingWhenItsClose(options)
+}
+
+/**
+ * How much longer a rider's journey may take before sharing the car stops being
+ * worth it. Proportional, because Itay's rule is proportional: a long haul is an
+ * easy carpool for the fuel and the company, while over a short hop it only
+ * makes sense if someone is genuinely on the way. Ten minutes is nothing across
+ * the Cascades and most of the trip across town.
+ */
+const SHARE_TOLERANCE_FRACTION = 0.15
+const SHARE_TOLERANCE_FLOOR_MIN = 5
+
+/**
+ * Ranking on pure minutes hands almost every rider with a car the same answer:
+ * drive yourself. It is arithmetically right and it is not what anyone does —
+ * on the Stevens Pass run it split a carload four ways to save each of them
+ * five to ten minutes.
+ *
+ * So this is a tie-break, not a thumb on the scale. When driving themselves
+ * wins by less than the tolerance above, and collecting them costs the driver
+ * no more than that either, the shared option is promoted. Nothing is hidden:
+ * every option keeps its honest score and its place in the list, and the winner
+ * says what the trade was.
+ */
+function preferSharingWhenItsClose(options: TravelOption[]): void {
+  const own = options.find((o) => o.kind === 'own-car')
+  if (!own || options[0] !== own) return
+
+  const tolerance = Math.max(SHARE_TOLERANCE_FLOOR_MIN, SHARE_TOLERANCE_FRACTION * own.riderTotalMin)
+  // The driver never spends longer collecting someone than that person's whole
+  // journey would have taken. Without this the five-minute floor turns absurd on
+  // short trips: a rider three minutes from the arena was getting a door pickup
+  // that cost the driver five, which is the same mistake the old second-car
+  // penalty made from the other direction.
+  const driverCeiling = Math.min(tolerance, own.riderTotalMin)
+  const shared = options.filter(
+    (o) =>
+      o !== own &&
+      !travelsSeparately(o) &&
+      o.riderTotalMin - own.riderTotalMin <= tolerance &&
+      o.driverAddedMin <= driverCeiling,
+  )
+  if (!shared.length) return
+
+  const best = shared.reduce((a, b) => (a.totalScoreMin <= b.totalScoreMin ? a : b))
+  options.splice(options.indexOf(best), 1)
+  options.unshift(best)
+
+  const costsRider = Math.max(0, best.riderTotalMin - own.riderTotalMin)
+  best.reason +=
+    costsRider >= 1
+      ? ` Driving themselves would save about ${fmtDur(costsRider)} — close enough that riding together wins on one less car.`
+      : ` No slower than driving themselves, and one less car.`
 }
 
 /** Same spot on the ground, allowing for geocoding jitter (~60m). */
@@ -178,11 +233,15 @@ export async function planDirection(
   onProgress?.(
     input.direction === 'outbound' ? 'Computing your route out…' : 'Computing the route home…',
   )
+  // On a return leg this is the only base call, so it carries the toll request.
+  // Outbound re-asks with a departure time below, and the tolls ride on that
+  // one instead — no point pricing a route we are about to throw away.
   let base = await provider.route({
     origin: input.driverFrom.location,
     destination: input.driverTo.location,
     mode: 'driving',
     departureTime: input.departAt,
+    withTolls: !!input.departAt,
   })
   if (!base) throw new Error('No driving route found between start and destination.')
 
@@ -200,6 +259,7 @@ export async function planDirection(
       destination: input.driverTo.location,
       mode: 'driving',
       departureTime: departApprox,
+      withTolls: true,
     })
     if (timed) {
       base = timed
@@ -209,25 +269,35 @@ export async function planDirection(
   // Dense sampling is fine here: these feed one Distance Matrix call, not Directions.
   const candidates = makeCandidates(base, departApprox, SAMPLE_FRACTIONS)
 
-  let baseTollsUSD: number | null = null
-  try {
-    baseTollsUSD = await provider.estimateTollsUSD(
-      input.driverFrom.location,
-      input.driverTo.location,
-      [],
-      departApprox,
-    )
-  } catch {
-    baseTollsUSD = null
+  // Came back on the base route itself rather than as its own billed request.
+  // The one gap is an outbound trip already in the past, which skips the timed
+  // re-ask above and so never got a priced route; ask once rather than let the
+  // whole trip silently lose its tolls.
+  if (base.tollsUSD === undefined) {
+    const priced = await provider.route({
+      origin: input.driverFrom.location,
+      destination: input.driverTo.location,
+      mode: 'driving',
+      departureTime: input.departAt,
+      withTolls: true,
+    })
+    if (priced) base = priced
   }
+  const baseTollsUSD: number | null = base.tollsUSD ?? null
 
-  const friendPlans: FriendPlan[] = []
-  for (const friend of input.friends) {
-    onProgress?.(`Working out options for ${friend.name}…`)
-    friendPlans.push(
-      await planFriend(provider, input, base, departApprox, candidates, baseTollsUSD, friend),
-    )
-  }
+  // Riders are planned concurrently. Each one's options depend only on the
+  // shared base route, never on another rider — so running them in sequence was
+  // costing roughly the number of riders in wall-clock time for nothing. Bounded
+  // at three: the cap on riders today, and low enough not to trip the
+  // per-minute limit that the retry path exists to absorb.
+  onProgress?.(
+    input.friends.length > 1
+      ? `Working out options for ${input.friends.length} riders…`
+      : `Working out options for ${input.friends[0]?.name ?? 'your rider'}…`,
+  )
+  const friendPlans = await mapLimit(input.friends, 3, (friend) =>
+    planFriend(provider, input, base, departApprox, candidates, friend),
+  )
 
   return { direction: input.direction, base, departApprox, baseTollsUSD, friendPlans }
 }
@@ -252,49 +322,50 @@ async function bestTransitMeetup(
   riderLoc: LatLng,
   isReturn: boolean,
   loadMin: number,
+  candidates: Candidate[],
 ): Promise<TransitMeetup | null> {
-  const probe = async (c: Candidate, errors: Error[]) => {
-    try {
-      const r = await provider.route(
-        isReturn
-          ? { origin: c.point, destination: riderLoc, mode: 'transit', departureTime: c.eta }
-          : { origin: riderLoc, destination: c.point, mode: 'transit', arrivalTime: c.eta },
-      )
-      return r ? { c, r } : null
-    } catch (e) {
-      errors.push(e as Error)
-      return null
-    }
-  }
-  const isHit = (h: { c: Candidate; r: RouteResult } | null): h is { c: Candidate; r: RouteResult } =>
-    h !== null
+  if (!candidates.length) return null
 
-  // Coarse pass, then refine around the winner — lands on (nearly) the same
-  // meetup as a dense 9-point scan for about half the Directions calls.
-  const coarseErrors: Error[] = []
-  const coarse = makeCandidates(host.base, host.depart, [0.2, 0.5, 0.8])
-  const coarseHits = (await mapLimit(coarse, 3, (c) => probe(c, coarseErrors))).filter(isHit)
-  if (!coarseHits.length) {
-    if (coarse.length > 0 && coarseErrors.length === coarse.length) throw coarseErrors[0]
-    return null
-  }
-  let best = coarseHits[0]
-  for (const h of coarseHits) if (h.r.durationMin < best.r.durationMin) best = h
+  // One matrix over every candidate at once, then a single real lookup for the
+  // winner. This replaces a three-point coarse scan plus a two-point refinement
+  // — five route calls to compare three or four places. Measured, transit was
+  // two thirds of all routing a plan did.
+  //
+  // The trade: a matrix takes one time for every pair, while each candidate is
+  // really passed at its own moment. So the ranking is done against the middle
+  // of the drive and the winner is then priced at its true eta. Transit
+  // *duration* from a rider to a point moves far less over an hour than the
+  // choice of point does, and the old coarse pass was a rougher approximation
+  // in space than this is in time.
+  const anchor = candidates[Math.floor(candidates.length / 2)]?.eta ?? host.depart
+  const points = candidates.map((c) => c.point)
+  const rows = isReturn
+    ? await provider.matrix(points, [riderLoc], { mode: 'transit', departureTime: anchor })
+    : await provider.matrix([riderLoc], points, { mode: 'transit', arrivalTime: anchor })
 
-  const probedPoints = coarse.map((c) => c.point)
-  const fine: Candidate[] = []
-  for (const f of [best.c.fraction - 0.12, best.c.fraction + 0.12]) {
-    if (f < 0.05 || f > 0.95) continue
-    for (const c of makeCandidates(host.base, host.depart, [f])) {
-      if (probedPoints.every((p) => haversineKm(p, c.point) >= 1.5)) {
-        fine.push(c)
-        probedPoints.push(c.point)
-      }
+  const durations = isReturn
+    ? points.map((_, i) => rows[i]?.[0]?.durationMin ?? Infinity)
+    : points.map((_, i) => rows[0]?.[i]?.durationMin ?? Infinity)
+
+  let bi = -1
+  let bestMin = Infinity
+  durations.forEach((d, i) => {
+    if (Number.isFinite(d) && d < bestMin) {
+      bestMin = d
+      bi = i
     }
-  }
-  const fineErrors: Error[] = []
-  const fineHits = (await mapLimit(fine, 2, (c) => probe(c, fineErrors))).filter(isHit)
-  for (const h of fineHits) if (h.r.durationMin < best.r.durationMin) best = h
+  })
+  // Every candidate unreachable by transit — a real answer, not a failure.
+  if (bi < 0) return null
+
+  const winner = candidates[bi]
+  const r = await provider.route(
+    isReturn
+      ? { origin: winner.point, destination: riderLoc, mode: 'transit', departureTime: winner.eta }
+      : { origin: riderLoc, destination: winner.point, mode: 'transit', arrivalTime: winner.eta },
+  )
+  if (!r) return null
+  const best = { c: winner, r }
 
   const steps = best.r.transitSteps ?? []
   const transitLegs = steps.filter((st) => st.kind === 'transit')
@@ -347,14 +418,17 @@ async function planFriend(
   base: RouteResult,
   departApprox: Date,
   candidates: Candidate[],
-  baseTollsUSD: number | null,
   friend: Friend,
 ): Promise<FriendPlan> {
   const s = input.settings
   const isReturn = input.direction === 'return'
   const loc = (friend.place as Place).location
   const options: TravelOption[] = []
-  const planWarnings: string[] = []
+  // Two buckets, deliberately. "No transit service here" is an answer; "the
+  // drive-time lookup threw" means the list below is incomplete and the user
+  // is about to read a subset as though it were everything.
+  const failures: string[] = []
+  const notes: string[] = []
   // Gear-heavy riders slow the stop down; skis aren't a backpack.
   const loadMin = friend.loadMin ?? s.pickupBufferMin
 
@@ -374,13 +448,14 @@ async function planFriend(
       carSpots.push(spot)
     }
   }
-  const driverRouteVia = (point: LatLng) =>
+  const driverRouteVia = (point: LatLng, withTolls = false) =>
     provider.route({
       origin: input.driverFrom.location,
       destination: input.driverTo.location,
       waypoints: [point],
       mode: 'driving',
       departureTime: departApprox,
+      withTolls,
     })
   // Rider time once they're in a car headed to the venue is deliberately free:
   // that travel is already costed once through the driver's minutes.
@@ -391,27 +466,16 @@ async function planFriend(
 
   // A. Door pickup / drop-off
   try {
+    // Deliberately not priced for tolls. Asking would cost no extra request but
+    // would escalate this route to the Enterprise tier, and the answer was only
+    // ever informational: score() ignores cost entirely, so the figure never
+    // moved a recommendation. Six of these per plan were two thirds of the
+    // tightest allowance Google gives. The combined route reports tolls per leg
+    // instead, which attributes them to the pickup that actually incurred them
+    // rather than differencing two hypothetical routes.
     const r = await driverRouteVia(loc)
     if (r) {
       const driverAdded = Math.max(0, r.durationMin - base.durationMin) + loadMin
-      let tollDeltaUSD: number | undefined
-      // Both lookups must come back priced. Toll pricing is route-specific, not
-      // corridor-specific — the same origin and destination can be priced with
-      // waypoints and unpriced without — so differencing a priced route against
-      // an unpriced one reports the whole trip's tolls as this detour's cost.
-      if (baseTollsUSD != null) {
-        try {
-          const t = await provider.estimateTollsUSD(
-            input.driverFrom.location,
-            input.driverTo.location,
-            [loc],
-            departApprox,
-          )
-          if (t != null) tollDeltaUSD = round2(Math.max(0, t - baseTollsUSD))
-        } catch {
-          // no toll delta shown
-        }
-      }
       options.push({
         id: `${friend.id}:direct`,
         kind: 'direct',
@@ -421,8 +485,6 @@ async function planFriend(
         driverAddedMin: round1(driverAdded),
         friendMin: 0,
         waitMin: 0,
-        costUSD: tollDeltaUSD && tollDeltaUSD > 0.5 ? tollDeltaUSD : undefined,
-        tollDeltaUSD,
         totalScoreMin: 0, // rankOptions() sets this
         reason: isReturn
           ? `You take ${friend.name} all the way home — zero effort for them.`
@@ -433,7 +495,7 @@ async function planFriend(
       })
     }
   } catch (e) {
-    planWarnings.push(`Door ${isReturn ? 'drop-off' : 'pickup'} failed: ${(e as Error).message}`)
+    failures.push(`Door ${isReturn ? 'drop-off' : 'pickup'} lookup failed`)
   }
 
   // Driving matrix feeds both the drive-and-park and taxi options. Treated as
@@ -448,18 +510,23 @@ async function planFriend(
   let selfDrive: { durationMin: number; distanceKm: number } | null = null
   if (friend.modes.drive || friend.modes.taxi) {
     try {
-      const rows = await provider.driveMatrix(loc, [
-        ...candidates.map((c) => c.point),
-        driverEndPoint,
-        tripFarEnd.location,
-      ])
+      // No departureTime: this stays traffic-unaware, as it has always been.
+      // Adding one would move every figure on every card at once, which is a
+      // change to make deliberately and verify, not a side effect of reshaping
+      // the call.
+      const [row] = await provider.matrix(
+        [loc],
+        [...candidates.map((c) => c.point), driverEndPoint, tripFarEnd.location],
+        { mode: 'driving' },
+      )
+      const rows = row ?? []
       matrix = rows.slice(0, candidates.length)
       const finite = (m?: { durationMin: number; distanceKm: number }) =>
         m && Number.isFinite(m.durationMin) ? m : null
       toDriverDrive = finite(rows[candidates.length])
       selfDrive = finite(rows[candidates.length + 1])
     } catch (e) {
-      planWarnings.push(`Drive-time lookup failed: ${(e as Error).message}`)
+      failures.push('Drive times unavailable, so driving and cab options are missing')
     }
   }
 
@@ -504,7 +571,7 @@ async function planFriend(
       // Snap to a real parking facility — no parking, no option.
       const spot = await provider.findMeetupSpot(candidates[bi].point, 'park')
       if (!spot) {
-        planWarnings.push(
+        notes.push(
           'No parking facility found along your route for a drive-and-park meetup.',
         )
       } else {
@@ -545,11 +612,12 @@ async function planFriend(
     const park = carSpots[i]
     try {
       const dr = await driverRouteVia(park.location)
-      const home = await provider.driveMatrix(park.location, [loc])
+      const home = await provider.matrix([park.location], [loc], { mode: 'driving' })
       const driverAdded = dr
         ? Math.max(0, dr.durationMin - base.durationMin) + loadMin
         : loadMin
-      const friendMin = Number.isFinite(home[0]?.durationMin) ? home[0].durationMin : 0
+      const homeEntry = home[0]?.[0]
+      const friendMin = Number.isFinite(homeEntry?.durationMin) ? homeEntry.durationMin : 0
       const fraction = nearestFraction(base.path, park.location)
       options.push({
         id: `${friend.id}:meet-drive:${i}`,
@@ -567,7 +635,7 @@ async function planFriend(
         riderTotalMin: round1(riderTotalVia(fraction, friendMin, 0)),
       })
     } catch (e) {
-      planWarnings.push(`Car drop-off check failed: ${(e as Error).message}`)
+      failures.push('Could not check dropping them back at their car')
     }
   }
 
@@ -732,7 +800,7 @@ async function planFriend(
       // Cabs meet at real places (stores, stations, lots) — never a roadside point.
       const spot = await provider.findMeetupSpot(candidates[bi].point, 'dropoff')
       if (!spot) {
-        planWarnings.push('No safe cab meetup spot found along the route.')
+        notes.push('No safe cab meetup spot found along the route.')
       } else {
         let driverAdded = loadMin
         try {
@@ -804,7 +872,7 @@ async function planFriend(
         })
       }
     } catch {
-      planWarnings.push('Full-transit baseline unavailable.')
+      failures.push('Transit lookup failed, so transit options are missing')
     }
   }
 
@@ -812,13 +880,24 @@ async function planFriend(
   // transit can't reach the venue at all, probing mid-route points is (almost
   // always) doomed too, so skip the scan and save the calls.
   if (friend.modes.transit && fullTransitRoute) {
-    const meetup = await bestTransitMeetup(
-      provider,
-      { from: input.driverFrom, to: input.driverTo, base, depart: departApprox },
-      loc,
-      isReturn,
-      loadMin,
-    )
+    // The scan this replaced probed each candidate separately and shrugged off
+    // individual failures. One matrix has no such granularity: if it throws,
+    // it takes every candidate with it — and unhandled, it took the entire
+    // plan down with it too, for every rider, because planFriend runs under
+    // mapLimit. Degrade to "no meetup found" and say so instead.
+    let meetup: TransitMeetup | null = null
+    try {
+      meetup = await bestTransitMeetup(
+        provider,
+        { from: input.driverFrom, to: input.driverTo, base, depart: departApprox },
+        loc,
+        isReturn,
+        loadMin,
+        candidates,
+      )
+    } catch {
+      failures.push('Transit meetup scan failed, so a mid-route rendezvous is missing')
+    }
     if (meetup) {
       const lineSummary = meetup.steps
         .filter((st) => st.kind === 'transit')
@@ -843,11 +922,11 @@ async function planFriend(
         meetFraction: meetup.fraction,
         riderTotalMin: round1(riderTotalVia(meetup.fraction, meetup.friendMin, meetup.waitMin)),
       })
-    } else {
-      planWarnings.push('No transit link-up found for this window.')
+    } else if (!failures.length) {
+      notes.push('No transit link-up found for this window.')
     }
   } else if (friend.modes.transit && !fullTransitRoute) {
-    planWarnings.push('No transit service found for this window.')
+    notes.push('No transit service found for this window.')
   }
 
   rankOptions(options, s)
@@ -868,22 +947,21 @@ async function planFriend(
     if (fullTransit && best !== fullTransit && vsTransit >= 3) {
       best.reason += ` Saves ${friend.name} ${fmtDur(vsTransit)} vs full transit.`
     }
-    // Say out loud when we've chosen sharing a car over the rider's fastest
-    // option. The stance belongs on the card, not buried inside the score.
-    const ownCar = options.find(addsCarAtDestination)
-    if (ownCar && best !== ownCar) {
-      const faster = best.riderTotalMin - ownCar.riderTotalMin
-      if (faster >= 5) {
-        best.reason += ` ${friend.name} could shave ${fmtDur(faster)} driving themselves — worth it if they'd rather, but that's another car at ${input.driverTo.name}.`
-      }
-    }
-    best.warnings.push(...planWarnings)
+    // The "you could shave N min driving yourself" line lived here to explain
+    // the second-car penalty. With ranking on minutes alone it can never fire:
+    // own-car costs the driver nothing, so any option that outranks it is
+    // already the shorter journey for the rider.
+    best.warnings.push(...notes)
   }
 
   return {
     friendId: friend.id,
     options,
-    error: options.length ? undefined : planWarnings.join(' ') || 'No feasible options found.',
+    error: options.length
+      ? undefined
+      : [...failures, ...notes].join(' ') || 'No feasible options found.',
+    failures: failures.length ? failures : undefined,
+    notes: notes.length ? notes : undefined,
   }
 }
 
@@ -938,6 +1016,7 @@ export async function buildCombined(
       optimizeWaypoints: riders.length > 1,
       mode: 'driving',
       departureTime: input.departAt ?? departApprox,
+      withTolls: true,
     })
     if (r) route = r
   }
@@ -945,22 +1024,19 @@ export async function buildCombined(
   // Each rider carries their own loading time — skis take longer than a bag.
   const loadFor = (friendId: string) => friendOf(friendId)?.loadMin ?? s.pickupBufferMin
   const order = route.waypointOrder ?? riders.map((_, i) => i)
-  const totalMin =
-    route.durationMin + riders.reduce((sum, o) => sum + loadFor(o.friendId), 0)
+  const loadTotalMin = riders.reduce((sum, o) => sum + loadFor(o.friendId), 0)
+  const totalMin = route.durationMin + loadTotalMin
+  // What collecting everybody actually costs, measured once against the route
+  // with nobody in it. Each option card shows what that rider alone would cost,
+  // which is the right basis for comparing their own options and is emphatically
+  // not additive: three riders roughly on the way can each read "+11" and
+  // together add twelve minutes, because their detours overlap.
+  const driverDetourMin = round1(Math.max(0, totalMin - base.durationMin))
   const depart = input.departAt ?? addMinutes(input.arriveBy as Date, -totalMin)
   const arrive = addMinutes(depart, totalMin)
 
-  let tolls: number | null = null
-  try {
-    tolls = await provider.estimateTollsUSD(
-      input.driverFrom.location,
-      input.driverTo.location,
-      riders.map((o) => (o.meetingPoint as Place).location),
-      depart,
-    )
-  } catch {
-    tolls = null
-  }
+  // Priced on the combined route itself — the same call that draws the map.
+  const tolls: number | null = route.tollsUSD ?? null
   // "This route is toll-free" and "Google has no price for this route's tolls"
   // must not both render as $0.00 — the second is a number nobody should trust.
   const tollsKnown = tolls != null
@@ -977,6 +1053,9 @@ export async function buildCombined(
       place: o.meetingPoint as Place,
       time: t,
       kind: isReturn ? 'dropoff' : 'pickup',
+      // Tolls on the leg that ends at this stop, straight from the route --
+      // real attribution, where the old per-option delta was a counterfactual.
+      tollsUSD: route.legTollsUSD?.[legIdx] ?? undefined,
     })
     t = addMinutes(t, loadFor(o.friendId))
   })
@@ -1150,5 +1229,6 @@ export async function buildCombined(
     tollsKnown,
     costPerPersonUSD: round2(splitEvenUSD(gasTotalUSD + tollsUSD, occupants)),
     occupants,
+    driverDetourMin,
   }
 }

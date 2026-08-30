@@ -1057,6 +1057,120 @@ input[type='range'] {
   min-width: 0;
 }
 
+/* An incomplete option list has to look incomplete. Amber rather than red:
+   what's on screen is still correct, there's just less of it than there
+   should be. */
+.degraded-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 12px 0 4px;
+  padding: 11px 14px;
+  border: 1px solid var(--amber);
+  background: var(--amber-dim);
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.degraded-strip svg {
+  flex: none;
+  color: var(--amber);
+  margin-top: 2px;
+}
+
+/* Tolls attributed to the leg that reached a stop. */
+.tt-toll {
+  margin-left: 8px;
+  font-family: var(--f-display);
+  font-weight: 700;
+  font-size: 0.62rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--amber);
+  border: 1px solid currentColor;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+/* Changes on every re-plan, so a recompute in place is visible. */
+.computed-at {
+  margin-left: 10px;
+  opacity: 0.72;
+}
+
+/* The tail of a rider's option list, folded away. Sits on the route line like
+   a station so the list still reads as one strip. */
+.more-ways {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 8px 14px;
+  background: transparent;
+  border: 1px dashed var(--rule);
+  color: var(--muted);
+  font-family: var(--f-display);
+  font-weight: 700;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.more-ways:hover {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.more-ways svg {
+  transition: transform 0.15s ease;
+}
+
+.more-ways.open svg {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .more-ways svg {
+    transition: none;
+  }
+}
+
+/* Parking at a mid-route meetup: the rider is leaving a car somewhere they
+   don't know, so free-vs-paid is the thing they want before they agree to it.
+   Absent whenever Google has nothing, which is most spots. */
+.station-parking {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  color: var(--faint);
+}
+
+.station-parking svg {
+  flex: none;
+}
+
+.park-tag {
+  font-family: var(--f-display);
+  font-weight: 700;
+  font-size: 0.6rem;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border: 1px solid currentColor;
+}
+
+.park-tag.free {
+  color: var(--guide);
+}
+
+.park-tag.paid {
+  color: var(--amber);
+}
+
 .figs {
   display: flex;
   gap: 1px;

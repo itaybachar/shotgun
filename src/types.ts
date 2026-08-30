@@ -3,12 +3,33 @@ export interface LatLng {
   lng: number
 }
 
+/**
+ * What Google will say about leaving a car somewhere. Every field is optional
+ * and the whole object is absent more often than not — three of the four lots
+ * around Lumen Field carry nothing. Treat "unknown" as the normal case.
+ */
+export interface ParkingInfo {
+  paidLot?: boolean
+  freeLot?: boolean
+  paidGarage?: boolean
+  freeGarage?: boolean
+  paidStreet?: boolean
+  freeStreet?: boolean
+}
+
 export interface Place {
   name: string
   address?: string
   location: LatLng
   /** Google place id, when known — lets Maps links show a real name, not coordinates. */
   placeId?: string
+  /**
+   * Only populated for drive-and-park meetups. A rider parking mid-route is
+   * usually somewhere they don't know, so free-vs-paid and lot-vs-street is
+   * shown on the card rather than used as a silent tiebreaker — it is billed
+   * at the Places Enterprise rate and has to earn that.
+   */
+  parking?: ParkingInfo
 }
 
 export type TravelMode = 'driving' | 'transit'
@@ -38,6 +59,14 @@ export interface RouteResult {
   transitSteps?: TransitStep[]
   departureTime?: Date
   arrivalTime?: Date
+  /**
+   * Tolls on this route, when they were asked for. `undefined` means nobody
+   * asked; `null` means Google knows the road is tolled but has no price for
+   * it. "Free" and "unknown" must never render as the same $0.00.
+   */
+  tollsUSD?: number | null
+  /** Same, per leg — origin→wp1, wp1→wp2, … Lets a detour be attributed. */
+  legTollsUSD?: (number | null)[]
 }
 
 export interface FriendModes {
@@ -134,14 +163,21 @@ export interface TravelOption {
    * for the trip. Distinct from riderMode 'driving', which a cab shares.
    */
   bringsOwnCar?: boolean
-  /** Direct options: extra tolls this detour adds vs the base route. */
-  tollDeltaUSD?: number
 }
 
 export interface FriendPlan {
   friendId: string
   options: TravelOption[]
   error?: string
+  /**
+   * A lookup failed, so this rider's list is missing options it should have had.
+   * Kept apart from `notes` because the two need opposite treatment: a plan
+   * built on a subset must say so loudly, or it gets read with the same
+   * confidence as a complete one.
+   */
+  failures?: string[]
+  /** Legitimate absences — no transit here, no parking there. Not a fault. */
+  notes?: string[]
 }
 
 export interface TimelineEvent {
@@ -156,6 +192,8 @@ export interface CombinedStop {
   place: Place
   time: Date
   kind: 'pickup' | 'dropoff'
+  /** Tolls on the leg ending here, when the route priced them. */
+  tollsUSD?: number
 }
 
 export interface CombinedPlan {
@@ -175,6 +213,14 @@ export interface CombinedPlan {
   /** (gas + tolls) / occupants. */
   costPerPersonUSD: number
   occupants: number
+  /**
+   * Minutes this whole plan adds to the driver's trip versus driving alone,
+   * loading time included. The per-option `driverAddedMin` figures are each
+   * measured as if that rider were the only stop, so they do not sum to this
+   * and are usually far larger in total — overlapping detours are counted once
+   * here and once per rider there.
+   */
+  driverDetourMin: number
 }
 
 export type Direction = 'outbound' | 'return'

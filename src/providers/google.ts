@@ -1,6 +1,7 @@
-import type { LatLng, Place, RouteResult, TransitStep } from '../types'
+import type { LatLng, ParkingInfo, Place, RouteResult, TransitStep } from '../types'
 import type {
   MatrixEntry,
+  MatrixRequest,
   PlaceSuggestion,
   RouteRequest,
   RoutingProvider,
@@ -29,6 +30,20 @@ export function googleQuotaExhausted(): boolean {
 
 export function resetGoogleQuotaFlag(): void {
   quotaExhausted = false
+}
+
+/**
+ * Once the budget is definitively spent, stop backing off.
+ *
+ * Each throttled call retries twice at 1.2s and 2.4s. That is right for a
+ * transient per-minute clip, and badly wrong for a spent daily cap: sixty
+ * sequential calls each burning 3.6s turns an immediate "you're out" into
+ * several minutes of the app apparently hanging. The first definitive quota
+ * signal latches, and everything after it fails fast so the closed sign shows
+ * up while the user is still looking at the screen.
+ */
+function shouldRetryQuota(): boolean {
+  return !quotaExhausted
 }
 
 /** Does this failure look like a spent budget rather than a broken key? */
@@ -114,38 +129,170 @@ function rejectOnAuthFailure<T>(p: Promise<T>): Promise<T> {
   })
 }
 
-function toLatLng(l: google.maps.LatLng | null | undefined): LatLng | undefined {
-  return l ? { lat: l.lat(), lng: l.lng() } : undefined
+/**
+ * The Routes library, loaded once. Not in the `libraries` URL parameter because
+ * importLibrary is the documented route in and a failure here stays local
+ * instead of taking the whole Maps bootstrap down with it.
+ *
+ * Typed as `any`: `google.maps.routes` is newer than the @types package, the
+ * same reason the Places calls above are cast. Every field name below was read
+ * off live responses rather than inferred, because the JS library and the REST
+ * API disagree in ways that fail silently: steps carry `staticDurationMillis`
+ * and no `durationMillis`, legs carry no departure or arrival time at all, and
+ * toll prices arrive under `estimatedPrices` with numeric `units` where REST
+ * says `estimatedPrice` with a string.
+ */
+let routesLibPromise: Promise<Record<string, any>> | null = null
+
+function routesLib(): Promise<Record<string, any>> {
+  routesLibPromise ??= (
+    google.maps as unknown as { importLibrary: (n: string) => Promise<Record<string, any>> }
+  ).importLibrary('routes')
+  return routesLibPromise
 }
 
-function parseStep(step: google.maps.DirectionsStep): TransitStep {
-  const durationMin = (step.duration?.value ?? 0) / 60
-  if (String(step.travel_mode) === 'TRANSIT' && step.transit) {
-    const t = step.transit
-    const lineName = t.line?.short_name ?? t.line?.name ?? 'Transit'
+/** Routes returns LatLngAltitude-ish objects; accept every shape they come in. */
+function toPoint(p: any): LatLng | undefined {
+  if (!p) return undefined
+  const v = typeof p.toJSON === 'function' ? p.toJSON() : p
+  const lat = typeof v.lat === 'function' ? v.lat() : v.lat
+  const lng = typeof v.lng === 'function' ? v.lng() : v.lng
+  return typeof lat === 'number' && typeof lng === 'number' ? { lat, lng } : undefined
+}
+
+function toDate(d: any): Date | undefined {
+  if (!d) return undefined
+  if (d instanceof Date) return d
+  const parsed = new Date(d)
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed
+}
+
+const msToMin = (ms: number | null | undefined) => (ms ?? 0) / 60_000
+
+/**
+ * Three states, and they must stay three. Captured against live responses:
+ *
+ *   no tollInfo          this route is toll-free    -> 0
+ *   tollInfo, no prices  tolled, price unknown      -> null
+ *   tollInfo with prices sum them                   -> number
+ *
+ * Collapsing the middle into 0 is what once reported a whole trip's tolls as
+ * one rider's detour. Note the JS library spells it `estimatedPrices`, plural,
+ * with numeric `units`, where REST says `estimatedPrice` with a string.
+ */
+function readTolls(advisory: any): number | null {
+  const tollInfo = advisory?.tollInfo
+  if (!tollInfo) return 0
+  const prices: any[] = tollInfo.estimatedPrices ?? tollInfo.estimatedPrice ?? []
+  if (!prices.length) return null
+  let usd = 0
+  for (const p of prices) {
+    if (p.currencyCode && p.currencyCode !== 'USD') continue
+    usd += Number(p.units ?? 0) + Number(p.nanos ?? 0) / 1e9
+  }
+  return usd
+}
+
+/**
+ * Google's parkingOptions, narrowed to the flags a rider actually needs before
+ * leaving a car somewhere unfamiliar. Returns undefined when nothing is known,
+ * which is the common case — the field is absent on most results, so the card
+ * has to render happily without it.
+ */
+function toParkingInfo(o: Record<string, unknown> | null | undefined): ParkingInfo | undefined {
+  if (!o) return undefined
+  const info: ParkingInfo = {}
+  if (o.hasPaidParkingLot === true) info.paidLot = true
+  if (o.hasFreeParkingLot === true) info.freeLot = true
+  if (o.hasPaidGarageParking === true) info.paidGarage = true
+  if (o.hasFreeGarageParking === true) info.freeGarage = true
+  if (o.hasPaidStreetParking === true) info.paidStreet = true
+  if (o.hasFreeStreetParking === true) info.freeStreet = true
+  return Object.keys(info).length ? info : undefined
+}
+
+/**
+ * A Routes leg step. Note `staticDurationMillis`: steps carry no
+ * `durationMillis` at all, which is easy to miss and silently renders every
+ * walk leg as 0 min.
+ */
+function parseStep(step: any): TransitStep {
+  const durationMin = msToMin(step.staticDurationMillis)
+  const td = step.transitDetails
+  if (td) {
+    const line = td.transitLine
+    const lineName = line?.shortName ?? line?.name ?? 'Transit'
     return {
       kind: 'transit',
-      label: `${lineName} → ${t.arrival_stop?.name ?? ''}`,
-      vehicle: t.line?.vehicle?.type ? String(t.line.vehicle.type) : undefined,
+      label: `${lineName} → ${td.arrivalStop?.name ?? ''}`,
+      vehicle: line?.vehicle?.vehicleType ? String(line.vehicle.vehicleType) : undefined,
       lineName,
-      departStop: t.departure_stop?.name,
-      departStopLocation: toLatLng(t.departure_stop?.location),
-      arriveStop: t.arrival_stop?.name,
-      arriveStopLocation: toLatLng(t.arrival_stop?.location),
-      departTime: t.departure_time?.value,
-      arriveTime: t.arrival_time?.value,
+      departStop: td.departureStop?.name,
+      departStopLocation: toPoint(td.departureStop?.location),
+      arriveStop: td.arrivalStop?.name,
+      arriveStopLocation: toPoint(td.arrivalStop?.location),
+      departTime: toDate(td.departureTime),
+      arriveTime: toDate(td.arrivalTime),
       durationMin,
     }
   }
   return { kind: 'walk', label: 'Walk', durationMin }
 }
 
+/**
+ * Fold runs of walking into one leg each.
+ *
+ * The legacy service returned a walk to the stop, the ride, and a walk at the
+ * far end. Routes breaks the same walking into a step per turn — a Bainbridge
+ * itinerary came back as ten steps, seven of them walks under a minute, so the
+ * card rendered a row of "0m" chips. Same journey either way; this is the shape
+ * the UI was written for and the one a rider can read.
+ */
+function coalesceWalks(steps: TransitStep[]): TransitStep[] {
+  const out: TransitStep[] = []
+  for (const s of steps) {
+    const prev = out[out.length - 1]
+    if (s.kind === 'walk' && prev?.kind === 'walk') prev.durationMin += s.durationMin
+    else out.push({ ...s })
+  }
+  // A walk Google measures in seconds is still a walk; don't let rounding to
+  // zero make the itinerary look like it skips a step.
+  return out.filter((s) => s.kind !== 'walk' || s.durationMin >= 0.5)
+}
+
+/**
+ * When the rider leaves home and when they get where they're going.
+ *
+ * The legacy DirectionsLeg carried `departure_time` / `arrival_time`; a Routes
+ * leg carries neither, and only the transit steps are on a schedule. So anchor
+ * on the first and last boarding and stretch out over the walks at each end.
+ * Without this `waitMin` silently becomes zero everywhere, which is the whole
+ * reason a 30-minute ferry wait or a 7-hour dawn wait is visible at all.
+ */
+function transitWindow(steps: TransitStep[]): { departureTime?: Date; arrivalTime?: Date } {
+  const first = steps.findIndex((s) => s.kind === 'transit')
+  if (first < 0) return {}
+  let last = first
+  for (let i = steps.length - 1; i > first; i--) {
+    if (steps[i].kind === 'transit') {
+      last = i
+      break
+    }
+  }
+  const leadMin = steps.slice(0, first).reduce((a, s) => a + s.durationMin, 0)
+  const trailMin = steps.slice(last + 1).reduce((a, s) => a + s.durationMin, 0)
+  const dep = steps[first].departTime
+  const arr = steps[last].arriveTime
+  return {
+    departureTime: dep ? new Date(dep.getTime() - leadMin * 60_000) : undefined,
+    arrivalTime: arr ? new Date(arr.getTime() + trailMin * 60_000) : undefined,
+  }
+}
+
 export class GoogleProvider implements RoutingProvider {
   readonly id = 'google' as const
   readonly label = 'Google Maps'
   private apiKey: string
-  private directions?: google.maps.DirectionsService
-  private matrixSvc?: google.maps.DistanceMatrixService
   private geocoder?: google.maps.Geocoder
   private suggestionResolvers = new Map<string, () => Promise<Place>>()
   private describeCache = new Map<string, string>()
@@ -161,7 +308,25 @@ export class GoogleProvider implements RoutingProvider {
     }
   }
 
-  async suggest(query: string): Promise<PlaceSuggestion[]> {
+  /**
+   * One live autocomplete session per input field. Without a token every
+   * debounced keystroke bills as its own Autocomplete request and the details
+   * lookup bills again at full rate; with one, the whole search bills as a
+   * single session. Keyed by field because several inputs share this provider
+   * and interleaved sessions invalidate each other's tokens.
+   */
+  private sessionTokens = new Map<string, unknown>()
+
+  private sessionToken(places: Record<string, any>, key: string): unknown {
+    let t = this.sessionTokens.get(key)
+    if (!t) {
+      t = new places.AutocompleteSessionToken()
+      this.sessionTokens.set(key, t)
+    }
+    return t
+  }
+
+  async suggest(query: string, sessionKey = 'default'): Promise<PlaceSuggestion[]> {
     await this.ready()
     const places = (google.maps as unknown as { places?: Record<string, any> }).places
     this.suggestionResolvers.clear()
@@ -170,6 +335,7 @@ export class GoogleProvider implements RoutingProvider {
     if (places?.AutocompleteSuggestion?.fetchAutocompleteSuggestions) {
       const { suggestions } = await places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
         input: query,
+        sessionToken: this.sessionToken(places, sessionKey),
       })
       const out: PlaceSuggestion[] = []
       for (const s of suggestions ?? []) {
@@ -220,14 +386,21 @@ export class GoogleProvider implements RoutingProvider {
     })
   }
 
-  async resolve(suggestionId: string): Promise<Place> {
+  async resolve(suggestionId: string, sessionKey = 'default'): Promise<Place> {
     const fn = this.suggestionResolvers.get(suggestionId)
     if (!fn) throw new Error('Suggestion expired — type the place again.')
-    return fn()
+    try {
+      return await fn()
+    } finally {
+      // The details call the SDK makes inside fn() closes the session. Reusing a
+      // spent token makes Google bill every request in the next search
+      // individually, so retire it whether or not the lookup succeeded.
+      this.sessionTokens.delete(sessionKey)
+    }
   }
 
   private routeCache = new Map<string, Promise<RouteResult | null>>()
-  private matrixCache = new Map<string, Promise<MatrixEntry[]>>()
+  private matrixCache = new Map<string, Promise<MatrixEntry[][]>>()
 
   // Session memo: re-plans and selection-click rebuilds ask for routes the plan
   // already fetched; identical requests within a session cost zero quota.
@@ -240,6 +413,7 @@ export class GoogleProvider implements RoutingProvider {
       req.optimizeWaypoints ? 1 : 0,
       cacheKeyTime(req.departureTime),
       cacheKeyTime(req.arrivalTime),
+      req.withTolls ? 'tolls' : '',
     ].join('|')
     const hit = this.routeCache.get(key)
     if (hit) return hit
@@ -254,76 +428,116 @@ export class GoogleProvider implements RoutingProvider {
 
   private async routeImpl(req: RouteRequest): Promise<RouteResult | null> {
     await this.ready()
-    const g = google.maps
-    const request: google.maps.DirectionsRequest = {
+    const isTransit = req.mode === 'transit'
+    const fields = ['path', 'legs', 'distanceMeters', 'durationMillis']
+    if (req.optimizeWaypoints) fields.push('optimizedIntermediateWaypointIndices')
+    if (req.withTolls) fields.push('travelAdvisory')
+
+    const request: Record<string, unknown> = {
       origin: req.origin,
       destination: req.destination,
-      travelMode: req.mode === 'transit' ? g.TravelMode.TRANSIT : g.TravelMode.DRIVING,
-      waypoints: req.waypoints?.map((l) => ({ location: l, stopover: true })),
-      optimizeWaypoints: req.optimizeWaypoints,
+      travelMode: isTransit ? 'TRANSIT' : 'DRIVING',
+      fields,
     }
-    if (req.mode === 'transit') {
-      request.transitOptions = req.arrivalTime
-        ? { arrivalTime: req.arrivalTime }
-        : req.departureTime
-          ? { departureTime: req.departureTime }
-          : {}
+    if (req.withTolls) {
+      request.extraComputations = ['TOLLS']
+      request.routeModifiers = { vehicleInfo: { emissionType: 'GASOLINE' } }
+    }
+    if (req.waypoints?.length) {
+      request.intermediates = req.waypoints.map((l) => ({ location: l }))
+      if (req.optimizeWaypoints) request.optimizeWaypointOrder = true
+    }
+    if (isTransit) {
+      // arrive-by wins when both are set; Routes rejects the pair.
+      if (req.arrivalTime) request.arrivalTime = req.arrivalTime
+      else if (req.departureTime) request.departureTime = req.departureTime
     } else if (req.departureTime && req.departureTime.getTime() > Date.now()) {
-      request.drivingOptions = {
-        departureTime: req.departureTime,
-        trafficModel: g.TrafficModel.BEST_GUESS,
-      }
+      request.departureTime = req.departureTime
+      // TRAFFIC_AWARE_OPTIMAL is what the legacy service applied whenever
+      // departure_time was set, so it is the like-for-like choice everywhere it
+      // is allowed.
+      //
+      // It is not allowed alongside waypoint optimisation: Routes rejects the
+      // pair outright with "optimizeWaypointOrder is not supported for
+      // RoutingPreference TRAFFIC_AWARE_OPTIMAL", where the legacy service
+      // accepted both happily. Every multi-rider plan asks for exactly that
+      // combination, so without this the whole app 400s the moment a second
+      // rider is added. TRAFFIC_AWARE is still traffic-aware and still the same
+      // billing tier — it trades a little ETA quality for latency.
+      request.routingPreference = req.optimizeWaypoints ? 'TRAFFIC_AWARE' : 'TRAFFIC_AWARE_OPTIMAL'
     }
 
-    const res = await this.routeWithRetry(request)
-    if (!res) return null
-    const route = res.routes[0]
+    const route = await this.routeWithRetry(request)
     if (!route) return null
-    const legs = route.legs
-    const legDurationsMin = legs.map(
-      (l) => ((l.duration_in_traffic ?? l.duration)?.value ?? 0) / 60,
-    )
+
+    const legs: any[] = route.legs ?? []
+    const legDurationsMin = legs.map((l) => msToMin(l.durationMillis))
+    const path = (route.path ?? [])
+      .map(toPoint)
+      .filter((p: LatLng | undefined): p is LatLng => !!p)
+    const order: number[] = route.optimizedIntermediateWaypointIndices ?? []
     const result: RouteResult = {
-      durationMin: legDurationsMin.reduce((a, b) => a + b, 0),
-      distanceKm: legs.reduce((a, l) => a + (l.distance?.value ?? 0), 0) / 1000,
-      path: route.overview_path.map((p) => ({ lat: p.lat(), lng: p.lng() })),
+      durationMin: msToMin(route.durationMillis),
+      distanceKm: (route.distanceMeters ?? 0) / 1000,
+      path,
       legDurationsMin,
-      waypointOrder: route.waypoint_order?.length ? route.waypoint_order : undefined,
+      waypointOrder: order.length ? order : undefined,
     }
-    if (req.mode === 'transit') {
-      const leg = legs[0]
-      result.departureTime = leg.departure_time?.value
-      result.arrivalTime = leg.arrival_time?.value
-      result.transitSteps = leg.steps.map(parseStep)
+    if (req.withTolls) {
+      result.tollsUSD = readTolls(route.travelAdvisory)
+      result.legTollsUSD = legs.map((l) => readTolls(l.travelAdvisory))
+    }
+    if (isTransit) {
+      const steps = coalesceWalks((legs[0]?.steps ?? []).map(parseStep))
+      result.transitSteps = steps
+      Object.assign(result, transitWindow(steps))
     }
     return result
   }
 
   private async routeWithRetry(
-    request: google.maps.DirectionsRequest,
+    request: Record<string, unknown>,
     attempt = 0,
-  ): Promise<google.maps.DirectionsResult | null> {
+  ): Promise<any | null> {
     try {
-      return await rejectOnAuthFailure(this.dir().route(request))
+      const { Route } = await routesLib()
+      const { routes } = await rejectOnAuthFailure<any>(Route.computeRoutes(request))
+      // No route at all — no transit service in this window, typically. A real
+      // answer, not a failure: the transit gate is built on it.
+      return routes?.[0] ?? null
     } catch (e) {
       const err = e as { code?: string; message?: string }
       const tag = `${err.code ?? ''} ${err.message ?? e}`
-      if (tag.includes('ZERO_RESULTS')) return null
-      if (tag.includes('OVER_QUERY_LIMIT') && attempt < 2) {
+      if (tag.includes('ZERO_RESULTS') || tag.includes('NOT_FOUND')) return null
+      if (
+        (tag.includes('OVER_QUERY_LIMIT') || tag.includes('RESOURCE_EXHAUSTED')) &&
+        attempt < 2 &&
+        shouldRetryQuota()
+      ) {
         await sleep(1200 * (attempt + 1))
         return this.routeWithRetry(request, attempt + 1)
       }
-      // still limited after backoff: the day's budget, most likely
+      // Retries are spent, or another call already latched: the day's budget.
       if (isQuotaSignal(tag)) quotaExhausted = true
-      throw new Error(`Directions request failed: ${tag.trim()}`)
+      throw new Error(`Route request failed: ${tag.trim()}`)
     }
   }
 
-  async driveMatrix(origin: LatLng, destinations: LatLng[]): Promise<MatrixEntry[]> {
-    const key = `${cacheKeyPoint(origin)}|${destinations.map(cacheKeyPoint).join(';')}`
+  async matrix(
+    origins: LatLng[],
+    destinations: LatLng[],
+    req: MatrixRequest,
+  ): Promise<MatrixEntry[][]> {
+    const key = [
+      req.mode,
+      origins.map(cacheKeyPoint).join(';'),
+      destinations.map(cacheKeyPoint).join(';'),
+      cacheKeyTime(req.departureTime),
+      cacheKeyTime(req.arrivalTime),
+    ].join('|')
     const hit = this.matrixCache.get(key)
     if (hit) return hit
-    const p = this.matrixImpl(origin, destinations)
+    const p = this.matrixImpl(origins, destinations, req)
     this.matrixCache.set(key, p)
     if (this.matrixCache.size > 50) {
       this.matrixCache.delete(this.matrixCache.keys().next().value as string)
@@ -333,41 +547,60 @@ export class GoogleProvider implements RoutingProvider {
   }
 
   private async matrixImpl(
-    origin: LatLng,
+    origins: LatLng[],
     destinations: LatLng[],
+    req: MatrixRequest,
     attempt = 0,
-  ): Promise<MatrixEntry[]> {
+  ): Promise<MatrixEntry[][]> {
     await this.ready()
-    this.matrixSvc ??= new google.maps.DistanceMatrixService()
-    let res: google.maps.DistanceMatrixResponse
+    const isTransit = req.mode === 'transit'
+    const request: Record<string, unknown> = {
+      origins,
+      destinations,
+      travelMode: isTransit ? 'TRANSIT' : 'DRIVING',
+      fields: ['durationMillis', 'distanceMeters', 'condition'],
+    }
+    if (isTransit) {
+      // routingPreference is rejected outside DRIVING, which is also why the
+      // transit matrix never escalates past the Essentials tier.
+      if (req.arrivalTime) request.arrivalTime = req.arrivalTime
+      else if (req.departureTime) request.departureTime = req.departureTime
+    }
+    // Driving stays deliberately untimed and therefore traffic-unaware, exactly
+    // as the legacy Distance Matrix call was. Adding a time here would move
+    // every drive figure at once and push the matrix onto the Pro tier.
+
+    let matrix: any
     try {
-      res = await rejectOnAuthFailure(
-        this.matrixSvc.getDistanceMatrix({
-          origins: [origin],
-          destinations,
-          travelMode: google.maps.TravelMode.DRIVING,
-        }),
-      )
+      const { RouteMatrix } = await routesLib()
+      const res = await rejectOnAuthFailure<any>(RouteMatrix.computeRouteMatrix(request))
+      matrix = res.matrix
     } catch (e) {
       const err = e as { code?: string; message?: string }
       const tag = `${err.code ?? ''} ${err.message ?? e}`
       // Matrix elements are spent in bursts — one plan fires a row per rider
       // per leg — so the per-minute limit is easy to clip. Back off like
-      // Directions does; failing here silently drops a rider's driving options.
-      if (tag.includes('OVER_QUERY_LIMIT') && attempt < 2) {
+      // routes do; failing here silently drops a rider's driving options.
+      if (
+        (tag.includes('OVER_QUERY_LIMIT') || tag.includes('RESOURCE_EXHAUSTED')) &&
+        attempt < 2 &&
+        shouldRetryQuota()
+      ) {
         await sleep(1200 * (attempt + 1))
-        return this.matrixImpl(origin, destinations, attempt + 1)
+        return this.matrixImpl(origins, destinations, req, attempt + 1)
       }
       if (isQuotaSignal(tag)) quotaExhausted = true
       throw e
     }
-    return res.rows[0].elements.map((el) =>
-      el.status === 'OK'
-        ? {
-            durationMin: (el.duration?.value ?? 0) / 60,
-            distanceKm: (el.distance?.value ?? 0) / 1000,
-          }
-        : { durationMin: Infinity, distanceKm: Infinity },
+    return (matrix.rows ?? []).map((row: any) =>
+      (row.items ?? []).map((item: any) =>
+        String(item.condition) === 'ROUTE_EXISTS'
+          ? {
+              durationMin: msToMin(item.durationMillis),
+              distanceKm: (item.distanceMeters ?? 0) / 1000,
+            }
+          : { durationMin: Infinity, distanceKm: Infinity },
+      ),
     )
   }
 
@@ -398,108 +631,81 @@ export class GoogleProvider implements RoutingProvider {
     }
   }
 
-  private tollCache = new Map<string, Promise<number | null>>()
 
-  // Toll prices come from the Routes API (the classic Directions service never
-  // returns them). Only used for toll math — routing/polylines stay on Directions.
-  // Memoised like route(): clicking between options revisits the same waypoint
-  // sets constantly, and each repeat would otherwise be a fresh billed request.
-  async estimateTollsUSD(
-    origin: LatLng,
-    destination: LatLng,
-    waypoints: LatLng[],
-    departureTime?: Date,
-  ): Promise<number | null> {
-    const key = [
-      cacheKeyPoint(origin),
-      cacheKeyPoint(destination),
-      waypoints.map(cacheKeyPoint).join(';'),
-    ].join('|')
-    const hit = this.tollCache.get(key)
+  private navPointCache = new Map<string, Promise<Place>>()
+
+  /**
+   * Where a car can actually stop for this place.
+   *
+   * Geocoding v4 (GA since March 2026) publishes navigation points tagged
+   * PICKUP, DROPOFF and PARKING. A stadium or a campus geocodes to the middle
+   * of its footprint, which can be somewhere no vehicle reaches; these are
+   * points beside a road, offset to mark the correct side.
+   *
+   * Google's rule, followed here: prefer a DRIVE point whose usage matches what
+   * you're doing, then any DRIVE point, then leave the place alone.
+   *
+   * Caveat worth carrying: this is a web-service endpoint called from the
+   * browser, which is the pattern the Routes migration removed. It works and
+   * the key is referrer-restricted, but it is the one call that would want the
+   * Pages function if this ever ships publicly.
+   */
+  async arrivalPoint(place: Place, purpose: 'pickup' | 'dropoff' | 'parking'): Promise<Place> {
+    const key = `${purpose}:${place.placeId ?? cacheKeyPoint(place.location)}`
+    const hit = this.navPointCache.get(key)
     if (hit) return hit
-    const p = this.tollsImpl(origin, destination, waypoints, departureTime)
-    this.tollCache.set(key, p)
-    if (this.tollCache.size > 80) {
-      this.tollCache.delete(this.tollCache.keys().next().value as string)
-    }
-    // A failure is worth retrying; a null answer isn't cached against the user.
-    p.then((v) => {
-      if (v == null) this.tollCache.delete(key)
-    }).catch(() => this.tollCache.delete(key))
+    const p = this.arrivalPointImpl(place, purpose)
+    this.navPointCache.set(key, p)
+    p.catch(() => this.navPointCache.delete(key))
     return p
   }
 
-  private async tollsImpl(
-    origin: LatLng,
-    destination: LatLng,
-    waypoints: LatLng[],
-    _departureTime?: Date,
-  ): Promise<number | null> {
-    const point = (p: LatLng) => ({ location: { latLng: { latitude: p.lat, longitude: p.lng } } })
-    // No departureTime here: the default TRAFFIC_UNAWARE routing mode rejects it,
-    // and TRAFFIC_AWARE is a pricier SKU. Toll prices barely depend on it anyway.
-    const body: Record<string, unknown> = {
-      origin: point(origin),
-      destination: point(destination),
-      intermediates: waypoints.map(point),
-      travelMode: 'DRIVE',
-      extraComputations: ['TOLLS'],
-      routeModifiers: { vehicleInfo: { emissionType: 'GASOLINE' } },
-    }
+  private async arrivalPointImpl(
+    place: Place,
+    purpose: 'pickup' | 'dropoff' | 'parking',
+  ): Promise<Place> {
+    const body = place.placeId
+      ? { place: `places/${place.placeId}` }
+      : {
+          locationQuery: {
+            location: { latitude: place.location.lat, longitude: place.location.lng },
+          },
+        }
     try {
-      const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+      const res = await fetch('https://geocode.googleapis.com/v4/geocode/destinations', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Goog-Api-Key': this.apiKey,
-          'X-Goog-FieldMask': 'routes.travelAdvisory.tollInfo',
+          'X-Goog-FieldMask': 'destinations.navigationPoints',
         },
         body: JSON.stringify(body),
       })
       if (!res.ok) {
-        let detail = `HTTP ${res.status}`
-        try {
-          const body = (await res.json()) as { error?: { message?: string; status?: string } }
-          detail = body?.error?.message ?? detail
-        } catch {
-          // keep the status code
-        }
-        if (isQuotaSignal(detail, res.status)) quotaExhausted = true
-        tollsUnavailable = true
-        tollsError = detail
-        return null
+        if (isQuotaSignal(await res.text().catch(() => ''), res.status)) quotaExhausted = true
+        return place
       }
-      tollsUnavailable = false
-      tollsError = null
       const data = (await res.json()) as {
-        routes?: {
-          travelAdvisory?: {
-            tollInfo?: { estimatedPrice?: { currencyCode?: string; units?: string | number; nanos?: number }[] }
-          }
+        destinations?: {
+          navigationPoints?: {
+            location?: { latitude?: number; longitude?: number }
+            travelModes?: string[]
+            usages?: string[]
+          }[]
         }[]
       }
-      // Three states, captured against live responses on 2026-08-29 and
-      // distinguishable — see notes/field-test-log.md. Collapsing the middle
-      // one into 0 is what reported a whole trip's tolls as one rider's detour.
-      const advisory = data.routes?.[0]?.travelAdvisory
-      const tollInfo = advisory?.tollInfo
-      //   tollInfo absent          — this route is toll-free. A real answer: cacheable.
-      if (!tollInfo) return 0
-      const prices = tollInfo.estimatedPrice
-      //   tollInfo present, empty  — tolls exist, Google has no price for them.
-      //   Not recoverable by asking again TRAFFIC_AWARE; the corridor simply
-      //   isn't priced. Unknown, so it isn't cached and isn't differenced.
-      if (!prices?.length) return null
-      let usd = 0
-      for (const p of prices) {
-        if (p.currencyCode && p.currencyCode !== 'USD') continue
-        usd += Number(p.units ?? 0) + Number(p.nanos ?? 0) / 1e9
-      }
-      return usd
-    } catch (e) {
-      tollsUnavailable = true
-      tollsError = (e as Error).message || String(e)
-      return null
+      const points = data.destinations?.[0]?.navigationPoints ?? []
+      const wanted = purpose === 'parking' ? 'PARKING' : purpose === 'pickup' ? 'PICKUP' : 'DROPOFF'
+      const drivable = points.filter((n) => n.travelModes?.includes('DRIVE'))
+      const chosen = drivable.find((n) => n.usages?.includes(wanted)) ?? drivable[0]
+      const lat = chosen?.location?.latitude
+      const lng = chosen?.location?.longitude
+      if (typeof lat !== 'number' || typeof lng !== 'number') return place
+      // Name and place id are kept: only where the car stops changes, never
+      // what the plan calls the place.
+      return { ...place, location: { lat, lng } }
+    } catch {
+      return place
     }
   }
 
@@ -571,9 +777,16 @@ export class GoogleProvider implements RoutingProvider {
             'gas_station',
             'convenience_store',
           ]
+    // parkingOptions is an Atmosphere field: asking for it moves the whole
+    // request from Nearby Search Pro (5,000 free/month) to Enterprise +
+    // Atmosphere (1,000). Worth it where a rider is leaving a car somewhere
+    // they don't know and the free/paid answer goes on their card — not worth
+    // it for a cab drop-off, where nobody parks.
+    const fields = ['displayName', 'location', 'formattedAddress', 'types']
+    if (purpose === 'park') fields.push('parkingOptions')
     try {
       const { places: results } = await places.Place.searchNearby({
-        fields: ['displayName', 'location', 'formattedAddress', 'parkingOptions', 'types'],
+        fields,
         locationRestriction: { center: p, radius: 3000 },
         includedTypes,
         // Headroom for the filters below to have something left to choose from.
@@ -639,16 +852,13 @@ export class GoogleProvider implements RoutingProvider {
         address: chosen.formattedAddress ?? undefined,
         location: { lat: loc.lat(), lng: loc.lng() },
         placeId: chosen.id ?? undefined,
+        parking: purpose === 'park' ? toParkingInfo(chosen.parkingOptions) : undefined,
       }
     } catch {
       return null
     }
   }
 
-  private dir(): google.maps.DirectionsService {
-    this.directions ??= new google.maps.DirectionsService()
-    return this.directions
-  }
 
   private geo(): google.maps.Geocoder {
     this.geocoder ??= new google.maps.Geocoder()

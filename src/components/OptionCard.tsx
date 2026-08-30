@@ -1,6 +1,23 @@
-import type { Direction, TravelOption } from '../types'
+import type { Direction, ParkingInfo, TravelOption } from '../types'
 import { fmtDur, fmtUSD } from '../engine/schedule'
 import Icon, { vehicleIcon, type IconName } from './Icons'
+
+/**
+ * What a rider needs to know before leaving a car somewhere they don't know.
+ * Free beats paid where both are flagged — it's the one they'll look for.
+ * Empty when Google told us nothing, which is most of the time.
+ */
+function parkingLabels(p: ParkingInfo | undefined): string[] {
+  if (!p) return []
+  const out: string[] = []
+  if (p.freeLot) out.push('FREE LOT')
+  else if (p.paidLot) out.push('PAID LOT')
+  if (p.freeGarage) out.push('FREE GARAGE')
+  else if (p.paidGarage) out.push('PAID GARAGE')
+  if (p.freeStreet) out.push('FREE STREET')
+  else if (p.paidStreet) out.push('PAID STREET')
+  return out
+}
 
 const KIND_ICON: Record<TravelOption['kind'], IconName> = {
   direct: 'car',
@@ -17,7 +34,6 @@ const COST_LABEL: Partial<Record<TravelOption['kind'], string>> = {
   'meet-taxi': 'CAB',
   'meet-driver': 'THEIR COST',
   'own-car': 'THEIR FUEL',
-  direct: 'TOLLS',
 }
 
 interface Props {
@@ -38,6 +54,7 @@ export default function OptionCard({
   recommended,
   onSelect,
 }: Props) {
+  const parking = parkingLabels(o.meetingPoint?.parking)
   return (
     <button
       type="button"
@@ -68,8 +85,22 @@ export default function OptionCard({
         </span>
       )}
 
+      {parking.length > 0 && (
+        <span className="station-parking">
+          <Icon name="park" size={13} />
+          {parking.map((label) => (
+            <span className={`park-tag ${label.startsWith('FREE') ? 'free' : 'paid'}`} key={label}>
+              {label}
+            </span>
+          ))}
+        </span>
+      )}
+
       <span className="figs">
-        <span className={`fig ${o.driverAddedMin === 0 ? 'zero' : ''}`}>
+        <span
+          className={`fig ${o.driverAddedMin === 0 ? 'zero' : ''}`}
+          title={`What collecting ${friendName} this way costs you if they were your only stop. With several riders these overlap, so they don't add up — the plan's own "your detour" figure is the real total.`}
+        >
           YOU +{fmtDur(o.driverAddedMin).toUpperCase()}
         </span>
         <span className="fig">

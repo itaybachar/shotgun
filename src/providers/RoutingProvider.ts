@@ -10,11 +10,25 @@ export interface RouteRequest {
   departureTime?: Date
   /** Transit only: arrive-by time. */
   arrivalTime?: Date
+  /**
+   * Also price the tolls on this route. Costs no extra request — it rides along
+   * on one already being made — but it escalates that request to the Enterprise
+   * tier, so ask only where the answer is used.
+   */
+  withTolls?: boolean
 }
 
 export interface MatrixEntry {
   durationMin: number
   distanceKm: number
+}
+
+export interface MatrixRequest {
+  mode: TravelMode
+  /** Driving: traffic model anchor. Transit: leave-at time. */
+  departureTime?: Date
+  /** Transit only: arrive-by time. */
+  arrivalTime?: Date
 }
 
 export interface PlaceSuggestion {
@@ -28,13 +42,32 @@ export interface RoutingProvider {
   readonly label: string
   /** Resolves once the provider is usable (e.g. Maps script loaded). Safe to call repeatedly. */
   ready(): Promise<void>
-  suggest(query: string): Promise<PlaceSuggestion[]>
+  /**
+   * `sessionKey` ties the keystrokes of one search to the resolve that ends it,
+   * so Places bills the lot as a single Autocomplete session instead of one
+   * request per keystroke plus a full-rate details lookup. Each input field
+   * passes its own stable key, since several are on screen at once.
+   */
+  suggest(query: string, sessionKey?: string): Promise<PlaceSuggestion[]>
   /** Resolve a suggestion from the most recent suggest() call into a concrete Place. */
-  resolve(suggestionId: string): Promise<Place>
+  resolve(suggestionId: string, sessionKey?: string): Promise<Place>
   /** null means no route exists (e.g. no transit service for that window). */
   route(req: RouteRequest): Promise<RouteResult | null>
-  /** Driving durations/distances from one origin to many destinations, one call. */
-  driveMatrix(origin: LatLng, destinations: LatLng[]): Promise<MatrixEntry[]>
+  /**
+   * Durations/distances for every origin×destination pair, one call. Rows follow
+   * `origins`, columns follow `destinations`.
+   *
+   * Many-to-many rather than the one-to-many shape the legacy Distance Matrix
+   * imposed: the questions worth asking here — "how far is each candidate from
+   * both ends of the trip" and "which of these points can the rider reach by
+   * transit" — are matrices, and asking them one row at a time is what makes
+   * them expensive.
+   */
+  matrix(
+    origins: LatLng[],
+    destinations: LatLng[],
+    req: MatrixRequest,
+  ): Promise<MatrixEntry[][]>
   /** Short human name for an arbitrary coordinate ("Ridgefield Park, NJ"). */
   describePoint(p: LatLng): Promise<string>
   /**
@@ -44,16 +77,15 @@ export interface RoutingProvider {
    */
   findMeetupSpot(p: LatLng, purpose: 'park' | 'dropoff'): Promise<Place | null>
   /**
-   * Estimated toll cost for driving origin→(waypoints)→destination.
-   * null means "can't estimate" (e.g. Routes API not enabled) — caller falls back to
-   * the user's manual toll setting.
+   * Snap a place to a point a car can actually stop at for it.
+   *
+   * A venue geocodes to the middle of its footprint, which for a stadium or a
+   * campus can be somewhere no vehicle can reach. Google publishes navigation
+   * points tagged PICKUP, DROPOFF and PARKING for exactly this. Returns the
+   * place unchanged when nothing better is known, so callers can use the result
+   * unconditionally.
    */
-  estimateTollsUSD(
-    origin: LatLng,
-    destination: LatLng,
-    waypoints: LatLng[],
-    departureTime?: Date,
-  ): Promise<number | null>
+  arrivalPoint(place: Place, purpose: 'pickup' | 'dropoff' | 'parking'): Promise<Place>
   /**
    * IANA timezone at a location ("Asia/Jerusalem"), so trip times mean local
    * time at the destination rather than on the planner's device. null when
