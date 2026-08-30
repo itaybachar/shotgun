@@ -296,7 +296,7 @@ export async function planDirection(
       : `Working out options for ${input.friends[0]?.name ?? 'your rider'}…`,
   )
   const friendPlans = await mapLimit(input.friends, 3, (friend) =>
-    planFriend(provider, input, base, departApprox, candidates, baseTollsUSD, friend),
+    planFriend(provider, input, base, departApprox, candidates, friend),
   )
 
   return { direction: input.direction, base, departApprox, baseTollsUSD, friendPlans }
@@ -418,7 +418,6 @@ async function planFriend(
   base: RouteResult,
   departApprox: Date,
   candidates: Candidate[],
-  baseTollsUSD: number | null,
   friend: Friend,
 ): Promise<FriendPlan> {
   const s = input.settings
@@ -463,18 +462,16 @@ async function planFriend(
 
   // A. Door pickup / drop-off
   try {
-    // Tolls ride along on this route rather than costing a second request.
-    const r = await driverRouteVia(loc, baseTollsUSD != null)
+    // Deliberately not priced for tolls. Asking would cost no extra request but
+    // would escalate this route to the Enterprise tier, and the answer was only
+    // ever informational: score() ignores cost entirely, so the figure never
+    // moved a recommendation. Six of these per plan were two thirds of the
+    // tightest allowance Google gives. The combined route reports tolls per leg
+    // instead, which attributes them to the pickup that actually incurred them
+    // rather than differencing two hypothetical routes.
+    const r = await driverRouteVia(loc)
     if (r) {
       const driverAdded = Math.max(0, r.durationMin - base.durationMin) + loadMin
-      let tollDeltaUSD: number | undefined
-      // Both routes must come back priced. Toll pricing is route-specific, not
-      // corridor-specific — the same origin and destination can be priced with
-      // waypoints and unpriced without — so differencing a priced route against
-      // an unpriced one reports the whole trip's tolls as this detour's cost.
-      if (baseTollsUSD != null && r.tollsUSD != null) {
-        tollDeltaUSD = round2(Math.max(0, r.tollsUSD - baseTollsUSD))
-      }
       options.push({
         id: `${friend.id}:direct`,
         kind: 'direct',
@@ -484,8 +481,6 @@ async function planFriend(
         driverAddedMin: round1(driverAdded),
         friendMin: 0,
         waitMin: 0,
-        costUSD: tollDeltaUSD && tollDeltaUSD > 0.5 ? tollDeltaUSD : undefined,
-        tollDeltaUSD,
         totalScoreMin: 0, // rankOptions() sets this
         reason: isReturn
           ? `You take ${friend.name} all the way home — zero effort for them.`
@@ -1011,8 +1006,14 @@ export async function buildCombined(
   // Each rider carries their own loading time — skis take longer than a bag.
   const loadFor = (friendId: string) => friendOf(friendId)?.loadMin ?? s.pickupBufferMin
   const order = route.waypointOrder ?? riders.map((_, i) => i)
-  const totalMin =
-    route.durationMin + riders.reduce((sum, o) => sum + loadFor(o.friendId), 0)
+  const loadTotalMin = riders.reduce((sum, o) => sum + loadFor(o.friendId), 0)
+  const totalMin = route.durationMin + loadTotalMin
+  // What collecting everybody actually costs, measured once against the route
+  // with nobody in it. Each option card shows what that rider alone would cost,
+  // which is the right basis for comparing their own options and is emphatically
+  // not additive: three riders roughly on the way can each read "+11" and
+  // together add twelve minutes, because their detours overlap.
+  const driverDetourMin = round1(Math.max(0, totalMin - base.durationMin))
   const depart = input.departAt ?? addMinutes(input.arriveBy as Date, -totalMin)
   const arrive = addMinutes(depart, totalMin)
 
@@ -1034,6 +1035,9 @@ export async function buildCombined(
       place: o.meetingPoint as Place,
       time: t,
       kind: isReturn ? 'dropoff' : 'pickup',
+      // Tolls on the leg that ends at this stop, straight from the route --
+      // real attribution, where the old per-option delta was a counterfactual.
+      tollsUSD: route.legTollsUSD?.[legIdx] ?? undefined,
     })
     t = addMinutes(t, loadFor(o.friendId))
   })
@@ -1207,5 +1211,6 @@ export async function buildCombined(
     tollsKnown,
     costPerPersonUSD: round2(splitEvenUSD(gasTotalUSD + tollsUSD, occupants)),
     occupants,
+    driverDetourMin,
   }
 }

@@ -163,8 +163,6 @@ export interface TravelOption {
    * for the trip. Distinct from riderMode 'driving', which a cab shares.
    */
   bringsOwnCar?: boolean
-  /** Direct options: extra tolls this detour adds vs the base route. */
-  tollDeltaUSD?: number
 }
 
 export interface FriendPlan {
@@ -185,6 +183,8 @@ export interface CombinedStop {
   place: Place
   time: Date
   kind: 'pickup' | 'dropoff'
+  /** Tolls on the leg ending here, when the route priced them. */
+  tollsUSD?: number
 }
 
 export interface CombinedPlan {
@@ -204,6 +204,14 @@ export interface CombinedPlan {
   /** (gas + tolls) / occupants. */
   costPerPersonUSD: number
   occupants: number
+  /**
+   * Minutes this whole plan adds to the driver's trip versus driving alone,
+   * loading time included. The per-option `driverAddedMin` figures are each
+   * measured as if that rider were the only stop, so they do not sum to this
+   * and are usually far larger in total — overlapping detours are counted once
+   * here and once per rider there.
+   */
+  driverDetourMin: number
 }
 
 export type Direction = 'outbound' | 'return'

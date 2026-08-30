@@ -34,7 +34,6 @@ const COST_LABEL: Partial<Record<TravelOption['kind'], string>> = {
   'meet-taxi': 'CAB',
   'meet-driver': 'THEIR COST',
   'own-car': 'THEIR FUEL',
-  direct: 'TOLLS',
 }
 
 interface Props {
@@ -98,7 +97,10 @@ export default function OptionCard({
       )}
 
       <span className="figs">
-        <span className={`fig ${o.driverAddedMin === 0 ? 'zero' : ''}`}>
+        <span
+          className={`fig ${o.driverAddedMin === 0 ? 'zero' : ''}`}
+          title={`What collecting ${friendName} this way costs you if they were your only stop. With several riders these overlap, so they don't add up — the plan's own "your detour" figure is the real total.`}
+        >
           YOU +{fmtDur(o.driverAddedMin).toUpperCase()}
         </span>
         <span className="fig">

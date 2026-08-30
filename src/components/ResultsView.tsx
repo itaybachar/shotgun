@@ -345,6 +345,17 @@ export default function ResultsView({
                     <span>Driving</span>
                     <b>{fmtDur(plan.driverRoute.durationMin)}</b>
                   </div>
+                  {plan.driverDetourMin > 0 && (
+                    <div>
+                      <span>Your detour</span>
+                      {/* The one honest joint figure. Each card shows what that
+                          rider alone would cost, and those do not add up:
+                          riders roughly on the way share most of the detour. */}
+                      <b title="How much longer this plan takes you than driving alone. The per-rider figures on the cards are each measured as if you collected only them, so they don't add up to this.">
+                        +{fmtDur(plan.driverDetourMin)}
+                      </b>
+                    </div>
+                  )}
                 </div>
                 {!plan.tollsKnown && (
                   <p className="station-warn">
