@@ -380,10 +380,15 @@ export default function App() {
     const startedAt = performance.now()
     try {
       await provider.ready()
+      // A venue geocodes to the middle of its footprint, which for a stadium or
+      // an airport can be somewhere no car can stop. Snap it to a real drop-off
+      // point once, and plan both legs against that. Cached per place, so
+      // re-planning the same trip costs nothing.
+      const venue = await provider.arrivalPoint(destination, 'dropoff')
       const outInput: DirectionInput = {
         direction: 'outbound',
         driverFrom: origin,
-        driverTo: destination,
+        driverTo: venue,
         arriveBy: arrive,
         friends: active,
         settings,
@@ -401,7 +406,7 @@ export default function App() {
       if (roundTrip && returnDepart) {
         retInput = {
           direction: 'return',
-          driverFrom: destination,
+          driverFrom: venue,
           driverTo: origin,
           departAt: returnDepart,
           friends: active,

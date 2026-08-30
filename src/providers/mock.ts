@@ -375,6 +375,11 @@ export class MockProvider implements RoutingProvider {
     )
   }
 
+  // Demo mode has no navigation points; the place is already the best guess.
+  async arrivalPoint(place: Place): Promise<Place> {
+    return place
+  }
+
   async describePoint(p: LatLng): Promise<string> {
     const { entry, km } = nearestEntry(p)
     return km < 12 ? `near ${entry.name}` : `${p.lat.toFixed(3)}, ${p.lng.toFixed(3)}`

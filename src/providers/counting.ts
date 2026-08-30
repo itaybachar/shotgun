@@ -37,6 +37,8 @@ export interface CallTally {
   /** Place Details resolves that end an autocomplete session. */
   placeDetails: number
   geocode: number
+  /** Geocoding v4 navigation-point lookups. Cached per place. */
+  navPoints: number
   timeZone: number
 }
 
@@ -58,6 +60,7 @@ const zero = (): CallTally => ({
   autocomplete: 0,
   placeDetails: 0,
   geocode: 0,
+  navPoints: 0,
   timeZone: 0,
 })
 
@@ -151,6 +154,11 @@ export function countingProvider(inner: RoutingProvider): CountingProvider {
     },
 
 
+    async arrivalPoint(place: Place, purpose: 'pickup' | 'dropoff' | 'parking'): Promise<Place> {
+      t.navPoints++
+      return timed('arrivalPoint', () => inner.arrivalPoint(place, purpose))
+    },
+
     async timeZoneAt(p: LatLng, when: Date): Promise<string | null> {
       t.timeZone++
       return timed('timeZone', () => inner.timeZoneAt(p, when))
@@ -172,6 +180,7 @@ export function countingProvider(inner: RoutingProvider): CountingProvider {
         `autocomplete ${t.autocomplete}`,
         `details ${t.placeDetails}`,
         `geocode ${t.geocode}`,
+        `navPoints ${t.navPoints}`,
         `tz ${t.timeZone}`,
       ].join(' · '),
     timingSummary: () =>

@@ -77,6 +77,16 @@ export interface RoutingProvider {
    */
   findMeetupSpot(p: LatLng, purpose: 'park' | 'dropoff'): Promise<Place | null>
   /**
+   * Snap a place to a point a car can actually stop at for it.
+   *
+   * A venue geocodes to the middle of its footprint, which for a stadium or a
+   * campus can be somewhere no vehicle can reach. Google publishes navigation
+   * points tagged PICKUP, DROPOFF and PARKING for exactly this. Returns the
+   * place unchanged when nothing better is known, so callers can use the result
+   * unconditionally.
+   */
+  arrivalPoint(place: Place, purpose: 'pickup' | 'dropoff' | 'parking'): Promise<Place>
+  /**
    * IANA timezone at a location ("Asia/Jerusalem"), so trip times mean local
    * time at the destination rather than on the planner's device. null when
    * unavailable — caller falls back to the device zone.

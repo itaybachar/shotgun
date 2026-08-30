@@ -632,6 +632,83 @@ export class GoogleProvider implements RoutingProvider {
   }
 
 
+  private navPointCache = new Map<string, Promise<Place>>()
+
+  /**
+   * Where a car can actually stop for this place.
+   *
+   * Geocoding v4 (GA since March 2026) publishes navigation points tagged
+   * PICKUP, DROPOFF and PARKING. A stadium or a campus geocodes to the middle
+   * of its footprint, which can be somewhere no vehicle reaches; these are
+   * points beside a road, offset to mark the correct side.
+   *
+   * Google's rule, followed here: prefer a DRIVE point whose usage matches what
+   * you're doing, then any DRIVE point, then leave the place alone.
+   *
+   * Caveat worth carrying: this is a web-service endpoint called from the
+   * browser, which is the pattern the Routes migration removed. It works and
+   * the key is referrer-restricted, but it is the one call that would want the
+   * Pages function if this ever ships publicly.
+   */
+  async arrivalPoint(place: Place, purpose: 'pickup' | 'dropoff' | 'parking'): Promise<Place> {
+    const key = `${purpose}:${place.placeId ?? cacheKeyPoint(place.location)}`
+    const hit = this.navPointCache.get(key)
+    if (hit) return hit
+    const p = this.arrivalPointImpl(place, purpose)
+    this.navPointCache.set(key, p)
+    p.catch(() => this.navPointCache.delete(key))
+    return p
+  }
+
+  private async arrivalPointImpl(
+    place: Place,
+    purpose: 'pickup' | 'dropoff' | 'parking',
+  ): Promise<Place> {
+    const body = place.placeId
+      ? { place: `places/${place.placeId}` }
+      : {
+          locationQuery: {
+            location: { latitude: place.location.lat, longitude: place.location.lng },
+          },
+        }
+    try {
+      const res = await fetch('https://geocode.googleapis.com/v4/geocode/destinations', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': this.apiKey,
+          'X-Goog-FieldMask': 'destinations.navigationPoints',
+        },
+        body: JSON.stringify(body),
+      })
+      if (!res.ok) {
+        if (isQuotaSignal(await res.text().catch(() => ''), res.status)) quotaExhausted = true
+        return place
+      }
+      const data = (await res.json()) as {
+        destinations?: {
+          navigationPoints?: {
+            location?: { latitude?: number; longitude?: number }
+            travelModes?: string[]
+            usages?: string[]
+          }[]
+        }[]
+      }
+      const points = data.destinations?.[0]?.navigationPoints ?? []
+      const wanted = purpose === 'parking' ? 'PARKING' : purpose === 'pickup' ? 'PICKUP' : 'DROPOFF'
+      const drivable = points.filter((n) => n.travelModes?.includes('DRIVE'))
+      const chosen = drivable.find((n) => n.usages?.includes(wanted)) ?? drivable[0]
+      const lat = chosen?.location?.latitude
+      const lng = chosen?.location?.longitude
+      if (typeof lat !== 'number' || typeof lng !== 'number') return place
+      // Name and place id are kept: only where the car stops changes, never
+      // what the plan calls the place.
+      return { ...place, location: { lat, lng } }
+    } catch {
+      return place
+    }
+  }
+
   private tzCache = new Map<string, Promise<string | null>>()
 
   async timeZoneAt(p: LatLng, when: Date): Promise<string | null> {
