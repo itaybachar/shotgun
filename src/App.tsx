@@ -227,6 +227,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [combinedBusy, setCombinedBusy] = useState(false)
   const [linkLoaded, setLinkLoaded] = useState(false)
+  const [computedAt, setComputedAt] = useState<Date | null>(null)
+  const resultsRef = useRef<HTMLDivElement | null>(null)
   const [skin, setSkinState] = useState<Skin>(loadSkin)
 
   useEffect(() => {
@@ -453,6 +455,14 @@ export default function App() {
       setCombined({ out: outCombined, ret: retCombined })
       setTab('outbound')
       setLinkLoaded(false)
+      // Re-planning with results already on screen used to recompute in place:
+      // the overlay flashes, numbers change somewhere the user isn't looking,
+      // and a fast run can finish with no perceptible event at all. Stamp the
+      // plan and bring it into view so something visibly happens.
+      setComputedAt(new Date())
+      requestAnimationFrame(() => {
+        resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      })
       // What this plan cost, split the way Google bills. The daily request cap
       // is not the binding constraint — the per-SKU monthly free thresholds are
       // — so the atmosphere and toll counts matter more than the totals.
@@ -638,6 +648,7 @@ export default function App() {
       />
 
       {bundle && combined.out && (
+        <div ref={resultsRef}>
         <ResultsView
           bundle={bundle}
           sel={sel}
@@ -649,7 +660,9 @@ export default function App() {
           combinedBusy={combinedBusy}
           buildTripLink={buildTripLink}
           tripTz={tripTz}
+          computedAt={computedAt}
         />
+        </div>
       )}
         </>
       )}

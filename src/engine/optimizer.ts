@@ -424,7 +424,11 @@ async function planFriend(
   const isReturn = input.direction === 'return'
   const loc = (friend.place as Place).location
   const options: TravelOption[] = []
-  const planWarnings: string[] = []
+  // Two buckets, deliberately. "No transit service here" is an answer; "the
+  // drive-time lookup threw" means the list below is incomplete and the user
+  // is about to read a subset as though it were everything.
+  const failures: string[] = []
+  const notes: string[] = []
   // Gear-heavy riders slow the stop down; skis aren't a backpack.
   const loadMin = friend.loadMin ?? s.pickupBufferMin
 
@@ -491,7 +495,7 @@ async function planFriend(
       })
     }
   } catch (e) {
-    planWarnings.push(`Door ${isReturn ? 'drop-off' : 'pickup'} failed: ${(e as Error).message}`)
+    failures.push(`Door ${isReturn ? 'drop-off' : 'pickup'} lookup failed`)
   }
 
   // Driving matrix feeds both the drive-and-park and taxi options. Treated as
@@ -522,7 +526,7 @@ async function planFriend(
       toDriverDrive = finite(rows[candidates.length])
       selfDrive = finite(rows[candidates.length + 1])
     } catch (e) {
-      planWarnings.push(`Drive-time lookup failed: ${(e as Error).message}`)
+      failures.push('Drive times unavailable, so driving and cab options are missing')
     }
   }
 
@@ -567,7 +571,7 @@ async function planFriend(
       // Snap to a real parking facility — no parking, no option.
       const spot = await provider.findMeetupSpot(candidates[bi].point, 'park')
       if (!spot) {
-        planWarnings.push(
+        notes.push(
           'No parking facility found along your route for a drive-and-park meetup.',
         )
       } else {
@@ -631,7 +635,7 @@ async function planFriend(
         riderTotalMin: round1(riderTotalVia(fraction, friendMin, 0)),
       })
     } catch (e) {
-      planWarnings.push(`Car drop-off check failed: ${(e as Error).message}`)
+      failures.push('Could not check dropping them back at their car')
     }
   }
 
@@ -796,7 +800,7 @@ async function planFriend(
       // Cabs meet at real places (stores, stations, lots) — never a roadside point.
       const spot = await provider.findMeetupSpot(candidates[bi].point, 'dropoff')
       if (!spot) {
-        planWarnings.push('No safe cab meetup spot found along the route.')
+        notes.push('No safe cab meetup spot found along the route.')
       } else {
         let driverAdded = loadMin
         try {
@@ -868,7 +872,7 @@ async function planFriend(
         })
       }
     } catch {
-      planWarnings.push('Full-transit baseline unavailable.')
+      failures.push('Transit lookup failed, so transit options are missing')
     }
   }
 
@@ -876,14 +880,24 @@ async function planFriend(
   // transit can't reach the venue at all, probing mid-route points is (almost
   // always) doomed too, so skip the scan and save the calls.
   if (friend.modes.transit && fullTransitRoute) {
-    const meetup = await bestTransitMeetup(
-      provider,
-      { from: input.driverFrom, to: input.driverTo, base, depart: departApprox },
-      loc,
-      isReturn,
-      loadMin,
-      candidates,
-    )
+    // The scan this replaced probed each candidate separately and shrugged off
+    // individual failures. One matrix has no such granularity: if it throws,
+    // it takes every candidate with it — and unhandled, it took the entire
+    // plan down with it too, for every rider, because planFriend runs under
+    // mapLimit. Degrade to "no meetup found" and say so instead.
+    let meetup: TransitMeetup | null = null
+    try {
+      meetup = await bestTransitMeetup(
+        provider,
+        { from: input.driverFrom, to: input.driverTo, base, depart: departApprox },
+        loc,
+        isReturn,
+        loadMin,
+        candidates,
+      )
+    } catch {
+      failures.push('Transit meetup scan failed, so a mid-route rendezvous is missing')
+    }
     if (meetup) {
       const lineSummary = meetup.steps
         .filter((st) => st.kind === 'transit')
@@ -908,11 +922,11 @@ async function planFriend(
         meetFraction: meetup.fraction,
         riderTotalMin: round1(riderTotalVia(meetup.fraction, meetup.friendMin, meetup.waitMin)),
       })
-    } else {
-      planWarnings.push('No transit link-up found for this window.')
+    } else if (!failures.length) {
+      notes.push('No transit link-up found for this window.')
     }
   } else if (friend.modes.transit && !fullTransitRoute) {
-    planWarnings.push('No transit service found for this window.')
+    notes.push('No transit service found for this window.')
   }
 
   rankOptions(options, s)
@@ -937,13 +951,17 @@ async function planFriend(
     // the second-car penalty. With ranking on minutes alone it can never fire:
     // own-car costs the driver nothing, so any option that outranks it is
     // already the shorter journey for the rider.
-    best.warnings.push(...planWarnings)
+    best.warnings.push(...notes)
   }
 
   return {
     friendId: friend.id,
     options,
-    error: options.length ? undefined : planWarnings.join(' ') || 'No feasible options found.',
+    error: options.length
+      ? undefined
+      : [...failures, ...notes].join(' ') || 'No feasible options found.',
+    failures: failures.length ? failures : undefined,
+    notes: notes.length ? notes : undefined,
   }
 }
 

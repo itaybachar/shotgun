@@ -169,6 +169,15 @@ export interface FriendPlan {
   friendId: string
   options: TravelOption[]
   error?: string
+  /**
+   * A lookup failed, so this rider's list is missing options it should have had.
+   * Kept apart from `notes` because the two need opposite treatment: a plan
+   * built on a subset must say so loudly, or it gets read with the same
+   * confidence as a complete one.
+   */
+  failures?: string[]
+  /** Legitimate absences — no transit here, no parking there. Not a fault. */
+  notes?: string[]
 }
 
 export interface TimelineEvent {

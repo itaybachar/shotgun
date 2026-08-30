@@ -33,6 +33,8 @@ interface Props {
   onSelect: (dir: Direction, friendId: string, optionId: string) => void
   providerId: 'google' | 'mock'
   combinedBusy: boolean
+  /** When this plan was computed — changes visibly on every re-run. */
+  computedAt?: Date | null
   buildTripLink: () => string
   tripTz: string | null
 }
@@ -52,6 +54,17 @@ interface Props {
  * be the reason the page is a wall of cards.
  */
 const VISIBLE_OPTIONS = 4
+
+/**
+ * Tolls on the leg that reached a stop, matched to its timeline row. Only the
+ * driver's own pickup and drop-off rows carry one, and only when the leg
+ * actually cost something.
+ */
+function tollAtStop(plan: CombinedPlan, ev: CombinedPlan['timeline'][number]): number | null {
+  if (ev.who !== 'driver' || (ev.icon !== 'pickup' && ev.icon !== 'dropoff')) return null
+  const stop = plan.stops.find((st) => st.time.getTime() === ev.time.getTime())
+  return stop?.tollsUSD && stop.tollsUSD > 0 ? stop.tollsUSD : null
+}
 
 function recommendedId(options: TravelOption[]): string | undefined {
   return (
@@ -79,6 +92,7 @@ export default function ResultsView({
   onSelect,
   providerId,
   combinedBusy,
+  computedAt,
   buildTripLink,
   tripTz,
 }: Props) {
@@ -106,6 +120,11 @@ export default function ResultsView({
         <div className="blind">
           {blind} · {plan ? fmtDayTime(plan.depart, tripTz).split(' ')[0] : ''} ·{' '}
           {bundle.friends.length} RIDER{bundle.friends.length === 1 ? '' : 'S'}
+          {computedAt && (
+            <span className="computed-at" title="When this plan was worked out">
+              PLANNED {fmtTime(computedAt)}
+            </span>
+          )}
         </div>
         {plan && (
           <div className="readout">
@@ -231,6 +250,21 @@ export default function ResultsView({
 
                 {fp.error && <div className="error-strip">{fp.error}</div>}
 
+                {/* A plan built on a subset has to say so. Without this the
+                    missing options are simply invisible and the list reads as
+                    complete — the failure mode that sent a rider home by bus
+                    while his car sat in the driver's driveway. */}
+                {fp.failures && fp.failures.length > 0 && (
+                  <div className="degraded-strip">
+                    <Icon name="warn" size={15} />
+                    <span>
+                      <b>{friend.name}'s options are incomplete.</b>{' '}
+                      {fp.failures.join('. ')}. Re-run to try again — the rest of this
+                      list is still sound, but it is not everything.
+                    </span>
+                  </div>
+                )}
+
                 <div className="line">
                   {(() => {
                     const key = `${dir}:${fp.friendId}`
@@ -304,6 +338,16 @@ export default function ResultsView({
                         <td>
                           {ev.who !== 'driver' && <span className="tt-who">{ev.who}</span>}
                           {ev.text}
+                          {/* Tolls on the leg that reached this stop — real
+                              attribution, straight off the route. */}
+                          {tollAtStop(plan, ev) != null && (
+                            <span
+                              className="tt-toll"
+                              title="Tolls on the leg that reached this stop"
+                            >
+                              {fmtUSD(tollAtStop(plan, ev) as number)} tolls
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))}
