@@ -26,7 +26,7 @@ export interface CallTally {
   matrix: number
   /** Origins × destinations — the unit matrix work is actually billed in. */
   matrixElements: number
-  /** Toll lookups. Enterprise tier: the tightest allowance there is. */
+  /** Routes that also priced tolls. Enterprise tier: the tightest allowance. */
   tolls: number
   /** Nearby Search for meetup spots. */
   places: number
@@ -121,6 +121,9 @@ export function countingProvider(inner: RoutingProvider): CountingProvider {
     async route(req: RouteRequest): Promise<RouteResult | null> {
       if (req.mode === 'transit') t.routeTransit++
       else t.routeDriving++
+      // Asking for tolls escalates that route to the Enterprise tier, so it is
+      // worth counting separately from the request itself.
+      if (req.withTolls) t.tolls++
       return timed(req.mode === 'transit' ? 'route:transit' : 'route:drive', () => inner.route(req))
     },
 
@@ -147,15 +150,6 @@ export function countingProvider(inner: RoutingProvider): CountingProvider {
       return timed('findMeetupSpot', () => inner.findMeetupSpot(p, purpose))
     },
 
-    async estimateTollsUSD(
-      origin: LatLng,
-      destination: LatLng,
-      waypoints: LatLng[],
-      departureTime?: Date,
-    ): Promise<number | null> {
-      t.tolls++
-      return timed('tolls', () => inner.estimateTollsUSD(origin, destination, waypoints, departureTime))
-    },
 
     async timeZoneAt(p: LatLng, when: Date): Promise<string | null> {
       t.timeZone++

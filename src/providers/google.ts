@@ -170,6 +170,30 @@ function toDate(d: any): Date | undefined {
 const msToMin = (ms: number | null | undefined) => (ms ?? 0) / 60_000
 
 /**
+ * Three states, and they must stay three. Captured against live responses:
+ *
+ *   no tollInfo          this route is toll-free    -> 0
+ *   tollInfo, no prices  tolled, price unknown      -> null
+ *   tollInfo with prices sum them                   -> number
+ *
+ * Collapsing the middle into 0 is what once reported a whole trip's tolls as
+ * one rider's detour. Note the JS library spells it `estimatedPrices`, plural,
+ * with numeric `units`, where REST says `estimatedPrice` with a string.
+ */
+function readTolls(advisory: any): number | null {
+  const tollInfo = advisory?.tollInfo
+  if (!tollInfo) return 0
+  const prices: any[] = tollInfo.estimatedPrices ?? tollInfo.estimatedPrice ?? []
+  if (!prices.length) return null
+  let usd = 0
+  for (const p of prices) {
+    if (p.currencyCode && p.currencyCode !== 'USD') continue
+    usd += Number(p.units ?? 0) + Number(p.nanos ?? 0) / 1e9
+  }
+  return usd
+}
+
+/**
  * Google's parkingOptions, narrowed to the flags a rider actually needs before
  * leaving a car somewhere unfamiliar. Returns undefined when nothing is known,
  * which is the common case — the field is absent on most results, so the card
@@ -389,6 +413,7 @@ export class GoogleProvider implements RoutingProvider {
       req.optimizeWaypoints ? 1 : 0,
       cacheKeyTime(req.departureTime),
       cacheKeyTime(req.arrivalTime),
+      req.withTolls ? 'tolls' : '',
     ].join('|')
     const hit = this.routeCache.get(key)
     if (hit) return hit
@@ -406,12 +431,17 @@ export class GoogleProvider implements RoutingProvider {
     const isTransit = req.mode === 'transit'
     const fields = ['path', 'legs', 'distanceMeters', 'durationMillis']
     if (req.optimizeWaypoints) fields.push('optimizedIntermediateWaypointIndices')
+    if (req.withTolls) fields.push('travelAdvisory')
 
     const request: Record<string, unknown> = {
       origin: req.origin,
       destination: req.destination,
       travelMode: isTransit ? 'TRANSIT' : 'DRIVING',
       fields,
+    }
+    if (req.withTolls) {
+      request.extraComputations = ['TOLLS']
+      request.routeModifiers = { vehicleInfo: { emissionType: 'GASOLINE' } }
     }
     if (req.waypoints?.length) {
       request.intermediates = req.waypoints.map((l) => ({ location: l }))
@@ -452,6 +482,10 @@ export class GoogleProvider implements RoutingProvider {
       path,
       legDurationsMin,
       waypointOrder: order.length ? order : undefined,
+    }
+    if (req.withTolls) {
+      result.tollsUSD = readTolls(route.travelAdvisory)
+      result.legTollsUSD = legs.map((l) => readTolls(l.travelAdvisory))
     }
     if (isTransit) {
       const steps = coalesceWalks((legs[0]?.steps ?? []).map(parseStep))
@@ -597,88 +631,6 @@ export class GoogleProvider implements RoutingProvider {
     }
   }
 
-  private tollCache = new Map<string, Promise<number | null>>()
-
-  // Toll prices come from the Routes API (the classic Directions service never
-  // returns them). Only used for toll math — routing/polylines stay on Directions.
-  // Memoised like route(): clicking between options revisits the same waypoint
-  // sets constantly, and each repeat would otherwise be a fresh billed request.
-  async estimateTollsUSD(
-    origin: LatLng,
-    destination: LatLng,
-    waypoints: LatLng[],
-    departureTime?: Date,
-  ): Promise<number | null> {
-    const key = [
-      cacheKeyPoint(origin),
-      cacheKeyPoint(destination),
-      waypoints.map(cacheKeyPoint).join(';'),
-    ].join('|')
-    const hit = this.tollCache.get(key)
-    if (hit) return hit
-    const p = this.tollsImpl(origin, destination, waypoints, departureTime)
-    this.tollCache.set(key, p)
-    if (this.tollCache.size > 80) {
-      this.tollCache.delete(this.tollCache.keys().next().value as string)
-    }
-    // A failure is worth retrying; a null answer isn't cached against the user.
-    p.then((v) => {
-      if (v == null) this.tollCache.delete(key)
-    }).catch(() => this.tollCache.delete(key))
-    return p
-  }
-
-  private async tollsImpl(
-    origin: LatLng,
-    destination: LatLng,
-    waypoints: LatLng[],
-    _departureTime?: Date,
-  ): Promise<number | null> {
-    // No departureTime and no routingPreference: this stays traffic-unaware.
-    // Toll prices barely depend on it, and asking for TOLLS has already put the
-    // request on the Enterprise tier, so there is nothing further to save.
-    const request: Record<string, unknown> = {
-      origin,
-      destination,
-      travelMode: 'DRIVING',
-      extraComputations: ['TOLLS'],
-      routeModifiers: { vehicleInfo: { emissionType: 'GASOLINE' } },
-      fields: ['travelAdvisory'],
-    }
-    if (waypoints.length) request.intermediates = waypoints.map((l) => ({ location: l }))
-    try {
-      const { Route } = await routesLib()
-      const { routes } = await rejectOnAuthFailure<any>(Route.computeRoutes(request))
-      tollsUnavailable = false
-      tollsError = null
-      // Three states, captured against live responses and distinguishable — see
-      // notes/field-test-log.md. Collapsing the middle one into 0 is what
-      // reported a whole trip's tolls as one rider's detour.
-      const tollInfo = routes?.[0]?.travelAdvisory?.tollInfo
-      //   no tollInfo             — this route is toll-free. A real answer: cacheable.
-      if (!tollInfo) return 0
-      //   tollInfo, no prices     — tolls exist, Google has no price for them.
-      //   Not recoverable by asking again traffic-aware; the corridor simply
-      //   isn't priced. Unknown, so it isn't cached and isn't differenced.
-      //   Note the JS library spells this `estimatedPrices`, plural, where the
-      //   REST API says `estimatedPrice` — and returns `units` as a number
-      //   rather than a string.
-      const prices: any[] = tollInfo.estimatedPrices ?? tollInfo.estimatedPrice ?? []
-      if (!prices.length) return null
-      let usd = 0
-      for (const p of prices) {
-        if (p.currencyCode && p.currencyCode !== 'USD') continue
-        usd += Number(p.units ?? 0) + Number(p.nanos ?? 0) / 1e9
-      }
-      return usd
-    } catch (e) {
-      const tag = (e as Error).message || String(e)
-      if (isQuotaSignal(tag)) quotaExhausted = true
-      tollsUnavailable = true
-      tollsError = tag
-      return null
-    }
-  }
 
   private tzCache = new Map<string, Promise<string | null>>()
 

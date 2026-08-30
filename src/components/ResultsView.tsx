@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { CombinedPlan, Direction, TravelOption } from '../types'
 import type { DirectionInput, DirectionResult } from '../engine/optimizer'
 import type { PlanBundle, Selections } from '../planBundle'
@@ -41,6 +42,17 @@ interface Props {
  * outbound choice made it impossible or left a car behind, in which case the
  * BEST badge belongs on the best option that actually works.
  */
+/**
+ * How many ways in to show before folding the rest away.
+ *
+ * A rider with every mode on gets eight options, and the tail is reliably the
+ * absurd end of the list — a six-hour backtrack, a cab across a ferry. They are
+ * ranked last correctly and they are worth keeping (Itay: "it's just a possible
+ * route which is not considered by the user immediately"), but they shouldn't
+ * be the reason the page is a wall of cards.
+ */
+const VISIBLE_OPTIONS = 4
+
 function recommendedId(options: TravelOption[]): string | undefined {
   return (
     options.find((o) => !o.blockedReason && !o.strandsReason)?.id ??
@@ -70,6 +82,9 @@ export default function ResultsView({
   buildTripLink,
   tripTz,
 }: Props) {
+  // Keyed by direction and rider: expanding one rider's tail shouldn't expand
+  // everyone's, and the outbound and return lists are separate questions.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const isReturn = tab === 'return' && !!bundle.ret
   const dirRes: DirectionResult = isReturn ? (bundle.ret as DirectionResult) : bundle.out
   const input: DirectionInput = isReturn ? (bundle.retInput as DirectionInput) : bundle.outInput
@@ -217,17 +232,47 @@ export default function ResultsView({
                 {fp.error && <div className="error-strip">{fp.error}</div>}
 
                 <div className="line">
-                  {fp.options.map((o) => (
-                    <OptionCard
-                      key={o.id}
-                      option={o}
-                      friendName={friend.name}
-                      direction={dir}
-                      selected={selMap[fp.friendId] === o.id}
-                      recommended={o.id === recommendedId(fp.options)}
-                      onSelect={() => onSelect(dir, fp.friendId, o.id)}
-                    />
-                  ))}
+                  {(() => {
+                    const key = `${dir}:${fp.friendId}`
+                    const open = !!expanded[key]
+                    const recId = recommendedId(fp.options)
+                    // The pick and the recommendation always stay on screen,
+                    // however far down the list they sit — collapsing the tail
+                    // must never hide the option someone actually chose.
+                    const pinned = new Set([selMap[fp.friendId], recId].filter(Boolean))
+                    const shown = open
+                      ? fp.options
+                      : fp.options.filter((o, i) => i < VISIBLE_OPTIONS || pinned.has(o.id))
+                    const hidden = fp.options.length - shown.length
+                    return (
+                      <>
+                        {shown.map((o) => (
+                          <OptionCard
+                            key={o.id}
+                            option={o}
+                            friendName={friend.name}
+                            direction={dir}
+                            selected={selMap[fp.friendId] === o.id}
+                            recommended={o.id === recId}
+                            onSelect={() => onSelect(dir, fp.friendId, o.id)}
+                          />
+                        ))}
+                        {(hidden > 0 || open) && (
+                          <button
+                            type="button"
+                            className={`more-ways ${open ? 'open' : ''}`}
+                            aria-expanded={open}
+                            onClick={() => setExpanded((e) => ({ ...e, [key]: !open }))}
+                          >
+                            <Icon name="chevron" size={14} />
+                            {open
+                              ? 'show fewer ways'
+                              : `${hidden} more way${hidden === 1 ? '' : 's'} for ${friend.name}`}
+                          </button>
+                        )}
+                      </>
+                    )
+                  })()}
                 </div>
 
                 {combined.out && chosenOpt && (

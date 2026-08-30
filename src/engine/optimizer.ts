@@ -227,11 +227,15 @@ export async function planDirection(
   onProgress?.(
     input.direction === 'outbound' ? 'Computing your route out…' : 'Computing the route home…',
   )
+  // On a return leg this is the only base call, so it carries the toll request.
+  // Outbound re-asks with a departure time below, and the tolls ride on that
+  // one instead — no point pricing a route we are about to throw away.
   let base = await provider.route({
     origin: input.driverFrom.location,
     destination: input.driverTo.location,
     mode: 'driving',
     departureTime: input.departAt,
+    withTolls: !!input.departAt,
   })
   if (!base) throw new Error('No driving route found between start and destination.')
 
@@ -249,6 +253,7 @@ export async function planDirection(
       destination: input.driverTo.location,
       mode: 'driving',
       departureTime: departApprox,
+      withTolls: true,
     })
     if (timed) {
       base = timed
@@ -258,17 +263,21 @@ export async function planDirection(
   // Dense sampling is fine here: these feed one Distance Matrix call, not Directions.
   const candidates = makeCandidates(base, departApprox, SAMPLE_FRACTIONS)
 
-  let baseTollsUSD: number | null = null
-  try {
-    baseTollsUSD = await provider.estimateTollsUSD(
-      input.driverFrom.location,
-      input.driverTo.location,
-      [],
-      departApprox,
-    )
-  } catch {
-    baseTollsUSD = null
+  // Came back on the base route itself rather than as its own billed request.
+  // The one gap is an outbound trip already in the past, which skips the timed
+  // re-ask above and so never got a priced route; ask once rather than let the
+  // whole trip silently lose its tolls.
+  if (base.tollsUSD === undefined) {
+    const priced = await provider.route({
+      origin: input.driverFrom.location,
+      destination: input.driverTo.location,
+      mode: 'driving',
+      departureTime: input.departAt,
+      withTolls: true,
+    })
+    if (priced) base = priced
   }
+  const baseTollsUSD: number | null = base.tollsUSD ?? null
 
   // Riders are planned concurrently. Each one's options depend only on the
   // shared base route, never on another rider — so running them in sequence was
@@ -430,13 +439,14 @@ async function planFriend(
       carSpots.push(spot)
     }
   }
-  const driverRouteVia = (point: LatLng) =>
+  const driverRouteVia = (point: LatLng, withTolls = false) =>
     provider.route({
       origin: input.driverFrom.location,
       destination: input.driverTo.location,
       waypoints: [point],
       mode: 'driving',
       departureTime: departApprox,
+      withTolls,
     })
   // Rider time once they're in a car headed to the venue is deliberately free:
   // that travel is already costed once through the driver's minutes.
@@ -447,26 +457,17 @@ async function planFriend(
 
   // A. Door pickup / drop-off
   try {
-    const r = await driverRouteVia(loc)
+    // Tolls ride along on this route rather than costing a second request.
+    const r = await driverRouteVia(loc, baseTollsUSD != null)
     if (r) {
       const driverAdded = Math.max(0, r.durationMin - base.durationMin) + loadMin
       let tollDeltaUSD: number | undefined
-      // Both lookups must come back priced. Toll pricing is route-specific, not
+      // Both routes must come back priced. Toll pricing is route-specific, not
       // corridor-specific — the same origin and destination can be priced with
       // waypoints and unpriced without — so differencing a priced route against
       // an unpriced one reports the whole trip's tolls as this detour's cost.
-      if (baseTollsUSD != null) {
-        try {
-          const t = await provider.estimateTollsUSD(
-            input.driverFrom.location,
-            input.driverTo.location,
-            [loc],
-            departApprox,
-          )
-          if (t != null) tollDeltaUSD = round2(Math.max(0, t - baseTollsUSD))
-        } catch {
-          // no toll delta shown
-        }
+      if (baseTollsUSD != null && r.tollsUSD != null) {
+        tollDeltaUSD = round2(Math.max(0, r.tollsUSD - baseTollsUSD))
       }
       options.push({
         id: `${friend.id}:direct`,
@@ -996,6 +997,7 @@ export async function buildCombined(
       optimizeWaypoints: riders.length > 1,
       mode: 'driving',
       departureTime: input.departAt ?? departApprox,
+      withTolls: true,
     })
     if (r) route = r
   }
@@ -1008,17 +1010,8 @@ export async function buildCombined(
   const depart = input.departAt ?? addMinutes(input.arriveBy as Date, -totalMin)
   const arrive = addMinutes(depart, totalMin)
 
-  let tolls: number | null = null
-  try {
-    tolls = await provider.estimateTollsUSD(
-      input.driverFrom.location,
-      input.driverTo.location,
-      riders.map((o) => (o.meetingPoint as Place).location),
-      depart,
-    )
-  } catch {
-    tolls = null
-  }
+  // Priced on the combined route itself — the same call that draws the map.
+  const tolls: number | null = route.tollsUSD ?? null
   // "This route is toll-free" and "Google has no price for this route's tolls"
   // must not both render as $0.00 — the second is a number nobody should trust.
   const tollsKnown = tolls != null

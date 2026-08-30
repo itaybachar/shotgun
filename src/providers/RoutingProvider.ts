@@ -10,6 +10,12 @@ export interface RouteRequest {
   departureTime?: Date
   /** Transit only: arrive-by time. */
   arrivalTime?: Date
+  /**
+   * Also price the tolls on this route. Costs no extra request — it rides along
+   * on one already being made — but it escalates that request to the Enterprise
+   * tier, so ask only where the answer is used.
+   */
+  withTolls?: boolean
 }
 
 export interface MatrixEntry {
@@ -70,17 +76,6 @@ export interface RoutingProvider {
    * stops. null when nothing suitable is nearby (the option should not exist).
    */
   findMeetupSpot(p: LatLng, purpose: 'park' | 'dropoff'): Promise<Place | null>
-  /**
-   * Estimated toll cost for driving origin→(waypoints)→destination.
-   * null means "can't estimate" (e.g. Routes API not enabled) — caller falls back to
-   * the user's manual toll setting.
-   */
-  estimateTollsUSD(
-    origin: LatLng,
-    destination: LatLng,
-    waypoints: LatLng[],
-    departureTime?: Date,
-  ): Promise<number | null>
   /**
    * IANA timezone at a location ("Asia/Jerusalem"), so trip times mean local
    * time at the destination rather than on the planner's device. null when

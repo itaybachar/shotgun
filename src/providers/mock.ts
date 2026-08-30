@@ -165,7 +165,20 @@ export class MockProvider implements RoutingProvider {
   }
 
   async route(req: RouteRequest): Promise<RouteResult | null> {
-    return req.mode === 'driving' ? this.driveRoute(req) : this.transitRoute(req)
+    const r = req.mode === 'driving' ? this.driveRoute(req) : this.transitRoute(req)
+    // Demo tolls: flat $16 whenever the trip crosses the Hudson, priced per leg
+    // so the attribution path has something to chew on.
+    if (r && req.withTolls) {
+      const pts = [req.origin, ...(req.waypoints ?? []), req.destination]
+      const legTolls = pts.slice(1).map((to, i) => {
+        const a = eastOfHudson(pts[i])
+        const b = eastOfHudson(to)
+        return a !== null && b !== null && a !== b ? 16 : (0 as number)
+      })
+      r.legTollsUSD = legTolls
+      r.tollsUSD = legTolls.reduce((x, y) => x + y, 0)
+    }
+    return r
   }
 
   private driveRoute(req: RouteRequest): RouteResult {
@@ -386,17 +399,6 @@ export class MockProvider implements RoutingProvider {
     }
   }
 
-  // Demo tolls: flat $16 whenever the trip crosses the Hudson (NYC crossings).
-  async estimateTollsUSD(
-    origin: LatLng,
-    destination: LatLng,
-    waypoints: LatLng[],
-  ): Promise<number | null> {
-    const pts = [origin, ...waypoints, destination]
-    const sides = pts.map(eastOfHudson)
-    const crosses = sides.some((s) => s === true) && sides.some((s) => s === false)
-    return crosses ? 16 : 0
-  }
 }
 
 /** Rough Hudson-river line by latitude; null when outside the NYC corridor. */

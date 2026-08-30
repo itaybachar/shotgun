@@ -59,6 +59,14 @@ export interface RouteResult {
   transitSteps?: TransitStep[]
   departureTime?: Date
   arrivalTime?: Date
+  /**
+   * Tolls on this route, when they were asked for. `undefined` means nobody
+   * asked; `null` means Google knows the road is tolled but has no price for
+   * it. "Free" and "unknown" must never render as the same $0.00.
+   */
+  tollsUSD?: number | null
+  /** Same, per leg — origin→wp1, wp1→wp2, … Lets a detour be attributed. */
+  legTollsUSD?: (number | null)[]
 }
 
 export interface FriendModes {
