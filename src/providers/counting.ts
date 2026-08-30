@@ -40,6 +40,13 @@ export interface CallTally {
   timeZone: number
 }
 
+/** Wall-clock spent inside one method, so a slow plan can be blamed accurately. */
+export interface CallTiming {
+  calls: number
+  totalMs: number
+  maxMs: number
+}
+
 const zero = (): CallTally => ({
   routeDriving: 0,
   routeTransit: 0,
@@ -57,9 +64,13 @@ const zero = (): CallTally => ({
 export interface CountingProvider extends RoutingProvider {
   /** Everything spent since the last reset. */
   tally(): CallTally
+  /** Where the wall clock went, keyed by method. */
+  timings(): Record<string, CallTiming>
   reset(): void
   /** One line, in the order the SKUs bite. */
   summary(): string
+  /** Slowest methods first — what to blame when a plan drags. */
+  timingSummary(): string
 }
 
 /**
@@ -74,6 +85,23 @@ export interface CountingProvider extends RoutingProvider {
  */
 export function countingProvider(inner: RoutingProvider): CountingProvider {
   let t = zero()
+  let timing: Record<string, CallTiming> = {}
+
+  // Latency is measured per method rather than per plan because the interesting
+  // question is never "was it slow" but "which call is the slow one" — the
+  // answer decides whether to parallelise, cache, or ask Google differently.
+  async function timed<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const started = performance.now()
+    try {
+      return await fn()
+    } finally {
+      const ms = performance.now() - started
+      const e = (timing[key] ??= { calls: 0, totalMs: 0, maxMs: 0 })
+      e.calls++
+      e.totalMs += ms
+      e.maxMs = Math.max(e.maxMs, ms)
+    }
+  }
 
   return {
     id: inner.id,
@@ -82,18 +110,18 @@ export function countingProvider(inner: RoutingProvider): CountingProvider {
 
     async suggest(query: string, sessionKey?: string): Promise<PlaceSuggestion[]> {
       t.autocomplete++
-      return inner.suggest(query, sessionKey)
+      return timed('suggest', () => inner.suggest(query, sessionKey))
     },
 
     async resolve(suggestionId: string, sessionKey?: string): Promise<Place> {
       t.placeDetails++
-      return inner.resolve(suggestionId, sessionKey)
+      return timed('resolve', () => inner.resolve(suggestionId, sessionKey))
     },
 
     async route(req: RouteRequest): Promise<RouteResult | null> {
       if (req.mode === 'transit') t.routeTransit++
       else t.routeDriving++
-      return inner.route(req)
+      return timed(req.mode === 'transit' ? 'route:transit' : 'route:drive', () => inner.route(req))
     },
 
     async matrix(
@@ -103,12 +131,12 @@ export function countingProvider(inner: RoutingProvider): CountingProvider {
     ): Promise<MatrixEntry[][]> {
       t.matrix++
       t.matrixElements += origins.length * destinations.length
-      return inner.matrix(origins, destinations, req)
+      return timed(`matrix:${req.mode}`, () => inner.matrix(origins, destinations, req))
     },
 
     async describePoint(p: LatLng): Promise<string> {
       t.geocode++
-      return inner.describePoint(p)
+      return timed('describePoint', () => inner.describePoint(p))
     },
 
     async findMeetupSpot(p: LatLng, purpose: 'park' | 'dropoff'): Promise<Place | null> {
@@ -116,7 +144,7 @@ export function countingProvider(inner: RoutingProvider): CountingProvider {
       // Only the park purpose asks for parkingOptions, which is what pushes a
       // request onto the Enterprise + Atmosphere SKU.
       if (purpose === 'park') t.placesAtmosphere++
-      return inner.findMeetupSpot(p, purpose)
+      return timed('findMeetupSpot', () => inner.findMeetupSpot(p, purpose))
     },
 
     async estimateTollsUSD(
@@ -126,17 +154,19 @@ export function countingProvider(inner: RoutingProvider): CountingProvider {
       departureTime?: Date,
     ): Promise<number | null> {
       t.tolls++
-      return inner.estimateTollsUSD(origin, destination, waypoints, departureTime)
+      return timed('tolls', () => inner.estimateTollsUSD(origin, destination, waypoints, departureTime))
     },
 
     async timeZoneAt(p: LatLng, when: Date): Promise<string | null> {
       t.timeZone++
-      return inner.timeZoneAt(p, when)
+      return timed('timeZone', () => inner.timeZoneAt(p, when))
     },
 
     tally: () => ({ ...t }),
+    timings: () => JSON.parse(JSON.stringify(timing)),
     reset: () => {
       t = zero()
+      timing = {}
     },
     summary: () =>
       [
@@ -150,5 +180,10 @@ export function countingProvider(inner: RoutingProvider): CountingProvider {
         `geocode ${t.geocode}`,
         `tz ${t.timeZone}`,
       ].join(' · '),
+    timingSummary: () =>
+      Object.entries(timing)
+        .sort((a, b) => b[1].totalMs - a[1].totalMs)
+        .map(([k, v]) => `${k} ${(v.totalMs / 1000).toFixed(1)}s over ${v.calls} (worst ${Math.round(v.maxMs)}ms)`)
+        .join(' · '),
   }
 }

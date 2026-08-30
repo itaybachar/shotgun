@@ -377,6 +377,7 @@ export default function App() {
     setError(null)
     setBusy('Firing up…')
     provider.reset()
+    const startedAt = performance.now()
     try {
       await provider.ready()
       const outInput: DirectionInput = {
@@ -450,8 +451,15 @@ export default function App() {
       // What this plan cost, split the way Google bills. The daily request cap
       // is not the binding constraint — the per-SKU monthly free thresholds are
       // — so the atmosphere and toll counts matter more than the totals.
-      if (import.meta.env.DEV) console.info('[shotgun] plan spend —', provider.summary())
+      if (import.meta.env.DEV) {
+        console.info('[shotgun] plan spend —', provider.summary())
+        console.info(`[shotgun] wall clock — ${((performance.now() - startedAt) / 1000).toFixed(1)}s total · ${provider.timingSummary()}`)
+      }
       ;(window as unknown as Record<string, unknown>).__shotgunSpend = provider.tally()
+      ;(window as unknown as Record<string, unknown>).__shotgunTiming = {
+        wallSeconds: (performance.now() - startedAt) / 1000,
+        byMethod: provider.timings(),
+      }
     } catch (e) {
       const msg = (e as Error).message
       // A spent budget is not an error the user can act on — show the sign.

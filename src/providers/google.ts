@@ -32,6 +32,20 @@ export function resetGoogleQuotaFlag(): void {
   quotaExhausted = false
 }
 
+/**
+ * Once the budget is definitively spent, stop backing off.
+ *
+ * Each throttled call retries twice at 1.2s and 2.4s. That is right for a
+ * transient per-minute clip, and badly wrong for a spent daily cap: sixty
+ * sequential calls each burning 3.6s turns an immediate "you're out" into
+ * several minutes of the app apparently hanging. The first definitive quota
+ * signal latches, and everything after it fails fast so the closed sign shows
+ * up while the user is still looking at the screen.
+ */
+function shouldRetryQuota(): boolean {
+  return !quotaExhausted
+}
+
 /** Does this failure look like a spent budget rather than a broken key? */
 function isQuotaSignal(text: string, status?: number): boolean {
   const t = text.toUpperCase()
@@ -461,11 +475,15 @@ export class GoogleProvider implements RoutingProvider {
       const err = e as { code?: string; message?: string }
       const tag = `${err.code ?? ''} ${err.message ?? e}`
       if (tag.includes('ZERO_RESULTS') || tag.includes('NOT_FOUND')) return null
-      if ((tag.includes('OVER_QUERY_LIMIT') || tag.includes('RESOURCE_EXHAUSTED')) && attempt < 2) {
+      if (
+        (tag.includes('OVER_QUERY_LIMIT') || tag.includes('RESOURCE_EXHAUSTED')) &&
+        attempt < 2 &&
+        shouldRetryQuota()
+      ) {
         await sleep(1200 * (attempt + 1))
         return this.routeWithRetry(request, attempt + 1)
       }
-      // still limited after backoff: the day's budget, most likely
+      // Retries are spent, or another call already latched: the day's budget.
       if (isQuotaSignal(tag)) quotaExhausted = true
       throw new Error(`Route request failed: ${tag.trim()}`)
     }
@@ -529,7 +547,11 @@ export class GoogleProvider implements RoutingProvider {
       // Matrix elements are spent in bursts — one plan fires a row per rider
       // per leg — so the per-minute limit is easy to clip. Back off like
       // routes do; failing here silently drops a rider's driving options.
-      if ((tag.includes('OVER_QUERY_LIMIT') || tag.includes('RESOURCE_EXHAUSTED')) && attempt < 2) {
+      if (
+        (tag.includes('OVER_QUERY_LIMIT') || tag.includes('RESOURCE_EXHAUSTED')) &&
+        attempt < 2 &&
+        shouldRetryQuota()
+      ) {
         await sleep(1200 * (attempt + 1))
         return this.matrixImpl(origins, destinations, req, attempt + 1)
       }

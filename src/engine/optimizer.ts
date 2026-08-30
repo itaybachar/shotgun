@@ -14,7 +14,7 @@ import type {
   TravelOption,
 } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
-import { dedupeSamples, haversineKm, nearestFraction, samplePath } from './geo'
+import { dedupeSamples, haversineKm, mapLimit, nearestFraction, samplePath } from './geo'
 import { addMinutes, fmtDur, minutesBetween } from './schedule'
 import { gasCostUSD, splitEvenUSD } from './gas'
 import { taxiFareUSD } from './taxi'
@@ -156,6 +156,54 @@ function rankOptions(options: TravelOption[], s: CostSettings): void {
     o.totalScoreMin = score(o.driverAddedMin, o.riderTotalMin, s)
   }
   options.sort((a, b) => a.totalScoreMin - b.totalScoreMin)
+  preferSharingWhenItsClose(options)
+}
+
+/**
+ * How much longer a rider's journey may take before sharing the car stops being
+ * worth it. Proportional, because Itay's rule is proportional: a long haul is an
+ * easy carpool for the fuel and the company, while over a short hop it only
+ * makes sense if someone is genuinely on the way. Ten minutes is nothing across
+ * the Cascades and most of the trip across town.
+ */
+const SHARE_TOLERANCE_FRACTION = 0.15
+const SHARE_TOLERANCE_FLOOR_MIN = 5
+
+/**
+ * Ranking on pure minutes hands almost every rider with a car the same answer:
+ * drive yourself. It is arithmetically right and it is not what anyone does —
+ * on the Stevens Pass run it split a carload four ways to save each of them
+ * five to ten minutes.
+ *
+ * So this is a tie-break, not a thumb on the scale. When driving themselves
+ * wins by less than the tolerance above, and collecting them costs the driver
+ * no more than that either, the shared option is promoted. Nothing is hidden:
+ * every option keeps its honest score and its place in the list, and the winner
+ * says what the trade was.
+ */
+function preferSharingWhenItsClose(options: TravelOption[]): void {
+  const own = options.find((o) => o.kind === 'own-car')
+  if (!own || options[0] !== own) return
+
+  const tolerance = Math.max(SHARE_TOLERANCE_FLOOR_MIN, SHARE_TOLERANCE_FRACTION * own.riderTotalMin)
+  const shared = options.filter(
+    (o) =>
+      o !== own &&
+      !travelsSeparately(o) &&
+      o.riderTotalMin - own.riderTotalMin <= tolerance &&
+      o.driverAddedMin <= tolerance,
+  )
+  if (!shared.length) return
+
+  const best = shared.reduce((a, b) => (a.totalScoreMin <= b.totalScoreMin ? a : b))
+  options.splice(options.indexOf(best), 1)
+  options.unshift(best)
+
+  const costsRider = Math.max(0, best.riderTotalMin - own.riderTotalMin)
+  best.reason +=
+    costsRider >= 1
+      ? ` Driving themselves would save about ${fmtDur(costsRider)} — close enough that riding together wins on one less car.`
+      : ` No slower than driving themselves, and one less car.`
 }
 
 /** Same spot on the ground, allowing for geocoding jitter (~60m). */
@@ -222,13 +270,19 @@ export async function planDirection(
     baseTollsUSD = null
   }
 
-  const friendPlans: FriendPlan[] = []
-  for (const friend of input.friends) {
-    onProgress?.(`Working out options for ${friend.name}…`)
-    friendPlans.push(
-      await planFriend(provider, input, base, departApprox, candidates, baseTollsUSD, friend),
-    )
-  }
+  // Riders are planned concurrently. Each one's options depend only on the
+  // shared base route, never on another rider — so running them in sequence was
+  // costing roughly the number of riders in wall-clock time for nothing. Bounded
+  // at three: the cap on riders today, and low enough not to trip the
+  // per-minute limit that the retry path exists to absorb.
+  onProgress?.(
+    input.friends.length > 1
+      ? `Working out options for ${input.friends.length} riders…`
+      : `Working out options for ${input.friends[0]?.name ?? 'your rider'}…`,
+  )
+  const friendPlans = await mapLimit(input.friends, 3, (friend) =>
+    planFriend(provider, input, base, departApprox, candidates, baseTollsUSD, friend),
+  )
 
   return { direction: input.direction, base, departApprox, baseTollsUSD, friendPlans }
 }
