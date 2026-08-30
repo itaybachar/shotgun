@@ -38,6 +38,7 @@ import SettingsDialog from './components/SettingsDialog'
 import { makeFriend } from './components/FriendEditor'
 import Icon, { IconSprite } from './components/Icons'
 import { loadSkin, saveSkin, type Skin } from './skin'
+import { devMode, resolveApiKey, setDevMode } from './devMode'
 
 const KEY_STORAGE = 'shotgun.gmaps-key'
 const COSTS_STORAGE = 'shotgun.costs'
@@ -188,13 +189,10 @@ function reconcileReturn(
 }
 
 export default function App() {
-  const [apiKey] = useState(() => {
-    try {
-      return localStorage.getItem(KEY_STORAGE) ?? ''
-    } catch {
-      return ''
-    }
-  })
+  // A pasted key wins over the one baked into the build, so a developer spends
+  // their own quota rather than the deployment's.
+  const [apiKey] = useState(resolveApiKey)
+  const [dev, setDev] = useState(devMode)
   // Set when the day's Google budget is spent; the user can opt into estimates.
   const [exhausted, setExhausted] = useState<Date | null>(exhaustedUntil)
   const [forceMock, setForceMock] = useState(false)
@@ -547,6 +545,7 @@ export default function App() {
           <small>everyone rides smarter</small>
         </h1>
         <div className="masthead-side">
+          {dev && (
           <div className="skin-switch" role="group" aria-label="Sign finish">
             <button
               type="button"
@@ -565,6 +564,7 @@ export default function App() {
               NEON
             </button>
           </div>
+          )}
           <span className={`provider-chip ${provider.id === 'google' ? 'live' : ''}`}>
             {provider.id === 'google' ? 'LIVE MAPS' : 'DEMO DATA'}
           </span>
@@ -682,6 +682,11 @@ export default function App() {
         settings={settings}
         onSettings={setSettings}
         authFailed={googleAuthFailed()}
+        dev={dev}
+        onDev={(on) => {
+          setDevMode(on)
+          setDev(on)
+        }}
       />
     </div>
   )

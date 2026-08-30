@@ -6,6 +6,8 @@ interface Props {
   onClose: () => void
   apiKey: string
   onSaveKey: (key: string) => void
+  dev: boolean
+  onDev: (on: boolean) => void
   settings: CostSettings
   onSettings: (s: CostSettings) => void
   authFailed: boolean
@@ -16,6 +18,8 @@ export default function SettingsDialog({
   onClose,
   apiKey,
   onSaveKey,
+  dev,
+  onDev,
   settings,
   onSettings,
   authFailed,
@@ -39,6 +43,7 @@ export default function SettingsDialog({
           apply the next time you plan.
         </p>
 
+        {dev && (
         <div className="dialog-section">
           <h3>Route data</h3>
           <div className="field">
@@ -63,6 +68,7 @@ export default function SettingsDialog({
             </p>
           )}
         </div>
+        )}
 
         <div className="dialog-section">
           <h3>Whose time counts</h3>
@@ -156,6 +162,18 @@ export default function SettingsDialog({
               onChange={num('pickupBufferMin')}
             />
           </div>
+        </div>
+
+        <div className="dialog-section">
+          <h3>Under the bonnet</h3>
+          <label className="check-row">
+            <input type="checkbox" checked={dev} onChange={(e) => onDev(e.target.checked)} />
+            <span>Developer mode</span>
+          </label>
+          <p className="hint" style={{ marginTop: 8 }}>
+            Shows the API key field and the sign-finish switch. Off by default: a deployed
+            build carries its own key, and there is nothing here a passenger needs.
+          </p>
         </div>
 
         <div className="dialog-actions">

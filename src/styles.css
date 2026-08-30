@@ -1057,6 +1057,23 @@ input[type='range'] {
   min-width: 0;
 }
 
+/* Glovebox checkbox row — the whole label is the hit target. */
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-family: var(--f-body);
+  color: var(--ink);
+}
+
+.check-row input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--amber);
+  cursor: pointer;
+}
+
 /* An incomplete option list has to look incomplete. Amber rather than red:
    what's on screen is still correct, there's just less of it than there
    should be. */
