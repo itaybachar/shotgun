@@ -12,6 +12,7 @@ import PlaceInput from './PlaceInput'
 import FriendEditor from './FriendEditor'
 
 interface Props {
+  dev: boolean
   provider: RoutingProvider
   origin: Place | null
   setOrigin: (p: Place | null) => void
@@ -143,6 +144,7 @@ export default function TripForm(p: Props) {
         {p.busy ? 'PLANNING…' : 'CALL SHOTGUN'}
       </button>
       {p.error && <div className="error-strip">{p.error}</div>}
+      {p.dev && (
       <div className="form-foot">
         {DEMO_GROUPS.map(([group, trips]) => (
           <div className="demo-group" key={group}>
@@ -155,6 +157,7 @@ export default function TripForm(p: Props) {
           </div>
         ))}
       </div>
+      )}
     </div>
   )
 }

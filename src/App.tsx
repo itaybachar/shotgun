@@ -636,6 +636,7 @@ function Planner() {
       ) : (
         <>
       <TripForm
+        dev={dev}
         provider={provider}
         origin={origin}
         setOrigin={setOrigin}
