@@ -203,6 +203,33 @@ export default function ResultsView({
         </div>
       )}
 
+
+      {/* The map sits directly under the readout, not at the foot of the page:
+          it is the fastest way to understand a plan, and burying it under
+          every rider's options made it the last thing anyone saw. */}
+      {plan && (
+        <div className="bleed" style={{ marginTop: 26 }}>
+          {providerId === 'google' ? (
+            <MapView
+              plan={plan}
+              driverFrom={input.driverFrom}
+              driverTo={input.driverTo}
+              friends={bundle.friends}
+              selectedOptions={riders.filter((o) => o.meetingPoint)}
+            />
+          ) : (
+            <div className="shell">
+              <SchematicView
+                originName={input.driverFrom.name}
+                destName={input.driverTo.name}
+                friends={bundle.friends}
+                selectedOptions={riders.filter((o) => o.meetingPoint)}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="results-grid" style={{ opacity: combinedBusy ? 0.6 : 1 }}>
         <div>
           {dirRes.friendPlans.map((fp) => {
@@ -434,28 +461,6 @@ export default function ResultsView({
         </aside>
       </div>
 
-      {plan && (
-        <div className="bleed" style={{ marginTop: 34 }}>
-          {providerId === 'google' ? (
-            <MapView
-              plan={plan}
-              driverFrom={input.driverFrom}
-              driverTo={input.driverTo}
-              friends={bundle.friends}
-              selectedOptions={riders.filter((o) => o.meetingPoint)}
-            />
-          ) : (
-            <div className="shell">
-              <SchematicView
-                originName={input.driverFrom.name}
-                destName={input.driverTo.name}
-                friends={bundle.friends}
-                selectedOptions={riders.filter((o) => o.meetingPoint)}
-              />
-            </div>
-          )}
-        </div>
-      )}
     </section>
   )
 }

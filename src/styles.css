@@ -1738,8 +1738,12 @@ input[type='range'] {
 
 /* ---------- responsive ---------- */
 @media (max-width: 940px) {
+  /* minmax(0, …) rather than 1fr: an auto-minimum track grows to its widest
+     child's min-content, and a rider's option cards carry unbreakable
+     addresses — which is how a 375px phone ended up with a 635px-wide page
+     scrolling sideways. */
   .results-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 30px;
   }
 
@@ -1761,6 +1765,57 @@ input[type='range'] {
 @media (max-width: 560px) {
   .shell {
     padding: 0 16px 72px;
+  }
+
+  /* On a phone the plan comes before the alternatives. The timeline and the
+     costs are the answer; the option cards are how you change it, and making
+     someone scroll past a dozen of them to find out when they're leaving is
+     the wrong way round. */
+  .side {
+    order: -1;
+  }
+
+  /* Shorter, because it's now near the top and shouldn't eat the first screen. */
+  .map-box {
+    height: 220px;
+  }
+
+  /* Every control clears the 44px touch target, without the icons growing:
+     the hit area extends past the visible button. */
+  .clear-btn,
+  .friend-remove,
+  .icon-btn {
+    position: relative;
+  }
+
+  .clear-btn::after,
+  .friend-remove::after,
+  .icon-btn::after {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
+
+  /* Text buttons are wide enough to hit sideways, but the standard is about
+     the short dimension. Padding rather than a fixed height, so the label can
+     still wrap on a narrow screen. */
+  .share-btn,
+  .more-ways {
+    min-height: 44px;
+    padding-top: 11px;
+    padding-bottom: 11px;
+  }
+
+  /* The rider's action row wraps instead of running off the edge. */
+  .rider-head .flex-spacer {
+    display: none;
+  }
+
+  .rider-head {
+    row-gap: 8px;
   }
 
   /* headline keeps its own line instead of wrapping around the hint */
