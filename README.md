@@ -28,15 +28,19 @@ account is required to create the key.
 
 1. Go to [console.cloud.google.com](https://console.cloud.google.com), create a project
    (e.g. `shotgun`), and attach a billing account when prompted.
-2. Under **APIs & Services → Library**, enable these five APIs:
-   - **Maps JavaScript API** (the map itself)
-   - **Places API (New)** (address autocomplete)
-   - **Directions API** (driving + transit routes)
-   - **Distance Matrix API** (drive-time scans for meetup points)
-   - **Routes API** (live toll estimates — optional; without it the manual tolls
-     field in the glovebox is used)
-   - **Time Zone API** (so entered times mean local time *at the destination* —
-     without it the app falls back to your device's timezone and says so)
+2. Under **APIs & Services → Library**, enable these four APIs:
+   - **Maps JavaScript API** (the map, and driving/transit routing via the Routes
+     library)
+   - **Places API (New)** (address autocomplete and meetup-spot search)
+   - **Routes API** (routing, drive-time scans and live toll estimates — without
+     it the manual tolls field in the glovebox is used)
+   - **Geocoding API** (destination arrival points, so the driver aims at a spot
+     a car can actually stop at)
+
+   Also enable **Time Zone API** if your trips ever cross timezones — the app
+   resolves same-zone trips offline for free and only calls this when the
+   destination is somewhere else. Without it, a cross-zone trip falls back to
+   your device's timezone and says so.
 3. Under **APIs & Services → Credentials**, click **Create credentials → API key**.
 4. Restrict the key (recommended): Application restrictions → *Websites*, add
    `http://localhost:5173/*` (and `http://127.0.0.1:5173/*`). API restrictions → limit it to

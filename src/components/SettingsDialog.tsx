@@ -57,9 +57,9 @@ export default function SettingsDialog({
           </div>
           <p className="hint" style={{ marginTop: 8 }}>
             No key = demo mode with rough estimates. To go live, create a key in Google Cloud with
-            the <b>Maps JavaScript API</b>, <b>Places API (New)</b>, <b>Directions API</b>, and{' '}
-            <b>Distance Matrix API</b>, <b>Routes API</b> and <b>Time Zone API</b> enabled —
-            step-by-step guide in the README. Saving reloads the page.
+            the <b>Maps JavaScript API</b>, <b>Places API (New)</b>, <b>Routes API</b>,{' '}
+            <b>Geocoding API</b> and <b>Time Zone API</b> enabled — step-by-step guide in the
+            README. Saving reloads the page.
           </p>
           {authFailed && (
             <p className="auth-error">
@@ -152,6 +152,7 @@ export default function SettingsDialog({
         </div>
 
         <div className="dialog-section">
+          <h3>Loading time</h3>
           <div className="field" style={{ maxWidth: 220 }}>
             <label>Minutes per pickup stop</label>
             <input
