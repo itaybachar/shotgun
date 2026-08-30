@@ -31,6 +31,8 @@ import {
 import { addMinutes, deviceTimeZone, todayStr, zonedDateTime } from './engine/schedule'
 import type { PlanBundle, Selections } from './planBundle'
 import { tripFromHash, tripLink } from './engine/shareLink'
+import { stubFromHash } from './engine/stubLink'
+import StubPage from './components/StubPage'
 import type { DemoTrip } from './demo'
 import TripForm from './components/TripForm'
 import ResultsView from './components/ResultsView'
@@ -188,7 +190,19 @@ function reconcileReturn(
   }
 }
 
+/**
+ * A rider's link short-circuits the whole app: everything they need came out of
+ * the URL, so there is no provider to build, no key to want and no plan to run.
+ * Read before any state or effects so none of that machinery even mounts.
+ */
+const SHARED_STUB = stubFromHash()
+
 export default function App() {
+  if (SHARED_STUB) return <StubPage data={SHARED_STUB} />
+  return <Planner />
+}
+
+function Planner() {
   // A pasted key wins over the one baked into the build, so a developer spends
   // their own quota rather than the deployment's.
   const [apiKey] = useState(resolveApiKey)

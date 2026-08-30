@@ -1057,6 +1057,28 @@ input[type='range'] {
   min-width: 0;
 }
 
+/* The rider's own page: one stub, centred, nothing else to do here. */
+.stub-page {
+  max-width: 560px;
+}
+
+.stub-page .masthead {
+  border-bottom: none;
+  margin-bottom: 4px;
+}
+
+.stub-page-foot {
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.stub-page-foot .hint {
+  margin: 0;
+}
+
 /* Glovebox checkbox row — the whole label is the hit target. */
 .check-row {
   display: flex;

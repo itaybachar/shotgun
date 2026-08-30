@@ -4,6 +4,7 @@ import type { DirectionInput, DirectionResult } from '../engine/optimizer'
 import type { PlanBundle, Selections } from '../planBundle'
 import { fmtDayTime, fmtDur, fmtMiles, fmtTime, fmtUSD, tzAbbrev } from '../engine/schedule'
 import { friendShareText, fullPlanText, stubFromPlan } from '../engine/shareText'
+import { stubLink } from '../engine/stubLink'
 import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
 import { googleTollsError, googleTollsUnavailable } from '../providers/google'
 import ShareButton from './ShareButton'
@@ -245,6 +246,15 @@ export default function ResultsView({
                     icon="share"
                     title={`Shotgun plan for ${friend.name}`}
                     buildText={() => friendShareText(shareArgs)}
+                  />
+                  {/* The link carries the answer, not the question: opening it
+                      renders the stub straight from the URL and plans nothing,
+                      so sending it to three people costs no quota at all. */}
+                  <ShareButton
+                    label={`${friend.name}'s link`}
+                    icon="link"
+                    title={`Shotgun plan for ${friend.name}`}
+                    buildText={() => stubLink(stubFromPlan(shareArgs))}
                   />
                 </div>
 

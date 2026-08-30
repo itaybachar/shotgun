@@ -12,19 +12,28 @@ export interface TripSnapshot {
   friends: Friend[]
 }
 
-/** Unicode-safe base64url of the trip JSON — the whole trip lives in the URL hash. */
-export function encodeTrip(s: TripSnapshot): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(s))
+/** Unicode-safe base64url. Shared with the rider-stub link. */
+export function packJson(value: unknown): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(value))
   let bin = ''
   for (const b of bytes) bin += String.fromCharCode(b)
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
+export function unpackJson<T>(raw: string): T {
+  const b64 = raw.replace(/-/g, '+').replace(/_/g, '/')
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+  return JSON.parse(new TextDecoder().decode(bytes)) as T
+}
+
+/** The whole trip setup lives in the URL hash. */
+export function encodeTrip(s: TripSnapshot): string {
+  return packJson(s)
+}
+
 export function decodeTrip(raw: string): TripSnapshot | null {
   try {
-    const b64 = raw.replace(/-/g, '+').replace(/_/g, '/')
-    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
-    const s = JSON.parse(new TextDecoder().decode(bytes)) as TripSnapshot
+    const s = unpackJson<TripSnapshot>(raw)
     if (
       s?.v !== 1 ||
       !s.origin?.location ||
