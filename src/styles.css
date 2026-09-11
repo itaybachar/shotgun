@@ -747,6 +747,11 @@ input[type='range'] {
   margin: 4px 0 8px;
 }
 
+.turnstile-box {
+  min-height: 65px;
+  margin: 12px 0 4px;
+}
+
 .wordmark-link {
   color: inherit;
   text-decoration: none;

@@ -112,13 +112,14 @@ function Planner() {
   }
 
   const [starting, setStarting] = useState(false)
+  const [startAttempt, setStartAttempt] = useState(0)
 
   /**
    * "Invite the crew": the trip and your own card become a carpool, and you're
    * taken to its page to share the link. You drive if you ticked "I can
    * drive"; otherwise the choice waits until someone who can has joined.
    */
-  async function startCarpool(title: string) {
+  async function startCarpool(title: string, turnstile: string) {
     const me = people[0]
     if (!destination) {
       setError("Pick where everyone's headed.")
@@ -140,10 +141,11 @@ function Planner() {
     }
     setStarting(true)
     setError(null)
-    const r = await createCarpool(trip, [toStored(me)], me.canDrive ? 0 : undefined)
+    const r = await createCarpool(trip, [toStored(me)], me.canDrive ? 0 : undefined, turnstile)
     setStarting(false)
     if (!r.ok) {
       setError(r.error)
+      setStartAttempt((n) => n + 1)
       return
     }
     saveKeys(r.value.id, { admin: r.value.adminToken, me: r.value.carpool.people[0]?.id, tokens: {} })
@@ -584,8 +586,9 @@ function Planner() {
         busy={busy != null}
         error={error}
         onSubmit={() => void plan()}
-        onStartCarpool={CARPOOLS_ON ? (title) => void startCarpool(title) : undefined}
+        onStartCarpool={CARPOOLS_ON ? (title, turnstile) => void startCarpool(title, turnstile) : undefined}
         starting={starting}
+        startAttempt={startAttempt}
         onDemo={loadDemo}
       />
 

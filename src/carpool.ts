@@ -72,8 +72,14 @@ async function call<T>(method: string, path: string, body?: unknown, token?: str
   }
 }
 
-export const createCarpool = (trip: CarpoolTrip, people: StoredPerson[], driver?: number) =>
-  call<{ id: string; adminToken: string; carpool: CarpoolView }>('POST', '/api/carpools', { trip, people, driver })
+/** `turnstile`: the token from the check that a person, not a script, is starting it. */
+export const createCarpool = (trip: CarpoolTrip, people: StoredPerson[], driver: number | undefined, turnstile: string) =>
+  call<{ id: string; adminToken: string; carpool: CarpoolView }>('POST', '/api/carpools', {
+    trip,
+    people,
+    driver,
+    turnstile,
+  })
 
 export const getCarpool = (id: string) => call<CarpoolView>('GET', `/api/carpools/${id}`)
 

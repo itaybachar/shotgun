@@ -7,3 +7,8 @@ GMAPS_SERVER_KEY=
 # Carpools stay dark in production (wrangler.jsonc sets "off") until they
 # launch. Turn them on locally to build and test them.
 CARPOOLS=on
+
+# Starting a carpool takes a Turnstile check. Locally, Cloudflare's published
+# always-pass test secret; production has its own, set with
+# `npx wrangler secret put TURNSTILE_SECRET`.
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA

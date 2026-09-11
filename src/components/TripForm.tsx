@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import type { Place } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
 import type { DemoTrip } from '../demo'
@@ -8,6 +8,7 @@ import Icon from './Icons'
 import PlaceInput from './PlaceInput'
 import PeopleEditor from './PeopleEditor'
 import PersonCard from './PersonCard'
+import Turnstile from './Turnstile'
 
 // The presets carry real addresses from field tests, so they live in a chunk
 // only a dev build ever creates; production drops the import entirely.
@@ -41,8 +42,10 @@ interface Props {
   onSubmit: () => void
   onDemo: (trip: DemoTrip) => void
   /** Present only where carpools are on: turns the trip into a shared carpool. */
-  onStartCarpool?: (title: string) => void
+  onStartCarpool?: (title: string, turnstile: string) => void
   starting?: boolean
+  /** Bumped after a refused start: a Turnstile token is good for one try. */
+  startAttempt?: number
 }
 
 export default function TripForm(p: Props) {
@@ -50,6 +53,9 @@ export default function TripForm(p: Props) {
   // them add themselves from a link.
   const [crew, setCrew] = useState<'self' | 'invite'>('self')
   const [title, setTitle] = useState('')
+  const [person, setPerson] = useState<string | null>(null)
+  // A refused start used up the token; the remounted check gives a new one.
+  useEffect(() => setPerson(null), [p.startAttempt])
   const inviting = crew === 'invite' && !!p.onStartCarpool
   return (
     <div>
@@ -184,6 +190,7 @@ export default function TripForm(p: Props) {
                 onChange={(e) => setTitle(e.target.value)}
               />
             </div>
+            <Turnstile key={p.startAttempt ?? 0} onToken={setPerson} />
           </div>
         ) : (
           <PeopleEditor
@@ -200,8 +207,8 @@ export default function TripForm(p: Props) {
         <button
           type="button"
           className="btn-primary"
-          disabled={p.starting}
-          onClick={() => p.onStartCarpool?.(title)}
+          disabled={p.starting || !person}
+          onClick={() => person && p.onStartCarpool?.(title, person)}
         >
           {p.starting ? 'STARTING…' : 'START THE CARPOOL'}
         </button>

@@ -3,6 +3,7 @@ import { crossSite, json } from '../http'
 import type { CarpoolOps } from './ops'
 import { expiresAt } from './expiry'
 import { claimFromBudget, limit } from '../claim'
+import { isPerson } from '../turnstile'
 import { pacificKeys } from '../budget'
 import {
   CARPOOL_ID,
@@ -106,6 +107,9 @@ async function create(request: Request, env: Env): Promise<Response> {
   if (!trip || !Array.isArray(raw) || raw.length > MAX_PEOPLE) return badRequest()
   // It would be deleted the moment it was made.
   if (expiresAt(trip) <= now) return json({ error: 'That trip is already over — check the date.' }, 400)
+  if (!(await isPerson(env, b?.turnstile, request.headers.get('CF-Connecting-IP')))) {
+    return json({ error: "Couldn't confirm you're a person — try the check again." }, 403)
+  }
   const people = raw.map((p) => readPerson(p, newPersonId(), now))
   if (people.some((p) => !p)) return badRequest()
   const driver = b?.driver

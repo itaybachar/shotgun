@@ -1,5 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { handle } from '../api'
+
+// Cloudflare's siteverify, stubbed: any token but "bad" is a person's.
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init: RequestInit) => {
+      const { response } = JSON.parse(String(init.body)) as { response: string }
+      return Response.json({ success: response !== 'bad' })
+    }),
+  )
+})
+afterEach(() => vi.unstubAllGlobals())
 import type { CarpoolState, Usage } from './model'
 import { carpoolOps } from './ops'
 
@@ -22,7 +34,11 @@ function carpoolEnv(flag = 'on', vars: Record<string, string> = {}) {
     idFromName: (name: string) => name,
     get: () => ({ claim: async (limits: unknown) => (budgetClaims.push(limits), { ok: true }) }),
   }
-  return { env: { CARPOOLS: flag, CARPOOL, PLAN_BUDGET, ...vars } as unknown as Env, stores, budgetClaims }
+  return {
+    env: { CARPOOLS: flag, CARPOOL, PLAN_BUDGET, TURNSTILE_SECRET: 'secret', ...vars } as unknown as Env,
+    stores,
+    budgetClaims,
+  }
 }
 
 function req(method: string, path: string, body?: unknown, token?: string, site: string | null = 'same-origin') {
@@ -54,8 +70,8 @@ const trip = {
   returnAt: '16:00',
 }
 
-async function start(env: Env) {
-  const res = await handle(req('POST', '/api/carpools', { trip, people: [card('Itay')], driver: 0 }), env)
+async function start(env: Env, turnstile = 'a-person') {
+  const res = await handle(req('POST', '/api/carpools', { trip, people: [card('Itay')], driver: 0, turnstile }), env)
   return { res, body: (await res.json()) as { id: string; adminToken: string; carpool: { driverId: string } } }
 }
 
@@ -63,6 +79,15 @@ describe('carpool routes', () => {
   it("don't exist until carpools launch", async () => {
     const { env } = carpoolEnv('off')
     expect((await start(env)).res.status).toBe(404)
+  })
+
+  it('start a carpool only for someone Turnstile says is a person', async () => {
+    const { env } = carpoolEnv()
+    expect((await start(env, 'bad')).res.status).toBe(403)
+    expect((await handle(req('POST', '/api/carpools', { trip }), env)).status).toBe(403)
+    // No secret, no carpools: it fails closed rather than open.
+    const { env: unset } = carpoolEnv('on', { TURNSTILE_SECRET: '' })
+    expect((await start(unset)).res.status).toBe(403)
   })
 
   it('start a carpool and keep only a hash of its admin token', async () => {
