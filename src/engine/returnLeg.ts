@@ -6,6 +6,7 @@ import {
   type DirectionResult,
   type TripEnds,
 } from './optimizer'
+import { voice } from './voice'
 
 /** Same spot on the ground, allowing for geocoding jitter. */
 function sameSpot(a?: Place | null, b?: Place | null): boolean {
@@ -18,7 +19,7 @@ function sameSpot(a?: Place | null, b?: Place | null): boolean {
 
 /** Where their car is, phrased to drop into a sentence. */
 function carWhere(p: Place, trip: TripEnds): string {
-  if (sameSpot(p, trip.driverHome)) return 'at your place'
+  if (sameSpot(p, trip.driverHome)) return `at ${voice(trip.driverName).whose} place`
   return p.name.startsWith('near ') ? p.name : `at ${p.name}`
 }
 
@@ -37,7 +38,7 @@ export function blockedBy(
     return undefined
   }
   if (o.kind === 'meet-driver' && o.bringsOwnCar && !sameSpot(oc.carAt, trip.driverHome)) {
-    return `${name}'s car isn't at your place — there'd be nothing to drive off in.`
+    return `${name}'s car isn't ${carWhere(trip.driverHome, trip)} — there'd be nothing to drive off in.`
   }
   if (o.kind === 'own-car' && !sameSpot(oc.carAt, trip.destination)) {
     // "didn't bring their own car" reads as false when it's parked at the

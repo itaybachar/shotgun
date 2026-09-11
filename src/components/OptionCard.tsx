@@ -1,5 +1,6 @@
 import type { Direction, ParkingInfo, TravelOption } from '../types'
 import { fmtDur, fmtUSD } from '../engine/schedule'
+import { voice } from '../engine/voice'
 import Icon, { vehicleIcon, type IconName } from './Icons'
 
 /**
@@ -39,6 +40,8 @@ const COST_LABEL: Partial<Record<TravelOption['kind'], string>> = {
 interface Props {
   option: TravelOption
   friendName: string
+  /** Who drives, when it isn't the reader — see voice.ts. */
+  driverName?: string
   direction: Direction
   selected: boolean
   recommended: boolean
@@ -49,12 +52,14 @@ interface Props {
 export default function OptionCard({
   option: o,
   friendName,
+  driverName,
   direction,
   selected,
   recommended,
   onSelect,
 }: Props) {
   const parking = parkingLabels(o.meetingPoint?.parking)
+  const d = voice(driverName)
   return (
     <button
       type="button"
@@ -99,9 +104,9 @@ export default function OptionCard({
       <span className="figs">
         <span
           className={`fig ${o.driverAddedMin === 0 ? 'zero' : ''}`}
-          title={`What collecting ${friendName} this way costs you if they were your only stop. With several riders these overlap, so they don't add up — the plan's own "your detour" figure is the real total.`}
+          title={`What collecting ${friendName} this way costs ${d.who} if they were the only stop. With several riders these overlap, so they don't add up — the plan's own "${d.whose} detour" figure is the real total.`}
         >
-          YOU +{fmtDur(o.driverAddedMin).toUpperCase()}
+          {d.who.toUpperCase()} +{fmtDur(o.driverAddedMin).toUpperCase()}
         </span>
         <span className="fig">
           {friendName.toUpperCase()}{' '}

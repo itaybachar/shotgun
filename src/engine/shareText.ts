@@ -1,10 +1,12 @@
 import type { CombinedPlan, Friend, Place, TravelOption } from '../types'
 import { addMinutes, fmtDayTime, fmtDur, fmtTime, fmtUSD, tzAbbrev } from './schedule'
 import { transitSummary, travelsSeparately } from './optimizer'
+import { speaker, type Speaker } from './voice'
 
-// All share text is written in the driver's first person — the driver is the
-// one texting it to the rider. Times are destination-local and zone-labeled so
-// a rider in another timezone can't misread them.
+// Share text is written in the driver's first person when the driver is the one
+// texting it, and names the driver when someone else sends it (see voice.ts).
+// Times are destination-local and zone-labeled so a rider in another timezone
+// can't misread them.
 
 type TZ = string | null | undefined
 
@@ -23,11 +25,15 @@ const spotRef = (p: Place | undefined, fallback: string) => {
   return p.address.startsWith(p.name) ? p.address : `${p.name} (${p.address})`
 }
 
+/** "we" when the driver is writing; "you and Priya" when someone else is. */
+const weTwo = (s: Speaker) => (s.self ? 'we' : `you and ${s.I}`)
+
 function outboundLines(
   friend: Friend,
   opt: TravelOption,
   plan: CombinedPlan,
   tz: TZ,
+  s: Speaker,
 ): string[] {
   const ft = (d: Date) => fmtTime(d, tz)
   const stop = plan.stops.find((st) => st.friendId === friend.id)
@@ -37,33 +43,33 @@ function outboundLines(
   const summary = transitSummary(opt.transitSteps)
   switch (opt.kind) {
     case 'direct':
-      return [`• ${ft(t)} — I'll swing by your place`]
+      return [`• ${ft(t)} — ${s.self ? "I'll" : `${s.I} will`} swing by your place`]
     case 'meet-driver': {
       const leave = plan.depart
       const reach = addMinutes(leave, -(opt.waitMin || 0))
       return [
-        `• ${ft(addMinutes(reach, -opt.friendMin))} — head to me: ${
+        `• ${ft(addMinutes(reach, -opt.friendMin))} — head to ${s.me}: ${
           opt.bringsOwnCar
             ? `${fmtDur(opt.friendMin)} drive to ${point}, park there for the trip`
             : summary || `${fmtDur(opt.friendMin)} to ${point}`
         }`,
-        `• ${ft(leave)} — we pull out from ${point} together`,
+        `• ${ft(leave)} — ${weTwo(s)} pull out from ${point} together`,
       ]
     }
     case 'meet-drive':
       return [
         `• ${ft(setOff)} — drive to ${point} (≈${fmtDur(opt.friendMin)}) and park`,
-        `• ${ft(t)} — hop in with me (your car stays there till the ride home)`,
+        `• ${ft(t)} — hop in with ${s.me} (your car stays there till the ride home)`,
       ]
     case 'meet-taxi':
       return [
         `• ${ft(setOff)} — cab to ${point}${opt.costUSD ? ` (≈${fmtUSD(opt.costUSD)})` : ''}`,
-        `• ${ft(t)} — I grab you there`,
+        `• ${ft(t)} — ${s.I} ${s.v('grab', 'grabs')} you there`,
       ]
     case 'meet-transit':
       return [
         `• ${ft(setOff)} — set off: ${summary || 'transit'}`,
-        `• ${ft(t)} — I grab you at ${point}`,
+        `• ${ft(t)} — ${s.I} ${s.v('grab', 'grabs')} you at ${point}`,
       ]
     case 'full-transit': {
       const start = addMinutes(plan.arrive, -opt.friendMin)
@@ -82,31 +88,38 @@ function outboundLines(
   }
 }
 
-function returnLines(friend: Friend, opt: TravelOption, plan: CombinedPlan, tz: TZ): string[] {
+function returnLines(
+  friend: Friend,
+  opt: TravelOption,
+  plan: CombinedPlan,
+  tz: TZ,
+  s: Speaker,
+): string[] {
   const ft = (d: Date) => fmtTime(d, tz)
   const stop = plan.stops.find((st) => st.friendId === friend.id)
   const t = stop?.time ?? plan.depart
   const point = spotRef(opt.meetingPoint, 'the drop point')
   const summary = transitSummary(opt.transitSteps)
+  const drops = `${s.I} ${s.v('drop', 'drops')} you`
   switch (opt.kind) {
     case 'direct':
-      return [`• ${ft(t)} — I drop you at your door`]
+      return [`• ${ft(t)} — ${drops} at your door`]
     case 'meet-driver':
       return [
-        `• ${ft(plan.arrive)} — we get back to ${point}`,
+        `• ${ft(plan.arrive)} — ${weTwo(s)} get back to ${point}`,
         `• ~${ft(addMinutes(plan.arrive, opt.friendMin + opt.waitMin))} — you're home (${
-          opt.bringsOwnCar ? 'your car is right there' : summary || 'your own way from mine'
+          opt.bringsOwnCar ? 'your car is right there' : summary || `your own way from ${s.mine}`
         })`,
       ]
     case 'meet-drive':
-      return [`• ${ft(t)} — I drop you back at your car (${point})`]
+      return [`• ${ft(t)} — ${drops} back at your car (${point})`]
     case 'meet-taxi':
       return [
-        `• ${ft(t)} — I drop you at ${point}; cab home${opt.costUSD ? ` (≈${fmtUSD(opt.costUSD)})` : ''}`,
+        `• ${ft(t)} — ${drops} at ${point}; cab home${opt.costUSD ? ` (≈${fmtUSD(opt.costUSD)})` : ''}`,
       ]
     case 'meet-transit':
       return [
-        `• ${ft(t)} — I drop you at ${point}`,
+        `• ${ft(t)} — ${drops} at ${point}`,
         `• ~${ft(addMinutes(t, opt.friendMin + opt.waitMin))} — home (${summary || 'transit'})`,
       ]
     case 'full-transit':
@@ -135,6 +148,8 @@ export interface FriendShareArgs {
   riderUrl?: string | null
   /** Planned on demo data: nothing in it came from Google, so nothing is credited to it. */
   demo?: boolean
+  /** Who drives, when it isn't whoever is sending this. Absent: the driver's first person. */
+  driverName?: string
 }
 
 /** Google's content leaves the app in these texts too, so they carry its credit. */
@@ -151,7 +166,7 @@ export function friendShareText(a: FriendShareArgs): string {
     L.push(
       `🚗 Shotgun plan — ${dateLabel(a.outPlan.arrive, tz)} → ${a.destination.name}${zone(a.outPlan.arrive)}`,
     )
-    L.push(...outboundLines(a.friend, a.outOption, a.outPlan, tz))
+    L.push(...outboundLines(a.friend, a.outOption, a.outPlan, tz, speaker(a.driverName)))
     if (a.riderUrl) {
       // Maps links can't carry a time, so the time is stated right above it.
       L.push(`  🧭 ${a.riderUrl}`)
@@ -162,7 +177,7 @@ export function friendShareText(a: FriendShareArgs): string {
   }
   if (a.retPlan && a.retOption) {
     L.push(`🌙 Ride home — leaving ${fmtDayTime(a.retPlan.depart, tz)}`)
-    L.push(...returnLines(a.friend, a.retOption, a.retPlan, tz))
+    L.push(...returnLines(a.friend, a.retOption, a.retPlan, tz, speaker(a.driverName)))
   }
   if (a.outPlan && a.outOption && !travelsSeparately(a.outOption)) {
     L.push(`⛽ split: ${fmtUSD(a.outPlan.costPerPersonUSD)} each way (gas + tolls)`)
@@ -190,7 +205,7 @@ export function stubFromPlan(a: FriendShareArgs): import('../components/RiderStu
     out:
       a.outPlan && a.outOption
         ? [
-            ...split(outboundLines(a.friend, a.outOption, a.outPlan, tz)),
+            ...split(outboundLines(a.friend, a.outOption, a.outPlan, tz, speaker(a.driverName))),
             ...(a.outOption.kind !== 'full-transit'
               ? [{ time: fmtTime(a.outPlan.arrive, tz), text: `arrive · ${a.destination.name}` }]
               : []),
@@ -198,7 +213,7 @@ export function stubFromPlan(a: FriendShareArgs): import('../components/RiderStu
         : [],
     home:
       a.retPlan && a.retOption
-        ? split(returnLines(a.friend, a.retOption, a.retPlan, tz))
+        ? split(returnLines(a.friend, a.retOption, a.retPlan, tz, speaker(a.driverName)))
         : undefined,
     share:
       a.outPlan && a.outOption && !travelsSeparately(a.outOption)

@@ -5,6 +5,7 @@ import type { PlanBundle, Selections } from '../planBundle'
 import { fmtDayTime, fmtDur, fmtMiles, fmtTime, fmtUSD, tzAbbrev } from '../engine/schedule'
 import { friendShareText, fullPlanText, stubFromPlan } from '../engine/shareText'
 import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
+import { voice } from '../engine/voice'
 import { googleTollsError, googleTollsUnavailable } from '../providers/google'
 import ShareButton from './ShareButton'
 import { friendColor } from './FriendEditor'
@@ -118,6 +119,7 @@ export default function ResultsView({
   const riders = selectedOptions.filter((o) => o.kind !== 'full-transit')
 
   const blind = `${input.driverFrom.name.toUpperCase()} >>> ${input.driverTo.name.toUpperCase()}`
+  const d = voice(bundle.outInput.driverName)
 
   return (
     <section className="section">
@@ -185,7 +187,7 @@ export default function ResultsView({
             rel="noopener noreferrer"
           >
             <Icon name="nav" size={15} />
-            my route in Maps
+            {d.self ? 'my' : d.whose} route in Maps
           </a>
         )}
       </div>
@@ -256,6 +258,7 @@ export default function ResultsView({
               tz: tripTz,
               riderUrl,
               demo: providerId === 'mock',
+              driverName: bundle.outInput.driverName,
             }
             return (
               <div className="rider" key={fp.friendId}>
@@ -333,6 +336,7 @@ export default function ResultsView({
                             key={o.id}
                             option={o}
                             friendName={friend.name}
+                            driverName={bundle.outInput.driverName}
                             direction={dir}
                             selected={selMap[fp.friendId] === o.id}
                             recommended={o.id === recId}
@@ -430,11 +434,13 @@ export default function ResultsView({
                   </div>
                   {plan.driverDetourMin > 0 && (
                     <div>
-                      <span>Your detour</span>
+                      <span>{d.Whose} detour</span>
                       {/* The one honest joint figure. Each card shows what that
                           rider alone would cost, and those do not add up:
                           riders roughly on the way share most of the detour. */}
-                      <b title="How much longer this plan takes you than driving alone. The per-rider figures on the cards are each measured as if you collected only them, so they don't add up to this.">
+                      <b
+                        title={`How much longer this plan takes ${d.who} than driving alone. The per-rider figures on the cards are each measured as if that rider were the only stop, so they don't add up to this.`}
+                      >
                         +{fmtDur(plan.driverDetourMin)}
                       </b>
                     </div>

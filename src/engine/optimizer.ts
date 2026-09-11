@@ -18,6 +18,7 @@ import { dedupeSamples, haversineKm, mapLimit, nearestFraction, samplePath } fro
 import { addMinutes, fmtDur, minutesBetween } from './schedule'
 import { gasCostUSD, splitEvenUSD } from './gas'
 import { taxiFareUSD } from './taxi'
+import { voice } from './voice'
 
 export interface DirectionInput {
   direction: Direction
@@ -29,6 +30,11 @@ export interface DirectionInput {
   friends: Friend[]
   settings: CostSettings
   roundTrip: boolean
+  /**
+   * Who drives, when it isn't whoever is reading the plan. Only the copy uses
+   * it: absent, the plan talks to the driver as "you".
+   */
+  driverName?: string
   /**
    * Return direction only: every option the outbound leg offered each rider.
    * The ride home is generated for all of them, so switching the outbound pick
@@ -43,12 +49,16 @@ export interface TripEnds {
   driverHome: Place
   /** The event end of the trip. */
   destination: Place
+  /** For the copy only — see DirectionInput.driverName. */
+  driverName?: string
 }
 
 export function tripEnds(input: DirectionInput): TripEnds {
-  return input.direction === 'return'
-    ? { driverHome: input.driverTo, destination: input.driverFrom }
-    : { driverHome: input.driverFrom, destination: input.driverTo }
+  const ends =
+    input.direction === 'return'
+      ? { driverHome: input.driverTo, destination: input.driverFrom }
+      : { driverHome: input.driverFrom, destination: input.driverTo }
+  return input.driverName ? { ...ends, driverName: input.driverName } : ends
 }
 
 /**
@@ -231,7 +241,9 @@ export async function planDirection(
   onProgress?: ProgressFn,
 ): Promise<DirectionResult> {
   onProgress?.(
-    input.direction === 'outbound' ? 'Computing your route out…' : 'Computing the route home…',
+    input.direction === 'outbound'
+      ? `Computing ${voice(input.driverName).whose} route out…`
+      : 'Computing the route home…',
   )
   // On a return leg this is the only base call, so it carries the toll request.
   // Outbound re-asks with a departure time below, and the tolls ride on that
@@ -422,6 +434,7 @@ async function planFriend(
 ): Promise<FriendPlan> {
   const s = input.settings
   const isReturn = input.direction === 'return'
+  const d = voice(input.driverName)
   const loc = (friend.place as Place).location
   const options: TravelOption[] = []
   // Two buckets, deliberately. "No transit service here" is an answer; "the
@@ -487,8 +500,8 @@ async function planFriend(
         waitMin: 0,
         totalScoreMin: 0, // rankOptions() sets this
         reason: isReturn
-          ? `You take ${friend.name} all the way home — zero effort for them.`
-          : `Zero effort for ${friend.name} — you handle the full detour.`,
+          ? `${d.Who} ${d.v('take', 'takes')} ${friend.name} all the way home — zero effort for them.`
+          : `Zero effort for ${friend.name} — ${d.who} ${d.v('handle', 'handles')} the full detour.`,
         warnings: [],
         meetFraction: nearestFraction(base.path, loc),
         riderTotalMin: round1(r.legDurationsMin[isReturn ? 0 : 1] ?? 0),
@@ -539,17 +552,17 @@ async function planFriend(
       id: `${friend.id}:own-car`,
       kind: 'own-car',
       friendId: friend.id,
-      title: isReturn ? 'Drive themselves home' : 'Drive themselves, meet you there',
+      title: isReturn ? 'Drive themselves home' : `Drive themselves, meet ${d.who} there`,
       driverAddedMin: 0,
       friendMin: round1(selfDrive.durationMin),
       waitMin: 0,
       costUSD: round2(gasCostUSD(selfDrive.distanceKm, s)),
       totalScoreMin: 0,
       reason: isReturn
-        ? `${friend.name} drives their own car home — nothing for you to do.`
-        : `${friend.name} takes their own car door to door — you don't detour, but it's a second vehicle.`,
+        ? `${friend.name} drives their own car home — nothing for ${d.who} to do.`
+        : `${friend.name} takes their own car door to door — ${d.who} ${d.v("don't", "doesn't")} detour, but it's a second vehicle.`,
       warnings: [
-        `${friend.name} isn't in your car, so they're not part of the cost split.`,
+        `${friend.name} isn't in ${d.whose} car, so they're not part of the cost split.`,
       ],
       riderMode: 'driving',
       riderTotalMin: round1(selfDrive.durationMin),
@@ -572,7 +585,7 @@ async function planFriend(
       const spot = await provider.findMeetupSpot(candidates[bi].point, 'park')
       if (!spot) {
         notes.push(
-          'No parking facility found along your route for a drive-and-park meetup.',
+          `No parking facility found along ${d.whose} route for a drive-and-park meetup.`,
         )
       } else {
         let driverAdded = loadMin
@@ -587,14 +600,14 @@ async function planFriend(
           id: `${friend.id}:meet-drive`,
           kind: 'meet-drive',
           friendId: friend.id,
-          title: 'Drive & park on your route',
+          title: `Drive & park on ${d.whose} route`,
           meetingPoint: spot,
           driverAddedMin: round1(driverAdded),
           friendMin: round1(best),
           waitMin: 0,
           costUSD: round2(gasCostUSD(matrix[bi].distanceKm, s)),
           totalScoreMin: 0,
-          reason: `${friend.name} drives ${fmtDur(best)} to ${spot.name}, parks, and rides with you from there.`,
+          reason: `${friend.name} drives ${fmtDur(best)} to ${spot.name}, parks, and rides with ${d.who} from there.`,
           warnings: input.roundTrip
             ? [`${friend.name}'s car stays parked at ${spot.name} — the ride home drops them back there.`]
             : [`${friend.name} will need to get back to their car afterwards.`],
@@ -629,7 +642,7 @@ async function planFriend(
         friendMin: round1(friendMin),
         waitMin: 0,
         totalScoreMin: 0,
-        reason: `${friend.name}'s car is waiting ${park.name.startsWith('near ') ? park.name : `at ${park.name}`} from the ride out — you swing back past it.`,
+        reason: `${friend.name}'s car is waiting ${park.name.startsWith('near ') ? park.name : `at ${park.name}`} from the ride out — ${d.who} ${d.v('swing', 'swings')} back past it.`,
         warnings: [],
         meetFraction: fraction,
         riderTotalMin: round1(riderTotalVia(fraction, friendMin, 0)),
@@ -707,8 +720,8 @@ async function planFriend(
         // Narrow exception to the parking rule: this is the driver's own block,
         // which they can vouch for — but say so out loud.
         const spot = await provider.findMeetupSpot(driverPlace.location, 'park')
-        if (!spot) warnings.push(`${friend.name} will need street parking near your place.`)
-        warnings.push(`${friend.name}'s car stays at your place for the whole trip.`)
+        if (!spot) warnings.push(`${friend.name} will need street parking near ${d.whose} place.`)
+        warnings.push(`${friend.name}'s car stays at ${d.whose} place for the whole trip.`)
       }
       subs.push({
         label: 'drives over',
@@ -758,10 +771,10 @@ async function planFriend(
         title: drives
           ? isReturn
             ? 'They drive their own car home from yours'
-            : 'They drive to you, car stays'
+            : `They drive to ${d.who}, car stays`
           : isReturn
             ? 'They head home from yours'
-            : 'They come to you',
+            : `They come to ${d.who}`,
         meetingPoint: driverPlace,
         driverAddedMin: 0,
         friendMin: round1(sub.riderMin),
@@ -771,9 +784,9 @@ async function planFriend(
         totalScoreMin: 0,
         reason: isReturn
           ? drives
-            ? `You drive straight home; ${friend.name}'s car is waiting at ${driverPlace.name} and they drive off from there — no detour for you at all.`
-            : `You drive straight home; ${friend.name} ${sub.label} from your place — no detour for you at all.`
-          : `${friend.name} ${sub.label} to ${driverPlace.name} and you leave together — you don't move an inch off your route.`,
+            ? `${d.Who} ${d.v('drive', 'drives')} straight home; ${friend.name}'s car is waiting at ${driverPlace.name} and they drive off from there — no detour for ${d.who} at all.`
+            : `${d.Who} ${d.v('drive', 'drives')} straight home; ${friend.name} ${sub.label} from ${d.whose} place — no detour for ${d.who} at all.`
+          : `${friend.name} ${sub.label} to ${driverPlace.name} and ${d.self ? 'you leave together' : `they leave with ${d.who}`} — ${d.who} ${d.v("don't", "doesn't")} move an inch off ${d.self ? 'your' : 'their'} route.`,
         warnings: sub.warnings,
         transitSteps: sub.steps,
         riderMode: sub.mode,
@@ -814,7 +827,7 @@ async function planFriend(
           id: `${friend.id}:meet-taxi`,
           kind: 'meet-taxi',
           friendId: friend.id,
-          title: isReturn ? 'Cab home from drop point' : 'Cab to your route',
+          title: isReturn ? 'Cab home from drop point' : `Cab to ${d.whose} route`,
           meetingPoint: spot,
           driverAddedMin: round1(driverAdded),
           friendMin: round1(m.durationMin),
@@ -822,8 +835,8 @@ async function planFriend(
           costUSD: round2(bestFare),
           totalScoreMin: 0,
           reason: isReturn
-            ? `You drop ${friend.name} at ${spot.name}; a cab covers the last stretch home.`
-            : `A cab drops ${friend.name} at ${spot.name}, right on your way — quick for everyone, for a price.`,
+            ? `${d.Who} ${d.v('drop', 'drops')} ${friend.name} at ${spot.name}; a cab covers the last stretch home.`
+            : `A cab drops ${friend.name} at ${spot.name}, right on ${d.whose} way — quick for everyone, for a price.`,
           warnings: ['Fare is a rough estimate — rideshare surge not included.'],
           meetFraction: fraction,
           riderTotalMin: round1(riderTotalVia(fraction, m.durationMin, 0)),
@@ -865,7 +878,7 @@ async function planFriend(
           friendMin: round1(r.durationMin),
           waitMin: 0,
           totalScoreMin: 0,
-          reason: `${friend.name} makes their own way${lineSummary ? ` (${lineSummary})` : ''} — nothing changes for you.`,
+          reason: `${friend.name} makes their own way${lineSummary ? ` (${lineSummary})` : ''} — nothing changes for ${d.who}.`,
           warnings: [`${friend.name} isn't in the car, so they're not part of the cost split.`],
           transitSteps: r.transitSteps,
           riderTotalMin: round1(r.durationMin),
@@ -908,15 +921,15 @@ async function planFriend(
         id: `${friend.id}:meet-transit`,
         kind: 'meet-transit',
         friendId: friend.id,
-        title: isReturn ? 'Drop at transit home' : 'Transit to your route',
+        title: isReturn ? 'Drop at transit home' : `Transit to ${d.whose} route`,
         meetingPoint: meetup.meetingPoint,
         driverAddedMin: round1(meetup.hostAddedMin),
         friendMin: round1(meetup.friendMin),
         waitMin: round1(meetup.waitMin),
         totalScoreMin: 0,
         reason: isReturn
-          ? `You drop ${friend.name} at ${meetup.meetingPoint.name}; ${lineSummary || 'transit'} takes them home.`
-          : `${friend.name} rides ${lineSummary || 'transit'} to ${meetup.meetingPoint.name}; you swing ${fmtDur(meetup.hostAddedMin)} off your path.`,
+          ? `${d.Who} ${d.v('drop', 'drops')} ${friend.name} at ${meetup.meetingPoint.name}; ${lineSummary || 'transit'} takes them home.`
+          : `${friend.name} rides ${lineSummary || 'transit'} to ${meetup.meetingPoint.name}; ${d.who} ${d.v('swing', 'swings')} ${fmtDur(meetup.hostAddedMin)} off ${d.self ? 'your' : 'their'} path.`,
         warnings: [],
         transitSteps: meetup.steps,
         meetFraction: meetup.fraction,
@@ -940,7 +953,7 @@ async function planFriend(
     if (best.kind !== 'direct' && direct) {
       const youSave = direct.driverAddedMin - best.driverAddedMin
       if (youSave >= 3) {
-        best.reason += ` Trade: ${friend.name}'s trip runs ${fmtDur(best.riderTotalMin)} door to door and you save ${fmtDur(youSave)} vs the door ${isReturn ? 'drop-off' : 'pickup'}.`
+        best.reason += ` Trade: ${friend.name}'s trip runs ${fmtDur(best.riderTotalMin)} door to door and ${d.who} ${d.v('save', 'saves')} ${fmtDur(youSave)} vs the door ${isReturn ? 'drop-off' : 'pickup'}.`
       }
     }
     const vsTransit = fullTransit ? fullTransit.riderTotalMin - best.riderTotalMin : 0
@@ -995,6 +1008,7 @@ export async function buildCombined(
 ): Promise<CombinedPlan> {
   const s = input.settings
   const isReturn = input.direction === 'return'
+  const d = voice(input.driverName)
   // Riders your car actually stops for. Anyone making their own way isn't a
   // waypoint, and neither is someone who meets the car where it already starts.
   const riders = chosen.filter(
@@ -1065,7 +1079,9 @@ export async function buildCombined(
     time: depart,
     who: 'driver',
     icon: 'depart',
-    text: isReturn ? `Roll out of ${input.driverFrom.name}` : `You pull out of ${input.driverFrom.name}`,
+    text: isReturn
+      ? `Roll out of ${input.driverFrom.name}`
+      : `${d.Who} ${d.v('pull', 'pulls')} out of ${input.driverFrom.name}`,
   })
 
   for (const stop of stops) {
@@ -1137,7 +1153,7 @@ export async function buildCombined(
         time: addMinutes(depart, -(o.friendMin + o.waitMin)),
         who: f.name,
         icon: o.transitSteps ? 'transit' : 'drive',
-        text: `${f.name} sets off for your place — ${
+        text: `${f.name} sets off for ${d.whose} place — ${
           transitSummary(o.transitSteps) || (o.bringsOwnCar ? 'driving over' : 'on their way over')
         }`,
       })
@@ -1145,7 +1161,7 @@ export async function buildCombined(
         time: addMinutes(depart, -1),
         who: f.name,
         icon: 'pickup',
-        text: `${f.name} meets you at ${input.driverFrom.name}`,
+        text: `${f.name} meets ${d.who} at ${input.driverFrom.name}`,
       })
     } else {
       ev.push({
@@ -1153,8 +1169,8 @@ export async function buildCombined(
         who: f.name,
         icon: 'dropoff',
         text: o.bringsOwnCar
-          ? `${f.name} gets in their own car at your place`
-          : `${f.name} carries on from your place — ${transitSummary(o.transitSteps) || 'their own way home'}`,
+          ? `${f.name} gets in their own car at ${d.whose} place`
+          : `${f.name} carries on from ${d.whose} place — ${transitSummary(o.transitSteps) || 'their own way home'}`,
       })
       ev.push({
         time: addMinutes(arrive, o.friendMin + o.waitMin),
@@ -1181,7 +1197,7 @@ export async function buildCombined(
         time: isReturn ? addMinutes(depart, o.friendMin) : arrive,
         who: f.name,
         icon: 'arrive',
-        text: isReturn ? `${f.name} gets home` : `${f.name} meets you there`,
+        text: isReturn ? `${f.name} gets home` : `${f.name} meets ${d.who} there`,
       })
     } else if (!isReturn) {
       ev.push({
