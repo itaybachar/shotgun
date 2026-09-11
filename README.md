@@ -28,7 +28,7 @@ Workers runtime — so `/api` behaves locally the way it does deployed.
 | Script | What it does |
 |---|---|
 | `npm run dev` / `npm run dev:demo` | App and Worker with hot reload; `dev:demo` forces demo data |
-| `npm test` | Vitest over the engine and the Routes parsers |
+| `npm test` | Vitest over the engine, the Routes parsers and the Worker |
 | `npm run typecheck` | Regenerates the Worker's types, then checks the app and the Worker |
 | `npm run build` | Typecheck, then build the app (`dist/client`) and the Worker (`dist/shotgun`) |
 | `npm run preview` | Serve the build in the Workers runtime |
@@ -49,19 +49,32 @@ runs the tests and a build.
 
 ## Keys
 
-The browser key is baked into the bundle at build time from `VITE_GMAPS_KEY` in `.env.local`
+Two keys, because Google treats its two kinds of API differently.
+
+**The browser key** is baked into the bundle at build time from `VITE_GMAPS_KEY` in `.env.local`
 (gitignored). The Maps JavaScript SDK needs it in the page, so it is public by necessity and
 protected by restrictions rather than secrecy:
 
 - **Application restriction:** websites — `https://shotgunride.app/*` and the workers.dev URL.
-- **API restrictions:** Maps JavaScript API, Places API (New), Routes API, Geocoding API and Time
-  Zone API.
+- **API restrictions:** Maps JavaScript API, Places API (New), Routes API and Geocoding API (the
+  SDK's geocoder names raw points on the route).
 - **Quotas:** per-API daily caps in the Cloud console, plus a billing alert.
 
 The deployed key is referrer-restricted to production, so it fails on localhost. For live
 development, create a separate key restricted to `http://localhost:5173/*`, turn on developer mode
 in the glovebox and paste it there. A pasted key wins over the baked-in one and never leaves your
 browser.
+
+**The server key** is a Worker secret, used for the two Google web services a page must not call
+directly: Time Zone (only for trips into another zone) and Geocoding's destinations lookup (the
+drop-off point at the venue). A referrer restriction can't protect a web-service key, so this one
+stays secret instead:
+
+- **API restrictions:** Time Zone API and Geocoding API. It can't carry an IP restriction —
+  Workers have no fixed outbound address — which is exactly the case Google's proxy guidance
+  covers.
+- **Set it with** `npx wrangler secret put GMAPS_SERVER_KEY`, and locally in `.dev.vars` (copy
+  `.dev.vars.example`). Without it the app still plans; it just skips those two refinements.
 
 Google's free tier is a monthly allowance per SKU (Essentials 10,000, Pro 5,000, Enterprise 1,000),
 and it bills on overage rather than failing. Check which SKU a call lands on before adding one.

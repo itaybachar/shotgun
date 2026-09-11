@@ -57,9 +57,10 @@ export default function SettingsDialog({
           </div>
           <p className="hint" style={{ marginTop: 8 }}>
             No key = demo mode with rough estimates. To go live, create a key in Google Cloud with
-            the <b>Maps JavaScript API</b>, <b>Places API (New)</b>, <b>Routes API</b>,{' '}
-            <b>Geocoding API</b> and <b>Time Zone API</b> enabled — step-by-step guide in the
-            README. Saving reloads the page.
+            the <b>Maps JavaScript API</b>, <b>Places API (New)</b>, <b>Routes API</b> and{' '}
+            <b>Geocoding API</b> enabled — step-by-step guide in the README. Time zones and venue
+            drop-off points come from the app's own server, which has its own key. Saving reloads
+            the page.
           </p>
           {authFailed && (
             <p className="auth-error">

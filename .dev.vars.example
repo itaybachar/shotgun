@@ -1,0 +1,5 @@
+# Local secrets for the Worker. Copy to .dev.vars (gitignored) and fill in.
+
+# Server-side Google key, used only by the Worker for the Time Zone and
+# Geocoding (destinations) calls. Restrict it to Time Zone API + Geocoding API.
+GMAPS_SERVER_KEY=

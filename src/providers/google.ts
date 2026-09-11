@@ -1,4 +1,5 @@
 import type { LatLng, Place, RouteResult } from '../types'
+import { fetchArrivalPoint, fetchTimeZone } from '../api'
 import type {
   MatrixEntry,
   MatrixRequest,
@@ -20,13 +21,7 @@ let loadPromise: Promise<void> | null = null
 let authFailed = false
 let tollsUnavailable = false
 let tollsError: string | null = null
-let timeZoneUnavailable = false
 let quotaExhausted = false
-
-/** True while Time Zone API lookups are failing (usually: API not enabled on the key). */
-export function googleTimeZoneUnavailable(): boolean {
-  return timeZoneUnavailable
-}
 
 /**
  * True once Google refuses a call for quota reasons. Note OVER_QUERY_LIMIT
@@ -513,13 +508,9 @@ export class GoogleProvider implements RoutingProvider {
    * of its footprint, which can be somewhere no vehicle reaches; these are
    * points beside a road, offset to mark the correct side.
    *
-   * Google's rule, followed here: prefer a DRIVE point whose usage matches what
-   * you're doing, then any DRIVE point, then leave the place alone.
-   *
-   * Caveat worth carrying: this is a web-service endpoint called from the
-   * browser, which is the pattern the Routes migration removed. It works and
-   * the key is referrer-restricted, but it is the one call that would want the
-   * Pages function if this ever ships publicly.
+   * Asked of the app's own Worker (worker/google.ts), which holds the only key
+   * allowed to call a Google web service: a referrer restriction can't protect
+   * the browser key there. Any failure leaves the place as it was.
    */
   async arrivalPoint(place: Place, purpose: 'pickup' | 'dropoff' | 'parking'): Promise<Place> {
     const key = `${purpose}:${place.placeId ?? cacheKeyPoint(place.location)}`
@@ -535,78 +526,24 @@ export class GoogleProvider implements RoutingProvider {
     place: Place,
     purpose: 'pickup' | 'dropoff' | 'parking',
   ): Promise<Place> {
-    const body = place.placeId
-      ? { place: `places/${place.placeId}` }
-      : {
-          locationQuery: {
-            location: { latitude: place.location.lat, longitude: place.location.lng },
-          },
-        }
-    try {
-      const res = await fetch('https://geocode.googleapis.com/v4/geocode/destinations', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Api-Key': this.apiKey,
-          'X-Goog-FieldMask': 'destinations.navigationPoints',
-        },
-        body: JSON.stringify(body),
-      })
-      if (!res.ok) {
-        if (isQuotaSignal(await res.text().catch(() => ''), res.status)) quotaExhausted = true
-        return place
-      }
-      const data = (await res.json()) as {
-        destinations?: {
-          navigationPoints?: {
-            location?: { latitude?: number; longitude?: number }
-            travelModes?: string[]
-            usages?: string[]
-          }[]
-        }[]
-      }
-      const points = data.destinations?.[0]?.navigationPoints ?? []
-      const wanted = purpose === 'parking' ? 'PARKING' : purpose === 'pickup' ? 'PICKUP' : 'DROPOFF'
-      const drivable = points.filter((n) => n.travelModes?.includes('DRIVE'))
-      const chosen = drivable.find((n) => n.usages?.includes(wanted)) ?? drivable[0]
-      const lat = chosen?.location?.latitude
-      const lng = chosen?.location?.longitude
-      if (typeof lat !== 'number' || typeof lng !== 'number') return place
-      // Name and place id are kept: only where the car stops changes, never
-      // what the plan calls the place.
-      return { ...place, location: { lat, lng } }
-    } catch {
-      return place
-    }
+    const location = await fetchArrivalPoint(place, purpose)
+    // Name and place id are kept: only where the car stops changes, never
+    // what the plan calls the place.
+    return location ? { ...place, location } : place
   }
 
   private tzCache = new Map<string, Promise<string | null>>()
 
+  /**
+   * Asked of the Worker, like arrivalPoint and for the same reason. A spent
+   * server-key quota no longer closes the whole app: the trip just falls back
+   * to the offline zone lookup.
+   */
   async timeZoneAt(p: LatLng, when: Date): Promise<string | null> {
     const key = `${p.lat.toFixed(2)},${p.lng.toFixed(2)}`
     const hit = this.tzCache.get(key)
     if (hit) return hit
-    const promise = (async () => {
-      try {
-        const params = new URLSearchParams({
-          location: `${p.lat},${p.lng}`,
-          timestamp: String(Math.floor(when.getTime() / 1000)),
-          key: this.apiKey,
-        })
-        const res = await fetch(`https://maps.googleapis.com/maps/api/timezone/json?${params}`)
-        const data = (await res.json()) as { status?: string; timeZoneId?: string }
-        if (data.status !== 'OK' || !data.timeZoneId) {
-          if (isQuotaSignal(data.status ?? '', res.status)) quotaExhausted = true
-          timeZoneUnavailable = true
-          return null
-        }
-        timeZoneUnavailable = false
-        return data.timeZoneId
-      } catch {
-        timeZoneUnavailable = true
-        return null
-      }
-    })()
+    const promise = fetchTimeZone(p, when)
     this.tzCache.set(key, promise)
     return promise
   }
