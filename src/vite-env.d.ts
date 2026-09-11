@@ -7,6 +7,8 @@ interface ImportMetaEnv {
    * and daily quota caps, not secrecy.
    */
   readonly VITE_GMAPS_KEY?: string
+  /** Cloudflare Web Analytics site token. Public; unset means no analytics. */
+  readonly VITE_CF_BEACON_TOKEN?: string
 }
 
 interface ImportMeta {

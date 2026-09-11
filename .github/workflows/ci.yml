@@ -55,6 +55,8 @@ jobs:
           # The browser key, baked into the bundle. Public by design; it is
           # protected by its referrer and API restrictions, not by secrecy.
           VITE_GMAPS_KEY: ${{ secrets.VITE_GMAPS_KEY }}
+          # Web Analytics site token, public too. Unset means no analytics.
+          VITE_CF_BEACON_TOKEN: ${{ vars.CF_BEACON_TOKEN }}
       - name: Deploy
         run: npx wrangler deploy
         env:

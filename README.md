@@ -47,6 +47,11 @@ Configuration lives in `wrangler.jsonc`, including the `shotgunride.app` custom 
 the `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `VITE_GMAPS_KEY` secrets exist. Every push
 runs the tests and a build.
 
+Visits are counted with Cloudflare Web Analytics (cookieless) when the build has a site token:
+`VITE_CF_BEACON_TOKEN` in `.env.local`, and the `CF_BEACON_TOKEN` repository variable for CI. Set
+the site up in manual (JS snippet) mode — automatic injection would also fire on trip and ticket
+links, which carry names and places; the app keeps the beacon off those itself.
+
 ## Keys
 
 Two keys, because Google treats its two kinds of API differently.

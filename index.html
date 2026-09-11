@@ -3,7 +3,40 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Shotgun — everyone rides smarter</title>
+    <title>Shotgun — carpool planner · everyone rides smarter</title>
+    <meta
+      name="description"
+      content="Plan a carpool to anything: Shotgun works out where the driver picks each rider up, when everyone leaves, and how to split gas and tolls."
+    />
+    <link rel="canonical" href="https://shotgunride.app/" />
+    <meta name="theme-color" content="#0b0c0e" />
+
+    <!-- Group chats and search results don't run the app, so the card is spelled out here. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Shotgun" />
+    <meta property="og:title" content="Shotgun — plan the carpool" />
+    <meta
+      property="og:description"
+      content="Who picks up whom, where, and when everyone leaves — with the gas and tolls split."
+    />
+    <meta property="og:url" content="https://shotgunride.app/" />
+    <meta name="twitter:card" content="summary" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Shotgun",
+        "url": "https://shotgunride.app/",
+        "description": "A carpool planner that works out where the driver picks each rider up, when everyone leaves, and how to split gas and tolls.",
+        "applicationCategory": "TravelApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires JavaScript",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
+
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🚗</text></svg>" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,6 +47,18 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <div style="font-family: system-ui, sans-serif; max-width: 60ch; margin: 48px auto; padding: 0 20px; line-height: 1.6">
+        <h1>Shotgun — carpool planner</h1>
+        <p>
+          Give Shotgun a destination, a time, a driver and up to three riders, and it works out how
+          each rider should link up with the car — a door pickup, a park-and-ride on the way,
+          transit to a stop the car passes, or a cab — with a timeline for everyone and the gas and
+          tolls split.
+        </p>
+        <p>Planning runs in your browser, so Shotgun needs JavaScript turned on.</p>
+      </div>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
