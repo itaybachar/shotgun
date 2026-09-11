@@ -2,11 +2,12 @@
 const SITE = 'shotgunride.app'
 
 /**
- * Trip and ticket links carry names and places after the #, so nothing that
- * might read the page's address gets loaded on one of those.
+ * Trip and ticket links carry names and places after the #, and a carpool's
+ * address is the key to it, so nothing that might read the page's address gets
+ * loaded on any of those.
  */
-export function analyticsAllowed(host: string, hash: string): boolean {
-  return host === SITE && !/[#&](stub|trip)=/.test(hash)
+export function analyticsAllowed(host: string, hash: string, path = '/'): boolean {
+  return host === SITE && !/[#&](stub|trip)=/.test(hash) && !path.startsWith('/carpool/')
 }
 
 /**
@@ -18,7 +19,7 @@ export function analyticsAllowed(host: string, hash: string): boolean {
 export function startAnalytics(): void {
   const token = import.meta.env.VITE_CF_BEACON_TOKEN
   if (!import.meta.env.PROD || !token) return
-  if (!analyticsAllowed(window.location.hostname, window.location.hash)) return
+  if (!analyticsAllowed(window.location.hostname, window.location.hash, window.location.pathname)) return
   const script = document.createElement('script')
   // The same module script Cloudflare's snippet uses.
   script.type = 'module'

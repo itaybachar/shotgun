@@ -2,6 +2,7 @@ import type { LatLng, Place, RouteResult } from '../types'
 import type {
   MatrixEntry,
   MatrixRequest,
+  PlaceRef,
   PlaceSuggestion,
   RouteRequest,
   RoutingProvider,
@@ -143,6 +144,11 @@ export function countingProvider(inner: RoutingProvider): CountingProvider {
     async describePoint(p: LatLng): Promise<string> {
       t.geocode++
       return timed('describePoint', () => inner.describePoint(p))
+    },
+
+    async placeLabel(p: PlaceRef, detail: 'name' | 'address'): Promise<string> {
+      t.placeDetails++
+      return timed('placeLabel', () => inner.placeLabel(p, detail))
     },
 
     async findMeetupSpot(p: LatLng, purpose: 'park' | 'dropoff'): Promise<Place | null> {

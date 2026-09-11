@@ -1,0 +1,175 @@
+import type { PersonModes, StoredPerson, StoredPlace } from './people'
+
+/**
+ * Carpools, from the browser's side: the calls to /api/carpools, the tokens
+ * this device holds, and "remember me". The shapes mirror worker/carpool.
+ */
+
+/** Dark in production until launch; always on in a dev build. */
+export const carpoolsEnabled = import.meta.env.DEV || import.meta.env.VITE_CARPOOLS === '1'
+
+export interface CarpoolTrip {
+  organizerName: string
+  title?: string
+  destination: StoredPlace
+  eventDate: string
+  arriveBy: string
+  roundTrip: boolean
+  returnDate: string
+  returnAt: string
+}
+
+export interface CarpoolView {
+  id: string
+  version: number
+  trip: CarpoolTrip
+  driverId?: string
+  people: StoredPerson[]
+}
+
+export type Answer<T> = { ok: true; value: T } | { ok: false; status: number; error: string }
+
+async function call<T>(method: string, path: string, body?: unknown, token?: string): Promise<Answer<T>> {
+  try {
+    const res = await fetch(path, {
+      method,
+      headers: {
+        'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
+    return res.ok
+      ? { ok: true, value: data as T }
+      : { ok: false, status: res.status, error: data.error ?? 'Something went wrong.' }
+  } catch {
+    return { ok: false, status: 0, error: "Couldn't reach Shotgun — check your connection and try again." }
+  }
+}
+
+export const createCarpool = (trip: CarpoolTrip, people: StoredPerson[], driver?: number) =>
+  call<{ id: string; adminToken: string; carpool: CarpoolView }>('POST', '/api/carpools', { trip, people, driver })
+
+export const getCarpool = (id: string) => call<CarpoolView>('GET', `/api/carpools/${id}`)
+
+export const joinCarpool = (id: string, person: StoredPerson) =>
+  call<{ personId: string; editToken: string; carpool: CarpoolView }>('POST', `/api/carpools/${id}/people`, person)
+
+export const savePerson = (id: string, person: StoredPerson, token: string) =>
+  call<CarpoolView>('PUT', `/api/carpools/${id}/people/${person.id}`, person, token)
+
+export const removePerson = (id: string, personId: string, token: string) =>
+  call<CarpoolView>('DELETE', `/api/carpools/${id}/people/${personId}`, undefined, token)
+
+export const saveTrip = (id: string, trip: CarpoolTrip, driverId: string | undefined, token: string) =>
+  call<CarpoolView>('PUT', `/api/carpools/${id}`, { trip, driverId }, token)
+
+export function carpoolUrl(id: string): string {
+  return `${window.location.origin}/carpool/${id}`
+}
+
+export function carpoolIdFromPath(pathname: string): string | null {
+  return /^\/carpool\/([0-9A-Za-z]{11})\/?$/.exec(pathname)?.[1] ?? null
+}
+
+// --------------------------------------------------- what this device holds
+
+/** Storage that may be missing or throw (private windows, blocked site data). */
+export interface KeyValue {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem(key: string): void
+}
+
+function local(): KeyValue | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+function readJson<T>(store: KeyValue | null, key: string): T | null {
+  try {
+    const raw = store?.getItem(key)
+    return raw ? (JSON.parse(raw) as T) : null
+  } catch {
+    return null
+  }
+}
+
+function writeJson(store: KeyValue | null, key: string, value: unknown): void {
+  try {
+    store?.setItem(key, JSON.stringify(value))
+  } catch {
+    // the carpool still works this visit; only the memory of it is lost
+  }
+}
+
+/**
+ * The tokens this device holds for one carpool. Losing them costs little: a
+ * person can join again, and the organizer's link still shows the carpool.
+ */
+export interface CarpoolKeys {
+  /** Whoever started it: changes the trip and any card. */
+  admin?: string
+  /** This device's own card. */
+  me?: string
+  /** Edit tokens for cards this device made by joining. */
+  tokens: Record<string, string>
+}
+
+const KEYS = 'shotgun.carpools'
+
+export function keysFor(id: string, store = local()): CarpoolKeys {
+  return readJson<Record<string, CarpoolKeys>>(store, KEYS)?.[id] ?? { tokens: {} }
+}
+
+export function saveKeys(id: string, keys: CarpoolKeys, store = local()): void {
+  const all = readJson<Record<string, CarpoolKeys>>(store, KEYS) ?? {}
+  writeJson(store, KEYS, { ...all, [id]: keys })
+}
+
+/** The token that edits a card: its own, or the organizer's, which edits them all. */
+export function tokenFor(keys: CarpoolKeys, personId: string): string | undefined {
+  return keys.tokens[personId] ?? keys.admin
+}
+
+// -------------------------------------------------------------- remember me
+
+/**
+ * "Remember me on this device": fills in the join card next time. Stored the
+ * same way a carpool stores a place — ID and coordinates, never Google's name
+ * for it — and a start older than 30 days is forgotten, since coordinates may
+ * only be kept that long. Explicitly not saved contacts: it's only you.
+ */
+export interface RememberedMe {
+  name: string
+  start: StoredPlace | null
+  canDrive: boolean
+  seats: number
+  modes: PersonModes
+  loadMin?: number
+}
+
+const ME = 'shotgun.me'
+const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000
+
+export function loadMe(now = Date.now(), store = local()): RememberedMe | null {
+  const me = readJson<RememberedMe>(store, ME)
+  if (!me || typeof me.name !== 'string') return null
+  if (me.start && now - me.start.fetchedAt > THIRTY_DAYS) return { ...me, start: null }
+  return me
+}
+
+export function saveMe(me: RememberedMe | null, store = local()): void {
+  if (me) writeJson(store, ME, me)
+  else {
+    try {
+      store?.removeItem(ME)
+    } catch {
+      // nothing to forget
+    }
+  }
+}

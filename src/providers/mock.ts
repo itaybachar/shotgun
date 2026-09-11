@@ -2,6 +2,7 @@ import type { LatLng, ParkingInfo, Place, RouteResult, TransitStep } from '../ty
 import type {
   MatrixEntry,
   MatrixRequest,
+  PlaceRef,
   PlaceSuggestion,
   RouteRequest,
   RoutingProvider,
@@ -383,6 +384,12 @@ export class MockProvider implements RoutingProvider {
   async describePoint(p: LatLng): Promise<string> {
     const { entry, km } = nearestEntry(p)
     return km < 12 ? `near ${entry.name}` : `${p.lat.toFixed(3)}, ${p.lng.toFixed(3)}`
+  }
+
+  /** Demo places carry no IDs, so the gazetteer entry under the point names it. */
+  async placeLabel(p: PlaceRef): Promise<string> {
+    const { entry, km } = nearestEntry(p)
+    return km < 1 ? entry.name : this.describePoint(p)
   }
 
   // Demo mode has no timezone service; times stay in the device zone.

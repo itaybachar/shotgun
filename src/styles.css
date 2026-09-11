@@ -726,6 +726,127 @@ input[type='range'] {
   }
 }
 
+/* ---------- carpools ---------- */
+.crew-mode {
+  margin-bottom: 18px;
+}
+
+.invite-box {
+  border-top: 1px solid var(--rule);
+  padding-top: 16px;
+}
+
+.invite-lead {
+  color: var(--muted);
+  font-size: 0.9rem;
+  max-width: 34rem;
+}
+
+.title-field {
+  max-width: 360px;
+  margin: 4px 0 8px;
+}
+
+.wordmark-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.carpool-wait {
+  color: var(--faint);
+  padding: 34px 0;
+}
+
+.carpool-kicker {
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.carpool-title {
+  font-family: var(--f-display);
+  font-weight: 800;
+  font-size: 1.9rem;
+  letter-spacing: -0.02em;
+  margin: 2px 0 0;
+}
+
+.carpool-meta {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  color: var(--muted);
+}
+
+.carpool-meta svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--amber);
+}
+
+.carpool-meta b {
+  color: var(--ink);
+}
+
+.person-name {
+  font-family: var(--f-display);
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+
+.you-tag {
+  flex: none;
+  font-family: var(--f-dot);
+  font-size: 0.56rem;
+  padding: 5px 7px 3px;
+  border: 1px solid var(--rule);
+  color: var(--muted);
+}
+
+.person-line {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+.person-row .friend-head {
+  margin-bottom: 6px;
+}
+
+.driver-line {
+  border-top: 1px solid var(--rule);
+  padding: 18px 0 4px;
+}
+
+.carpool-edit,
+.carpool-join {
+  border-top: 1px solid var(--rule);
+}
+
+.carpool-join {
+  margin-top: 18px;
+}
+
+.carpool-edit .friend-block,
+.carpool-join .friend-block {
+  border-top: none;
+}
+
+.carpool-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 16px;
+}
+
+.carpool-join .check-row {
+  margin: 4px 0 16px;
+}
+
+.link-btn.danger:hover {
+  color: var(--danger);
+}
+
 .add-friend,
 .link-btn {
   background: none;

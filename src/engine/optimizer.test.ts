@@ -175,6 +175,7 @@ function routeOnly(result: RouteResult): RoutingProvider {
     route: async () => result,
     matrix: unused,
     describePoint: unused,
+    placeLabel: unused,
     findMeetupSpot: unused,
     arrivalPoint: unused,
     timeZoneAt: unused,

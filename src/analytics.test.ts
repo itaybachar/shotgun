@@ -13,6 +13,11 @@ describe('analyticsAllowed', () => {
     expect(analyticsAllowed('shotgunride.app', '#utm=chat&stub=eyJ')).toBe(false)
   })
 
+  it('stays off carpool pages, whose address is the key to them', () => {
+    expect(analyticsAllowed('shotgunride.app', '', '/carpool/H7rW2P9l4fV')).toBe(false)
+    expect(analyticsAllowed('shotgunride.app', '', '/privacy')).toBe(true)
+  })
+
   it('counts nothing off the canonical site', () => {
     expect(analyticsAllowed('shotgun.itay-bachar01.workers.dev', '')).toBe(false)
     expect(analyticsAllowed('localhost', '')).toBe(false)

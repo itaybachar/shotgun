@@ -3,6 +3,7 @@ import { fetchArrivalPoint, fetchTimeZone } from '../api'
 import type {
   MatrixEntry,
   MatrixRequest,
+  PlaceRef,
   PlaceSuggestion,
   RouteRequest,
   RoutingProvider,
@@ -210,9 +211,12 @@ export class GoogleProvider implements RoutingProvider {
         const id: string = p.placeId
         this.suggestionResolvers.set(id, async () => {
           const place = p.toPlace()
-          await place.fetchFields({ fields: ['location', 'displayName', 'formattedAddress'] })
+          // No displayName: it would bill this lookup at Pro instead of
+          // Essentials, and the suggestion the user just tapped already
+          // carries the name they recognised.
+          await place.fetchFields({ fields: ['location', 'formattedAddress'] })
           return {
-            name: place.displayName ?? p.mainText?.text ?? query,
+            name: p.mainText?.text ?? p.text?.text ?? query,
             address: place.formattedAddress ?? undefined,
             location: { lat: place.location.lat(), lng: place.location.lng() },
             placeId: id,
@@ -468,6 +472,29 @@ export class GoogleProvider implements RoutingProvider {
           : { durationMin: Infinity, distanceKm: Infinity },
       ),
     )
+  }
+
+  private labels = new Map<string, Promise<string>>()
+
+  placeLabel(p: PlaceRef, detail: 'name' | 'address'): Promise<string> {
+    const key = `${detail}:${p.placeId ?? `${p.lat},${p.lng}`}`
+    let label = this.labels.get(key)
+    if (!label) {
+      label = (async () => {
+        await this.ready()
+        const places = (google.maps as unknown as { places?: Record<string, any> }).places
+        if (p.placeId && places?.Place) {
+          const place = new places.Place({ id: p.placeId })
+          // One field, so the lookup bills at that field's tier and no higher.
+          await place.fetchFields({ fields: [detail === 'name' ? 'displayName' : 'shortFormattedAddress'] })
+          const text: string | undefined = detail === 'name' ? place.displayName : place.shortFormattedAddress
+          if (text) return text
+        }
+        return this.describePoint({ lat: p.lat, lng: p.lng })
+      })().catch(() => `${p.lat.toFixed(3)}, ${p.lng.toFixed(3)}`)
+      this.labels.set(key, label)
+    }
+    return label
   }
 
   async describePoint(p: LatLng): Promise<string> {

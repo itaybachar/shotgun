@@ -31,6 +31,13 @@ export interface MatrixRequest {
   arrivalTime?: Date
 }
 
+/** A place as a carpool stores it: an ID when Google gave one, and coordinates. */
+export interface PlaceRef {
+  placeId?: string
+  lat: number
+  lng: number
+}
+
 export interface PlaceSuggestion {
   id: string
   primary: string
@@ -70,6 +77,13 @@ export interface RoutingProvider {
   ): Promise<MatrixEntry[][]>
   /** Short human name for an arbitrary coordinate ("Ridgefield Park, NJ"). */
   describePoint(p: LatLng): Promise<string>
+  /**
+   * A label for a place a carpool stored. It may keep a place's ID and
+   * coordinates but never its name, so the name is looked up again each
+   * session. 'name' is the place's own name (Place Details Pro); 'address' its
+   * short address (Essentials) — cheaper, and enough for where someone lives.
+   */
+  placeLabel(p: PlaceRef, detail: 'name' | 'address'): Promise<string>
   /**
    * Nearest real facility to a route point — somewhere a person can actually
    * park ('park') or be dropped off ('dropoff'): lots, malls, stations, rest

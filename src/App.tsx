@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   CombinedPlan,
   CostSettings,
@@ -6,7 +6,8 @@ import type {
   Place,
   TravelOption,
 } from './types'
-import { makePerson, peopleFromTrip, planInput, type Person } from './people'
+import { makePerson, peopleFromTrip, planInput, toStored, toStoredPlace, type Person } from './people'
+import { carpoolIdFromPath, createCarpool, saveKeys, type CarpoolTrip } from './carpool'
 import {
   GoogleProvider,
   googleAuthFailed,
@@ -82,9 +83,22 @@ function chosen(dirRes: DirectionResult, m: Record<string, string>) {
  */
 const SHARED_STUB = readStubHash()
 
+// Carpools are dark in production until they launch. Spelled out here rather
+// than imported so the build drops the whole page when they're off.
+const CARPOOLS_ON = import.meta.env.DEV || import.meta.env.VITE_CARPOOLS === '1'
+const CarpoolPage = CARPOOLS_ON ? lazy(() => import('./components/CarpoolPage')) : null
+const CARPOOL_ID = CARPOOLS_ON ? carpoolIdFromPath(window.location.pathname) : null
+
 export default function App() {
   if (SHARED_STUB.kind !== 'none') {
     return <StubPage data={SHARED_STUB.kind === 'ok' ? SHARED_STUB.data : null} />
+  }
+  if (CarpoolPage && CARPOOL_ID) {
+    return (
+      <Suspense fallback={null}>
+        <CarpoolPage id={CARPOOL_ID} />
+      </Suspense>
+    )
   }
   return <Planner />
 }
@@ -125,6 +139,45 @@ function Planner() {
     setDriverId((id) =>
       next.some((p) => p.id === id && p.canDrive) ? id : (next.find((p) => p.canDrive) ?? next[0]).id,
     )
+  }
+
+  const [starting, setStarting] = useState(false)
+
+  /**
+   * "Invite the crew": the trip and your own card become a carpool, and you're
+   * taken to its page to share the link. You drive if you ticked "I can
+   * drive"; otherwise the choice waits until someone who can has joined.
+   */
+  async function startCarpool(title: string) {
+    const me = people[0]
+    if (!destination) {
+      setError("Pick where everyone's headed.")
+      return
+    }
+    if (!me.name.trim()) {
+      setError('Add your name — the crew should know whose carpool it is.')
+      return
+    }
+    const trip: CarpoolTrip = {
+      organizerName: me.name.trim(),
+      destination: toStoredPlace(destination, Date.now()),
+      eventDate,
+      arriveBy,
+      roundTrip,
+      returnDate,
+      returnAt,
+      ...(title.trim() ? { title: title.trim() } : {}),
+    }
+    setStarting(true)
+    setError(null)
+    const r = await createCarpool(trip, [toStored(me)], me.canDrive ? 0 : undefined)
+    setStarting(false)
+    if (!r.ok) {
+      setError(r.error)
+      return
+    }
+    saveKeys(r.value.id, { admin: r.value.adminToken, me: r.value.carpool.people[0]?.id, tokens: {} })
+    window.location.assign(`/carpool/${r.value.id}`)
   }
 
   const [busy, setBusy] = useState<string | null>(null)
@@ -628,6 +681,8 @@ function Planner() {
         busy={busy != null}
         error={error}
         onSubmit={() => void plan()}
+        onStartCarpool={CARPOOLS_ON ? (title) => void startCarpool(title) : undefined}
+        starting={starting}
         onDemo={loadDemo}
       />
 
