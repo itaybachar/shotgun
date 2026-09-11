@@ -12,6 +12,8 @@
   "routes": [{ "pattern": "shotgunride.app", "custom_domain": true }],
   // Kept on as a fallback address; the canonical one is shotgunride.app.
   "workers_dev": true,
+  // No public URL per uploaded version: there's one site, at one address.
+  "preview_urls": false,
   "observability": { "enabled": true },
   // The app-wide plan budget: one SQLite-backed Durable Object (the only kind
   // the Free plan allows).

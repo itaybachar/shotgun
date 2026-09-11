@@ -71,17 +71,22 @@ function isPoint(lat: unknown, lng: unknown): boolean {
   )
 }
 
+/** The server key, trimmed: a secret pasted into a prompt can carry whitespace Google rejects. */
+function serverKey(env: Env): string | null {
+  const key = env.GMAPS_SERVER_KEY?.trim()
+  if (!key) console.error('[api] GMAPS_SERVER_KEY is not set')
+  return key || null
+}
+
 async function timeZone(body: unknown, env: Env): Promise<Response> {
   const { lat, lng, at } = (body ?? {}) as Record<string, unknown>
   if (!isPoint(lat, lng) || typeof at !== 'number' || !Number.isFinite(at)) {
     return json({ error: 'Bad request' }, 400)
   }
-  if (!env.GMAPS_SERVER_KEY) {
-    console.error('[api] GMAPS_SERVER_KEY is not set')
-    return json({ timeZoneId: null })
-  }
+  const key = serverKey(env)
+  if (!key) return json({ timeZoneId: null })
   try {
-    return json({ timeZoneId: await timeZoneId(env.GMAPS_SERVER_KEY, { lat, lng } as LatLng, at) })
+    return json({ timeZoneId: await timeZoneId(key, { lat, lng } as LatLng, at) })
   } catch (e) {
     // The page falls back to its offline lookup; the log keeps Google's reason.
     console.error('[api] time zone lookup failed:', (e as Error).message)
@@ -94,16 +99,14 @@ async function arrival(body: unknown, env: Env): Promise<Response> {
   if (!isPoint(lat, lng) || !PURPOSES.includes(purpose as ArrivalPurpose)) {
     return json({ error: 'Bad request' }, 400)
   }
-  if (!env.GMAPS_SERVER_KEY) {
-    console.error('[api] GMAPS_SERVER_KEY is not set')
-    return json({ location: null })
-  }
+  const key = serverKey(env)
+  if (!key) return json({ location: null })
   try {
     // An id in a shape we don't expect is dropped rather than refused: the
     // coordinates answer the same question, just less precisely.
     const id = typeof placeId === 'string' && PLACE_ID.test(placeId) ? placeId : undefined
     const target = { placeId: id, lat: lat as number, lng: lng as number }
-    return json({ location: await navigationPoint(env.GMAPS_SERVER_KEY, target, purpose as ArrivalPurpose) })
+    return json({ location: await navigationPoint(key, target, purpose as ArrivalPurpose) })
   } catch (e) {
     // The page keeps the place as geocoded; the log keeps Google's reason.
     console.error('[api] navigation point lookup failed:', (e as Error).message)

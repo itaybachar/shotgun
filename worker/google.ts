@@ -21,10 +21,27 @@ export interface NavigationPoint {
   usages?: string[]
 }
 
-/** A failed call to Google, carrying nothing about the place that was asked for. */
+/**
+ * A failed call to Google, carrying Google's own reason ("API key not valid",
+ * "not authorized to use this API") so the log says what to fix — and nothing
+ * about the request, which holds the key and the place.
+ */
 export class UpstreamError extends Error {
-  constructor(api: string, httpStatus: number, googleStatus?: string) {
-    super(`${api} ${httpStatus}${googleStatus ? ` ${googleStatus}` : ''}`)
+  constructor(api: string, httpStatus: number, reason?: string) {
+    super(`${api} ${httpStatus}${reason ? ` ${reason}` : ''}`)
+  }
+}
+
+type ErrorBody = { error?: { status?: string; message?: string } }
+
+/** The reason in a Google API error body: `{ error: { status, message } }`, sometimes inside an array. */
+async function refusal(res: Response): Promise<string | undefined> {
+  try {
+    const raw = (await res.json()) as ErrorBody | ErrorBody[]
+    const body = Array.isArray(raw) ? raw[0] : raw
+    return [body?.error?.status, body?.error?.message].filter(Boolean).join(': ') || undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -65,7 +82,7 @@ export async function navigationPoint(
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   })
-  if (!res.ok) throw new UpstreamError('geocode', res.status)
+  if (!res.ok) throw new UpstreamError('geocode', res.status, await refusal(res))
   const data = (await res.json()) as { destinations?: { navigationPoints?: NavigationPoint[] }[] }
   return pickNavigationPoint(data.destinations?.[0]?.navigationPoints ?? [], purpose)
 }
@@ -85,9 +102,18 @@ export async function timeZoneId(key: string, p: LatLng, atSeconds: number): Pro
     signal: AbortSignal.timeout(TIMEOUT_MS),
   })
   if (!res.ok) throw new UpstreamError('timezone', res.status)
-  const data = (await res.json()) as { status?: string; timeZoneId?: string }
+  const data = (await res.json()) as {
+    status?: string
+    timeZoneId?: string
+    // Time Zone spells it errorMessage; the older web services error_message.
+    errorMessage?: string
+    error_message?: string
+  }
   // Open ocean has no zone: a real answer, not a failure.
   if (data.status === 'ZERO_RESULTS') return null
-  if (data.status !== 'OK' || !data.timeZoneId) throw new UpstreamError('timezone', res.status, data.status)
+  if (data.status !== 'OK' || !data.timeZoneId) {
+    const reason = [data.status, data.errorMessage ?? data.error_message].filter(Boolean).join(': ')
+    throw new UpstreamError('timezone', res.status, reason)
+  }
   return data.timeZoneId
 }

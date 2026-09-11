@@ -87,11 +87,14 @@ describe('/api/tz', () => {
   })
 
   it('fails soft and logs Google’s reason when the key is refused', async () => {
-    google.mockResolvedValue(reply({ status: 'REQUEST_DENIED' }))
+    google.mockResolvedValue(reply({ status: 'REQUEST_DENIED', errorMessage: 'The provided API key is invalid.' }))
     const res = await handle(post('/api/tz', body), env)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ timeZoneId: null })
-    expect(console.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('REQUEST_DENIED'))
+    expect(console.error).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.stringContaining('REQUEST_DENIED: The provided API key is invalid.'),
+    )
   })
 
   it('fails soft when Google is unreachable', async () => {
@@ -108,6 +111,12 @@ describe('/api/tz', () => {
     const res = await handle(post('/api/tz', bad), env)
     expect(res.status).toBe(400)
     expect(google).not.toHaveBeenCalled()
+  })
+
+  it('trims stray whitespace a pasted secret can carry', async () => {
+    google.mockResolvedValue(reply({ status: 'OK', timeZoneId: 'Asia/Jerusalem' }))
+    await handle(post('/api/tz', body), { GMAPS_SERVER_KEY: ' server-key\r\n' } as Env)
+    expect(new URL(String(google.mock.calls[0][0])).searchParams.get('key')).toBe('server-key')
   })
 
   it('answers null without calling Google when the key is missing', async () => {
@@ -200,11 +209,14 @@ describe('/api/arrival', () => {
     }
   })
 
-  it('fails soft when Google refuses', async () => {
-    google.mockResolvedValue(reply({ error: { status: 'PERMISSION_DENIED' } }, 403))
+  it('fails soft when Google refuses, and logs Google’s reason', async () => {
+    google.mockResolvedValue(
+      reply({ error: { status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.' } }, 400),
+    )
     const res = await handle(post('/api/arrival', arena), env)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ location: null })
+    expect(console.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('API key not valid'))
   })
 
   it('rejects an unknown purpose without calling Google', async () => {
