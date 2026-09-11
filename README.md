@@ -1,102 +1,116 @@
 # 🚗 Shotgun
 
 **Everyone rides smarter.** You're driving to a show; your friends are scattered across the map.
-Shotgun compares *every* way each friend can link up with your car — door pickup, driving to a
-meetup point and parking, taking transit to a stop right on your route, or a cab to your path —
-and recommends the option that costs the whole group the fewest person-minutes. It builds a
-minute-by-minute itinerary, splits the gas, and plans the ride home too.
+Shotgun compares every way each friend can link up with your car — door pickup, driving to a
+park-and-ride on your route, transit to a stop you pass, a cab to your path, coming to your place,
+driving themselves, or full transit — and recommends the one that best trades your time against
+theirs. It builds a minute-by-minute itinerary for the trip out and the ride home, and splits gas
+and tolls.
 
-Pure client-side React app. No backend, no accounts — your data never leaves the browser.
+Live at [shotgunride.app](https://shotgunride.app).
 
 ## Quick start
 
 ```
 npm install
-npm run dev
+npm run dev:demo
 ```
 
-Open the printed localhost URL. Out of the box the app runs in **demo mode**: real optimization
-logic over estimated speeds and a small NYC/NJ place list (try the built-in demo run: Tenafly →
-Cherry Hill with a friend in Manhattan). For real routes, live traffic, and actual bus/train
-schedules, add a Google Maps API key (below).
+`dev:demo` plans on the built-in mock provider: the real optimization logic over estimated speeds
+and a small NYC/NJ/Seattle place list, with no key and no cost. `npm run dev` uses the Maps key
+from `.env.local` instead (see [Keys](#keys)).
 
-## Getting a Google Maps API key
+Both run the app and its Worker together — the Cloudflare Vite plugin runs `worker/` in the
+Workers runtime — so `/api` behaves locally the way it does deployed.
 
-The key lives in your browser's localStorage and calls Google directly from your machine.
-Typical personal usage fits comfortably inside Google's free monthly tier, but a billing
-account is required to create the key.
+## Scripts
 
-1. Go to [console.cloud.google.com](https://console.cloud.google.com), create a project
-   (e.g. `shotgun`), and attach a billing account when prompted.
-2. Under **APIs & Services → Library**, enable these four APIs:
-   - **Maps JavaScript API** (the map, and driving/transit routing via the Routes
-     library)
-   - **Places API (New)** (address autocomplete and meetup-spot search)
-   - **Routes API** (routing, drive-time scans and live toll estimates — without
-     it the manual tolls field in the glovebox is used)
-   - **Geocoding API** (destination arrival points, so the driver aims at a spot
-     a car can actually stop at)
+| Script | What it does |
+|---|---|
+| `npm run dev` / `npm run dev:demo` | App and Worker with hot reload; `dev:demo` forces demo data |
+| `npm test` | Vitest over the engine and the Routes parsers |
+| `npm run typecheck` | Regenerates the Worker's types, then checks the app and the Worker |
+| `npm run build` | Typecheck, then build the app (`dist/client`) and the Worker (`dist/shotgun`) |
+| `npm run preview` | Serve the build in the Workers runtime |
+| `npm run deploy` | Build and `wrangler deploy` (run `npx wrangler login` once first) |
 
-   Also enable **Time Zone API** if your trips ever cross timezones — the app
-   resolves same-zone trips offline for free and only calls this when the
-   destination is somewhere else. Without it, a cross-zone trip falls back to
-   your device's timezone and says so.
-3. Under **APIs & Services → Credentials**, click **Create credentials → API key**.
-4. Restrict the key (recommended): Application restrictions → *Websites*, add
-   `http://localhost:5173/*` (and `http://127.0.0.1:5173/*`). API restrictions → limit it to
-   the five APIs above. **Heads up:** if you restricted the key before adding Routes API,
-   add it to this list too — enabling the API on the project alone isn't enough, and toll
-   lookups will fail with a permission error until the key itself allows it.
-5. In Shotgun, open the **⚙ glovebox**, paste the key, and hit *Save key & reload*.
+## Platform
 
-The header chip flips from `○ demo data` to `● live maps` when the key works.
+One Cloudflare Worker serves everything, on the Workers Free plan:
+
+- **Static assets** — the React app. Any path that isn't a file gets the app, and none of it
+  invokes the Worker.
+- **`/api/*`** — the only requests that run Worker code.
+
+Configuration lives in `wrangler.jsonc`, including the `shotgunride.app` custom domain. Pushes to
+`main` deploy through GitHub Actions once the repository variable `DEPLOY_ON_MAIN` is `true` and
+the `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `VITE_GMAPS_KEY` secrets exist. Every push
+runs the tests and a build.
+
+## Keys
+
+The browser key is baked into the bundle at build time from `VITE_GMAPS_KEY` in `.env.local`
+(gitignored). The Maps JavaScript SDK needs it in the page, so it is public by necessity and
+protected by restrictions rather than secrecy:
+
+- **Application restriction:** websites — `https://shotgunride.app/*` and the workers.dev URL.
+- **API restrictions:** Maps JavaScript API, Places API (New), Routes API, Geocoding API and Time
+  Zone API.
+- **Quotas:** per-API daily caps in the Cloud console, plus a billing alert.
+
+The deployed key is referrer-restricted to production, so it fails on localhost. For live
+development, create a separate key restricted to `http://localhost:5173/*`, turn on developer mode
+in the glovebox and paste it there. A pasted key wins over the baked-in one and never leaves your
+browser.
+
+Google's free tier is a monthly allowance per SKU (Essentials 10,000, Pro 5,000, Enterprise 1,000),
+and it bills on overage rather than failing. Check which SKU a call lands on before adding one.
 
 ## How the optimizer thinks
 
-For each friend and each direction of travel:
+1. Compute the driver's route with a departure time, so it is traffic-aware, and sample five
+   candidate meeting points along it.
+2. For each rider, build every option their modes allow: door pickup; drive and park at a real
+   parking facility on the route; transit to the best station on the route (one transit matrix
+   over the candidates, then one real itinerary for the winner); a cab to a real drop-off spot;
+   come to the driver's place by transit, cab, or driving over and leaving the car; drive
+   themselves; or full transit.
+3. Rank each rider's options on **driver's added minutes × K + the rider's door-to-door minutes**,
+   waiting included at face value. K is the glovebox slider (default 2.5): how many rider-minutes
+   one driver-minute is worth.
+4. If driving themselves wins by less than 15% of the rider's journey (five-minute floor), and
+   collecting them costs the driver no more than that and no more than the rider's whole
+   journey, the shared option is promoted instead: one less car when it's close.
+5. The combined itinerary routes the car through every pickup with the waypoint order optimized,
+   prices tolls per leg on that same route, and works departure times back from the arrival.
+6. The ride home is generated for every outbound option and re-gated against the one you pick.
+   Impossible options (a car that isn't there) stay visible but disabled, with the reason;
+   options that leave a car behind are allowed but never the default; the default mirrors the
+   way out.
 
-1. Compute your base driving route; every option is scored as time *added* to it.
-2. Sample ~9 candidate meetup points along the route polyline.
-3. Evaluate: **door pickup** (waypoint route), **friend drives & parks** (distance-matrix scan),
-   **transit meetup** (transit directions to each candidate, timed to when your car passes,
-   snapped to the actual arrival station), **cab to your route** (editable fare heuristic),
-   optionally a **relay pickup** (friend rides long-haul transit toward the venue and a second
-   attendee — set per friend — collects them at the best station on *their* way in), and the
-   **full-transit** baseline with no pickup at all.
-4. Rank by **driver-weighted** person-minutes: `driver detour × K + rider travel + ½ waiting`,
-   where K (glovebox slider, default 2.5) says how many rider-minutes one driver-minute is
-   worth. Relay drivers count at driver weight too. Costs are shown as badges, not hidden
-   inside the score.
+**Times are destination-local.** Type "arrive by 12:30" for a Tel Aviv trip and it means 12:30 in
+Tel Aviv, wherever you plan from, and every time shown or shared is labeled with that zone.
+(Getting this wrong is not cosmetic — a trip planned seven hours off lands in a completely
+different transit schedule.)
 
-   **Times are destination-local.** Type "arrive by 12:30" for a Tel Aviv trip and it means
-   12:30 in Tel Aviv, no matter where you're planning from; every displayed and shared time
-   is in that zone and labeled with it. (Getting this wrong is not cosmetic — a trip planned
-   7 hours off lands in a completely different transit schedule.)
+## Sharing
 
-   One deliberate rule: time a rider spends **inside an attendee's car** is free — that
-   travel is already fully costed once through that driver's minutes, and counting the
-   rider's copy would double-charge the shared ride. Every card shows the rider's true
-   door-to-show total as an info stat so nothing is hidden.
-5. The combined itinerary re-routes your car through every selected pickup (waypoint order
-   optimized) and back-computes departure times from the target arrival.
+- **Trip links** (`#trip=`) carry a trip's inputs; whoever opens one plans it again.
+- **Rider tickets** (`#stub=`) carry one rider's finished plan and render straight from the URL,
+  with no Google script and no API call, so handing a plan to three people costs nothing.
 
-Round trips run the same engine in reverse from your "heading home" time — and if a friend
-drove to a meetup point on the way out, the ride home automatically drops them back at
-their car.
+## Limits
 
-## Notes & limits (v1)
-
-- Transit fares aren't available client-side, so transit options show time only.
-- Cab fares are a flat heuristic (base + per-mile + per-minute; editable in the glovebox) —
-  no surge pricing.
-- Tolls come from the Routes API (shown on door-pickup options and split with gas); toll
-  deltas aren't computed for on-route meetups, where they're ≈ zero. Parking isn't costed.
-- Relay pickups are planned for the outbound leg only — pick the ride home manually.
-- Friends are optimized independently, then merged into one itinerary (no joint optimization).
-- Demo mode only knows ~35 places around NY/NJ/Philly; live mode knows everywhere Google does.
+- Transit fares aren't available, so transit options show time only.
+- Cab fares are a flat heuristic (editable in the glovebox), without surge pricing.
+- Rider drive times and cab estimates are traffic-unaware — an untimed matrix keeps that work on
+  the cheapest tier — while the driver's figures are traffic-aware.
+- Each card's "+N min" for the driver is measured as if that rider were the only stop; "Your
+  detour" in the trip costs is the real joint figure.
+- Demo mode knows only a small gazetteer around NY/NJ/Philadelphia and Seattle.
 
 ## Stack
 
-React 19 + Vite 7 + TypeScript, zero runtime dependencies beyond React. Data access goes
-through a `RoutingProvider` interface (`src/providers/`) with Google and mock implementations —
-adding another data source (HERE, OSRM, …) means implementing one interface.
+React 19, Vite 7 and TypeScript, served by a Cloudflare Worker. All map data goes through the
+`RoutingProvider` interface (`src/providers/`), with Google and mock implementations, wrapped in a
+counting decorator that reports what each plan spends — measure with it rather than estimating.
