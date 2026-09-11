@@ -151,7 +151,7 @@ function score(driverPartyMin: number, riderTotalMin: number, s: CostSettings): 
  * gas prices are car-dependent guesses. So every option is shown and ranked on
  * minutes alone, and the rider picks.
  */
-function rankOptions(options: TravelOption[], s: CostSettings): void {
+export function rankOptions(options: TravelOption[], s: CostSettings): void {
   for (const o of options) {
     o.totalScoreMin = score(o.driverAddedMin, o.riderTotalMin, s)
   }
