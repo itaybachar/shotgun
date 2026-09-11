@@ -92,6 +92,9 @@ export const saveTrip = (id: string, trip: CarpoolTrip, driverId: string | undef
 export const savePlan = (id: string, plan: NewPlan, token: string) =>
   call<CarpoolView>('PUT', `/api/carpools/${id}/plan`, { plan }, token)
 
+/** One key per stored place, for the labels looked up for it this session. */
+export const placeKey = (p: { placeId?: string; lat: number; lng: number }) => p.placeId ?? `${p.lat},${p.lng}`
+
 export function carpoolUrl(id: string): string {
   return `${window.location.origin}/carpool/${id}`
 }

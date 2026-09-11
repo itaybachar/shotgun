@@ -1,0 +1,365 @@
+import { useEffect, useState } from 'react'
+import type { RoutingProvider } from '../providers/RoutingProvider'
+import type { CombinedPlan, Friend, Place, TravelOption } from '../types'
+import { fromStored, fromStoredPlace, planInput, toStoredPlace, type Person } from '../people'
+import {
+  placeKey,
+  savePlan,
+  type CarpoolKeys,
+  type CarpoolView,
+  type NewPlan,
+  type StoredDecision,
+} from '../carpool'
+import { claimPlan } from '../api'
+import { usingOwnKey } from '../devMode'
+import { loadSettings } from '../settings'
+import { picked, runPlan, tripTimes } from '../planTrip'
+import { decisionOf, rebuildDirection, type Decision, type Rebuilt } from '../engine/rebuild'
+import { resolveTripTimeZone } from '../engine/timezone'
+import { deviceTimeZone, fmtTime } from '../engine/schedule'
+import { stubFromPlan } from '../engine/shareText'
+import RiderStub from './RiderStub'
+import Icon from './Icons'
+
+interface Props {
+  id: string
+  carpool: CarpoolView
+  keys: CarpoolKeys
+  provider: RoutingProvider
+  /** Labels already looked up for the destination and people's starts, by placeKey. */
+  names: Record<string, string>
+  onCarpool: (carpool: CarpoolView) => void
+}
+
+interface Mine {
+  out: Rebuilt
+  ret?: Rebuilt
+  tz: string | null
+  friend?: Friend
+  venue: Place
+  driverName?: string
+}
+
+/** How a rider links up, in a few words, for anyone looking at the plan. */
+function howPhrase(d: StoredDecision, driver: string, spot: string, isReturn: boolean): string {
+  switch (d.kind) {
+    case 'direct':
+      return isReturn ? 'dropped at their door' : 'picked up at their door'
+    case 'meet-transit':
+      return isReturn ? `dropped at ${spot}, then transit home` : `transit to ${spot}`
+    case 'meet-drive':
+      return isReturn ? `dropped back at their car, ${spot}` : `drives to ${spot} and parks`
+    case 'meet-taxi':
+      return isReturn ? `dropped at ${spot}, then a cab home` : `cab to ${spot}`
+    case 'meet-driver':
+      if (d.bringsOwnCar) return isReturn ? `drives home from ${driver}'s place` : `drives to ${driver}'s place, car stays`
+      return isReturn ? `heads home from ${driver}'s place` : `${d.riderMode === 'transit' ? 'transit' : 'a cab'} to ${driver}'s place`
+    case 'full-transit':
+      return isReturn ? 'transit home on their own' : 'transit there on their own'
+    case 'own-car':
+      return isReturn ? 'drives their own car home' : 'drives their own car'
+  }
+}
+
+/**
+ * The carpool's plan. The organizer makes it here with the full planner, and
+ * it's kept as decisions only; everyone else sees its outline, and a member
+ * sees their own times, worked out again in their browser (rebuild.ts).
+ */
+export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarpool }: Props) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [spots, setSpots] = useState<Record<string, string>>({})
+  const [mine, setMine] = useState<Mine | null>(null)
+  const plan = carpool.plan
+  const peopleById = new Map(carpool.people.map((p) => [p.id, p]))
+  const destinationName = names[placeKey(carpool.trip.destination)] ?? 'the destination'
+
+  // Meeting spots are kept as coordinates, and named again here.
+  useEffect(() => {
+    if (!plan) return
+    const all = [...Object.values(plan.out), ...Object.values(plan.ret ?? {})]
+    for (const d of all) {
+      if (!d.spot) continue
+      const spot = d.spot
+      void provider.placeLabel(spot, 'name').then((label) =>
+        setSpots((s) => (s[placeKey(spot)] === label ? s : { ...s, [placeKey(spot)]: label })),
+      )
+    }
+  }, [plan, provider])
+
+  const personOf = (id: string): Person | undefined => {
+    const sp = peopleById.get(id)
+    return sp ? fromStored(sp, sp.start ? names[placeKey(sp.start)] : undefined) : undefined
+  }
+
+  const destination = (): Place =>
+    fromStoredPlace(carpool.trip.destination, 'the destination', names[placeKey(carpool.trip.destination)])
+
+  async function zone(place: Place): Promise<string | null> {
+    try {
+      return await resolveTripTimeZone(place.location, deviceTimeZone(), () => provider.timeZoneAt(place.location, new Date()))
+    } catch {
+      return null
+    }
+  }
+
+  // A member's own view: the car's route through the planned stops and their
+  // own leg, looked up again now — never kept.
+  const basedOn = plan?.basedOn
+  useEffect(() => {
+    setMine(null)
+    if (!plan || carpool.stale || !keys.me) return
+    const reader = keys.me
+    let cancelled = false
+    ;(async () => {
+      // Names go into the times (and the ticket), so wait for them. The page
+      // has usually asked already, and the provider answers repeats itself.
+      const people = await Promise.all(
+        carpool.people.map(async (sp) =>
+          fromStored(sp, sp.start ? await provider.placeLabel(sp.start, 'address') : undefined),
+        ),
+      )
+      const driver = people.find((p) => p.id === plan.driverId)
+      const { origin, friends } = planInput(people, plan.driverId)
+      if (!driver || !origin) return
+      const dest = fromStoredPlace(
+        carpool.trip.destination,
+        'the destination',
+        await provider.placeLabel(carpool.trip.destination, 'name'),
+      )
+      const venue = fromStoredPlace(plan.venue, dest.name, dest.name)
+      const tz = await zone(dest)
+      const times = tripTimes(carpool.trip, tz)
+      if (!times.ok) return
+      const spotName = async (s: NonNullable<StoredDecision['spot']>) => provider.placeLabel(s, 'name')
+      const decisions = async (rec: Record<string, StoredDecision>) => {
+        const out: Record<string, Decision> = {}
+        for (const [pid, d] of Object.entries(rec)) {
+          const decision: Decision = { kind: d.kind }
+          if (d.spot) decision.spot = fromStoredPlace(d.spot, 'the meeting spot', await spotName(d.spot))
+          if (d.riderMode) decision.riderMode = d.riderMode
+          if (d.bringsOwnCar) decision.bringsOwnCar = true
+          out[pid] = decision
+        }
+        return out
+      }
+      const driving = reader === plan.driverId
+      const driverName = driving ? undefined : driver.name
+      const riders = friends.filter((f) => f.place)
+      const common = {
+        friends: riders,
+        settings: loadSettings(),
+        roundTrip: !!times.returnDepart,
+        ...(driverName ? { driverName } : {}),
+      }
+      const who = driving ? null : reader
+      const out = await rebuildDirection(
+        provider,
+        { ...common, direction: 'outbound', driverFrom: origin, driverTo: venue, arriveBy: times.arrive },
+        await decisions(plan.out),
+        who,
+      )
+      const ret =
+        plan.ret && times.returnDepart
+          ? await rebuildDirection(
+              provider,
+              { ...common, direction: 'return', driverFrom: venue, driverTo: origin, departAt: times.returnDepart },
+              await decisions(plan.ret),
+              who,
+            )
+          : undefined
+      if (!cancelled) setMine({ out, ret, tz, friend: riders.find((f) => f.id === reader), venue: dest, driverName })
+    })().catch((e) => {
+      if (!cancelled) setError(`Couldn't work out your times: ${(e as Error).message}`)
+    })
+    return () => {
+      cancelled = true
+    }
+    // The plan's version stands in for the plan; names only relabel it.
+  }, [basedOn, carpool.stale, keys.me, provider])
+
+  async function planIt() {
+    if (!keys.admin) return
+    setError(null)
+    const driver = carpool.driverId ? personOf(carpool.driverId) : undefined
+    if (!driver?.canDrive) {
+      setError("Pick who's driving first — someone who can drive.")
+      return
+    }
+    const people = carpool.people.map((sp) => personOf(sp.id) as Person)
+    const { origin, friends } = planInput(people, driver.id)
+    if (!origin) {
+      setError(`${driver.name} hasn't said where they're leaving from yet.`)
+      return
+    }
+    const riders = friends.filter((f) => f.place)
+    if (!riders.length) {
+      setError("Nobody riding has said where they're leaving from yet.")
+      return
+    }
+    const dest = destination()
+    setBusy('Firing up…')
+    try {
+      const tz = await zone(dest)
+      const times = tripTimes(carpool.trip, tz)
+      if (!times.ok) {
+        setError(times.error)
+        return
+      }
+      // The same shared budget as the planner: a carpool's plan is a plan.
+      if (provider.id === 'google' && !usingOwnKey()) {
+        const claim = await claimPlan()
+        if (claim && !claim.ok) {
+          setError(
+            `Today's plans are used up — they're back ${claim.resetAt.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.`,
+          )
+          return
+        }
+      }
+      const planned = await runPlan(
+        provider,
+        { origin, destination: dest, riders, arrive: times.arrive, returnDepart: times.returnDepart, settings: loadSettings() },
+        setBusy,
+      )
+      const now = Date.now()
+      const keep = (options: TravelOption[]) =>
+        Object.fromEntries(
+          options.map((o) => {
+            const d = decisionOf(o)
+            const stored: StoredDecision = { kind: d.kind }
+            if (d.spot) stored.spot = toStoredPlace(d.spot, now)
+            if (d.riderMode) stored.riderMode = d.riderMode
+            if (d.bringsOwnCar) stored.bringsOwnCar = true
+            return [o.friendId, stored]
+          }),
+        )
+      const next: NewPlan = {
+        driverId: driver.id,
+        venue: toStoredPlace(planned.venue, now),
+        out: keep(picked(planned.out, planned.selOut)),
+      }
+      if (planned.ret) next.ret = keep(picked(planned.ret, planned.selRet))
+      const r = await savePlan(id, next, keys.admin)
+      if (r.ok) onCarpool(r.value)
+      else setError(r.error)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const driverSp = plan ? peopleById.get(plan.driverId) : undefined
+  const outline = (rec: Record<string, StoredDecision>, isReturn: boolean) =>
+    Object.entries(rec).map(([pid, d]) => {
+      const who = peopleById.get(pid)?.name ?? 'Someone'
+      const spot = d.spot ? (spots[placeKey(d.spot)] ?? 'the meeting spot') : ''
+      return (
+        <li key={`${isReturn ? 'r' : 'o'}${pid}`}>
+          <b>{who}</b> — {howPhrase(d, driverSp?.name ?? 'the driver', spot, isReturn)}
+        </li>
+      )
+    })
+
+  const timeline = (p: CombinedPlan, tz: string | null) => (
+    <table className="timetable">
+      <tbody>
+        {p.timeline.map((ev, i) => (
+          <tr key={i}>
+            <td className="tt-time">{fmtTime(ev.time, tz)}</td>
+            <td>{ev.text}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+
+  const iAmDriving = !!plan && keys.me === plan.driverId
+  const stub =
+    mine?.friend && mine.out.own
+      ? stubFromPlan({
+          friend: mine.friend,
+          destination: mine.venue,
+          outOption: mine.out.own,
+          outPlan: mine.out.plan,
+          retOption: mine.ret?.own,
+          retPlan: mine.ret?.plan,
+          tz: mine.tz,
+          demo: provider.id === 'mock',
+          ...(mine.driverName ? { driverName: mine.driverName } : {}),
+        })
+      : null
+
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>The plan</h2>
+        {plan && !carpool.stale && <span className="hint">made for {destinationName}</span>}
+      </div>
+
+      {!plan && (
+        <p className="person-line">
+          {keys.admin
+            ? "Plan once everyone's in — you can plan again whenever someone changes their card."
+            : `No plan yet — ${carpool.trip.organizerName} plans once everyone's in.`}
+        </p>
+      )}
+
+      {plan && carpool.stale && (
+        <div className="notice" role="status">
+          <Icon name="warn" size={17} />
+          <span>
+            <b>{carpool.staleBecause ?? 'Something changed'} since this plan.</b>{' '}
+            {keys.admin ? 'Plan again to catch up.' : `${carpool.trip.organizerName} needs to plan again.`}
+          </span>
+        </div>
+      )}
+
+      {plan && (
+        <div className={`plan-outline ${carpool.stale ? 'stale' : ''}`}>
+          <p className="person-line">
+            <b>{driverSp?.name ?? 'Someone'}</b> drives.
+          </p>
+          <ul>{outline(plan.out, false)}</ul>
+          {plan.ret && (
+            <>
+              <p className="person-line plan-home">Heading home</p>
+              <ul>{outline(plan.ret, true)}</ul>
+            </>
+          )}
+        </div>
+      )}
+
+      {plan && !carpool.stale && !keys.me && (
+        <p className="person-line">Join the carpool to see your own times.</p>
+      )}
+
+      {mine && iAmDriving && (
+        <div className="plan-mine">
+          <div className="panel-title">Your drive</div>
+          {timeline(mine.out.plan, mine.tz)}
+          {mine.ret && (
+            <>
+              <div className="panel-title">The ride home</div>
+              {timeline(mine.ret.plan, mine.tz)}
+            </>
+          )}
+        </div>
+      )}
+
+      {stub && (
+        <div className="plan-mine">
+          <RiderStub data={stub} />
+        </div>
+      )}
+
+      {keys.admin && (
+        <button type="button" className="btn-primary" disabled={!!busy} onClick={() => void planIt()}>
+          {busy ? busy.toUpperCase() : !plan ? 'PLAN THE CARPOOL' : carpool.stale ? 'PLAN AGAIN' : 'PLAN IT AGAIN'}
+        </button>
+      )}
+      {error && <div className="error-strip">{error}</div>}
+    </section>
+  )
+}

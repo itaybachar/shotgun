@@ -1,0 +1,130 @@
+import type { CombinedPlan, CostSettings, Friend, Place, TravelOption } from './types'
+import type { RoutingProvider } from './providers/RoutingProvider'
+import { buildCombined, planDirection, type DirectionInput, type DirectionResult } from './engine/optimizer'
+import { reconcileReturn } from './engine/returnLeg'
+import { addMinutes, zonedDateTime } from './engine/schedule'
+
+/**
+ * The trip's two anchors as instants. Times are the destination's wall clock,
+ * so `tz` is the destination's zone (null falls back to this device's).
+ */
+export function tripTimes(
+  t: { eventDate: string; arriveBy: string; roundTrip: boolean; returnDate: string; returnAt: string },
+  tz: string | null,
+): { ok: true; arrive: Date; returnDepart: Date | null } | { ok: false; error: string } {
+  const arrive = zonedDateTime(t.eventDate, t.arriveBy, tz)
+  if (Number.isNaN(arrive.getTime())) return { ok: false, error: 'Pick a date and an arrival time.' }
+  if (!t.roundTrip) return { ok: true, arrive, returnDepart: null }
+  let returnDepart = zonedDateTime(t.returnDate || t.eventDate, t.returnAt, tz)
+  // same-day "heading home at 1 AM" means the morning after the show
+  if (returnDepart <= arrive && !t.returnDate) returnDepart = addMinutes(returnDepart, 24 * 60)
+  if (returnDepart <= arrive) {
+    return { ok: false, error: 'The return trip has to leave after you arrive — check the return date.' }
+  }
+  return { ok: true, arrive, returnDepart }
+}
+
+export interface PlanArgs {
+  origin: Place
+  destination: Place
+  /** Riders with a starting point; anyone without one isn't planned for. */
+  riders: Friend[]
+  arrive: Date
+  returnDepart: Date | null
+  settings: CostSettings
+  /** Who drives, when it isn't whoever is reading — see voice.ts. */
+  driverName?: string
+}
+
+export interface PlannedTrip {
+  venue: Place
+  out: DirectionResult
+  ret?: DirectionResult
+  outInput: DirectionInput
+  retInput?: DirectionInput
+  selOut: Record<string, string>
+  selRet: Record<string, string>
+  outCombined: CombinedPlan
+  retCombined?: CombinedPlan
+}
+
+function chosen(dirRes: DirectionResult, picks: Record<string, string>): TravelOption[] {
+  return dirRes.friendPlans
+    .map((fp) => fp.options.find((o) => o.id === picks[fp.friendId]))
+    .filter((o): o is TravelOption => !!o)
+}
+
+/**
+ * The whole planning sequence: both directions, each rider's best option, the
+ * ride home re-gated against the ride out, and the car's route through the
+ * picks. Shared by the planner and a carpool's organizer; the budget claim and
+ * everything on screen stay with the caller.
+ */
+export async function runPlan(
+  provider: RoutingProvider,
+  a: PlanArgs,
+  onProgress?: (msg: string) => void,
+): Promise<PlannedTrip> {
+  await provider.ready()
+  // A venue geocodes to the middle of its footprint, which for a stadium or
+  // an airport can be somewhere no car can stop. Snap it to a real drop-off
+  // point once, and plan both legs against that. Cached per place, so
+  // re-planning the same trip costs nothing.
+  const venue = await provider.arrivalPoint(a.destination, 'dropoff')
+  const voice = a.driverName ? { driverName: a.driverName } : {}
+  const outInput: DirectionInput = {
+    direction: 'outbound',
+    driverFrom: a.origin,
+    driverTo: venue,
+    arriveBy: a.arrive,
+    friends: a.riders,
+    settings: a.settings,
+    roundTrip: !!a.returnDepart,
+    ...voice,
+  }
+  const out = await planDirection(provider, outInput, onProgress)
+
+  // The ride home is built for every outbound option, not just the
+  // recommended one, so switching the pick is pure client-side re-gating.
+  const outboundOptions: Record<string, TravelOption[]> = {}
+  for (const fp of out.friendPlans) outboundOptions[fp.friendId] = fp.options
+
+  let ret: DirectionResult | undefined
+  let retInput: DirectionInput | undefined
+  if (a.returnDepart) {
+    retInput = {
+      direction: 'return',
+      driverFrom: venue,
+      driverTo: a.origin,
+      departAt: a.returnDepart,
+      friends: a.riders,
+      settings: a.settings,
+      roundTrip: true,
+      outboundOptions,
+      ...voice,
+    }
+    ret = await planDirection(provider, retInput, onProgress)
+  }
+
+  const selOut: Record<string, string> = {}
+  out.friendPlans.forEach((fp) => {
+    if (fp.options[0]) selOut[fp.friendId] = fp.options[0].id
+  })
+  const selRet: Record<string, string> = {}
+  ret?.friendPlans.forEach((fp) => {
+    if (fp.options[0]) selRet[fp.friendId] = fp.options[0].id
+  })
+  if (ret && retInput) reconcileReturn(out, ret, selOut, selRet, outInput)
+
+  onProgress?.('Assembling the master plan…')
+  const outCombined = await buildCombined(provider, outInput, out.base, chosen(out, selOut), a.riders, out.departApprox)
+  const retCombined =
+    ret && retInput
+      ? await buildCombined(provider, retInput, ret.base, chosen(ret, selRet), a.riders, ret.departApprox)
+      : undefined
+
+  return { venue, out, ret, outInput, retInput, selOut, selRet, outCombined, retCombined }
+}
+
+/** The picks, taken from a planned trip, in the order the engine offered them. */
+export const picked = chosen

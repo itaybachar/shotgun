@@ -12,6 +12,7 @@ import {
   joinCarpool,
   keysFor,
   loadMe,
+  placeKey as labelKey,
   removePerson,
   saveKeys,
   saveMe,
@@ -21,6 +22,7 @@ import {
   type CarpoolKeys,
   type CarpoolView,
 } from '../carpool'
+import CarpoolPlan from './CarpoolPlan'
 import Icon, { IconSprite } from './Icons'
 import PersonCard from './PersonCard'
 import { DriverPick, MAX_PEOPLE, cardColor } from './PeopleEditor'
@@ -33,8 +35,6 @@ type Load =
   | { kind: 'missing' }
   | { kind: 'failed'; error: string }
   | { kind: 'ok'; carpool: CarpoolView }
-
-const labelKey = (p: PlaceRef) => p.placeId ?? `${p.lat},${p.lng}`
 
 function dayLabel(date: string): string {
   const [y, m, d] = date.split('-').map(Number)
@@ -410,6 +410,15 @@ export default function CarpoolPage({ id }: { id: string }) {
 
             {error && <div className="error-strip">{error}</div>}
           </section>
+
+          <CarpoolPlan
+            id={id}
+            carpool={carpool}
+            keys={keys}
+            provider={provider}
+            names={names}
+            onCarpool={(next) => setLoad({ kind: 'ok', carpool: next })}
+          />
         </>
       )}
 

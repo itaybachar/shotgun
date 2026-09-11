@@ -1,11 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import type {
-  CombinedPlan,
-  CostSettings,
-  Direction,
-  Place,
-  TravelOption,
-} from './types'
+import type { CombinedPlan, CostSettings, Direction, Place } from './types'
 import { makePerson, peopleFromTrip, planInput, toStored, toStoredPlace, type Person } from './people'
 import { carpoolIdFromPath, createCarpool, saveKeys, type CarpoolTrip } from './carpool'
 import {
@@ -20,14 +14,11 @@ import { countingProvider, type CountingProvider } from './providers/counting'
 import { resolveTripTimeZone } from './engine/timezone'
 import ClosedSign from './components/ClosedSign'
 import { MockProvider } from './providers/mock'
-import {
-  buildCombined,
-  planDirection,
-  type DirectionInput,
-  type DirectionResult,
-} from './engine/optimizer'
+import { buildCombined, type DirectionResult } from './engine/optimizer'
 import { reconcileReturn } from './engine/returnLeg'
-import { addMinutes, deviceTimeZone, todayStr, zonedDateTime } from './engine/schedule'
+import { deviceTimeZone, todayStr } from './engine/schedule'
+import { runPlan, tripTimes } from './planTrip'
+import { COSTS_STORAGE, loadSettings } from './settings'
 import type { PlanBundle, Selections } from './planBundle'
 import { readTripHash, tripLink } from './engine/shareLink'
 import { readStubHash } from './engine/stubLink'
@@ -48,27 +39,6 @@ const KEY_STORAGE = 'shotgun.gmaps-key'
  *  real multi-second plan never feels artificially held back. */
 const MIN_BUSY_MS = 500
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const COSTS_STORAGE = 'shotgun.costs'
-
-const DEFAULT_SETTINGS: CostSettings = {
-  mpg: 25,
-  gasPricePerGallon: 3.2,
-  taxiBase: 3,
-  taxiPerMile: 2.5,
-  taxiPerMinute: 0.6,
-  pickupBufferMin: 3,
-  driverWeight: 2.5,
-  manualTollsUSD: 0,
-}
-
-function loadSettings(): CostSettings {
-  try {
-    const raw = localStorage.getItem(COSTS_STORAGE)
-    return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS
-  } catch {
-    return DEFAULT_SETTINGS
-  }
-}
 
 function chosen(dirRes: DirectionResult, m: Record<string, string>) {
   return dirRes.friendPlans
@@ -342,20 +312,10 @@ function Planner() {
       }
     }
 
-    const arrive = zonedDateTime(eventDate, arriveBy, tz)
-    if (Number.isNaN(arrive.getTime())) {
-      setError('Pick a date and an arrival time.')
+    const times = tripTimes({ eventDate, arriveBy, roundTrip, returnDate, returnAt }, tz)
+    if (!times.ok) {
+      setError(times.error)
       return
-    }
-    let returnDepart: Date | null = null
-    if (roundTrip) {
-      returnDepart = zonedDateTime(returnDate || eventDate, returnAt, tz)
-      // same-day "heading home at 1 AM" means the morning after the show
-      if (returnDepart <= arrive && !returnDate) returnDepart = addMinutes(returnDepart, 24 * 60)
-      if (returnDepart <= arrive) {
-        setError('The return trip has to leave after you arrive — check the return date.')
-        return
-      }
     }
 
     setError(null)
@@ -394,76 +354,19 @@ function Planner() {
           if (claim) claimedTripRef.current = tripKey
         }
       }
-      await provider.ready()
-      // A venue geocodes to the middle of its footprint, which for a stadium or
-      // an airport can be somewhere no car can stop. Snap it to a real drop-off
-      // point once, and plan both legs against that. Cached per place, so
-      // re-planning the same trip costs nothing.
-      const venue = await provider.arrivalPoint(destination, 'dropoff')
-      const outInput: DirectionInput = {
-        direction: 'outbound',
-        driverFrom: origin,
-        driverTo: venue,
-        arriveBy: arrive,
-        friends: active,
-        settings,
-        roundTrip,
-        ...(driverName ? { driverName } : {}),
-      }
-      const out = await planDirection(provider, outInput, setBusy)
-
-      // The ride home is built for every outbound option, not just the
-      // recommended one, so switching the pick is pure client-side re-gating.
-      const outboundOptions: Record<string, TravelOption[]> = {}
-      for (const fp of out.friendPlans) outboundOptions[fp.friendId] = fp.options
-
-      let retRes: DirectionResult | undefined
-      let retInput: DirectionInput | undefined
-      if (roundTrip && returnDepart) {
-        retInput = {
-          direction: 'return',
-          driverFrom: venue,
-          driverTo: origin,
-          departAt: returnDepart,
-          friends: active,
-          settings,
-          roundTrip,
-          outboundOptions,
-          ...(driverName ? { driverName } : {}),
-        }
-        retRes = await planDirection(provider, retInput, setBusy)
-      }
-
-      const selOut: Record<string, string> = {}
-      out.friendPlans.forEach((fp) => {
-        if (fp.options[0]) selOut[fp.friendId] = fp.options[0].id
-      })
-      const selRet: Record<string, string> = {}
-      retRes?.friendPlans.forEach((fp) => {
-        if (fp.options[0]) selRet[fp.friendId] = fp.options[0].id
-      })
-      if (retRes && retInput) reconcileReturn(out, retRes, selOut, selRet, outInput)
-
-      setBusy('Assembling the master plan…')
-      const outCombined = await buildCombined(
+      const { out, ret: retRes, outInput, retInput, selOut, selRet, outCombined, retCombined } = await runPlan(
         provider,
-        outInput,
-        out.base,
-        chosen(out, selOut),
-        active,
-        out.departApprox,
+        {
+          origin,
+          destination,
+          riders: active,
+          arrive: times.arrive,
+          returnDepart: times.returnDepart,
+          settings,
+          ...(driverName ? { driverName } : {}),
+        },
+        setBusy,
       )
-      const retCombined =
-        retRes && retInput
-          ? await buildCombined(
-              provider,
-              retInput,
-              retRes.base,
-              chosen(retRes, selRet),
-              active,
-              retRes.departApprox,
-            )
-          : undefined
 
       setBundle({ out, ret: retRes, outInput, retInput, friends: active })
       setSel({ out: selOut, ret: selRet })
