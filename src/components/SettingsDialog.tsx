@@ -39,8 +39,8 @@ export default function SettingsDialog({
         <h2>Glovebox</h2>
         {/* section headings are weight, not letter-spaced mono eyebrows */}
         <p className="hint">
-          Keys, costs, and knobs. Everything stays in your browser. Cost & weighting changes
-          apply the next time you plan.
+          {dev ? 'Keys, costs, and knobs.' : 'Costs and knobs.'} Everything stays in your
+          browser. Cost & weighting changes apply the next time you plan.
         </p>
 
         {dev && (
@@ -123,8 +123,8 @@ export default function SettingsDialog({
             </div>
           </div>
           <p className="hint" style={{ marginTop: 6 }}>
-            The tolls field is a fallback — with the Routes API enabled on your key, live toll
-            estimates are used instead.
+            The tolls field is a fallback, used only when Google has no price for a route's
+            tolls.
           </p>
         </div>
 
@@ -166,17 +166,20 @@ export default function SettingsDialog({
           </div>
         </div>
 
-        <div className="dialog-section">
-          <h3>Under the bonnet</h3>
-          <label className="check-row">
-            <input type="checkbox" checked={dev} onChange={(e) => onDev(e.target.checked)} />
-            <span>Developer mode</span>
-          </label>
-          <p className="hint" style={{ marginTop: 8 }}>
-            Shows the API key field and the sign-finish switch. Off by default: a deployed
-            build carries its own key, and there is nothing here a passenger needs.
-          </p>
-        </div>
+        {/* Local dev builds only — see devMode.ts. */}
+        {import.meta.env.DEV && (
+          <div className="dialog-section">
+            <h3>Under the bonnet</h3>
+            <label className="check-row">
+              <input type="checkbox" checked={dev} onChange={(e) => onDev(e.target.checked)} />
+              <span>Developer mode</span>
+            </label>
+            <p className="hint" style={{ marginTop: 8 }}>
+              Shows the API key field, the sign-finish switch and the presets. Local builds
+              only: a deployed build carries its own key.
+            </p>
+          </div>
+        )}
 
         <div className="dialog-actions">
           <button type="button" className="btn-secondary" onClick={onClose}>

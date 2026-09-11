@@ -1,15 +1,15 @@
+import { lazy, Suspense } from 'react'
 import type { Friend, Place } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
-import { DEMO_TRIPS, type DemoTrip } from '../demo'
-
-/** Presets filed under their region, in the order they appear in demo.ts. */
-const DEMO_GROUPS: [DemoTrip['group'], DemoTrip[]][] = [...new Set(DEMO_TRIPS.map((t) => t.group))].map(
-  (g) => [g, DEMO_TRIPS.filter((t) => t.group === g)],
-)
+import type { DemoTrip } from '../demo'
 import { tzAbbrev } from '../engine/schedule'
 import Icon from './Icons'
 import PlaceInput from './PlaceInput'
 import FriendEditor from './FriendEditor'
+
+// The presets carry real addresses from field tests, so they live in a chunk
+// only a dev build ever creates; production drops the import entirely.
+const DemoPresets = import.meta.env.DEV ? lazy(() => import('./DemoPresets')) : null
 
 interface Props {
   dev: boolean
@@ -144,19 +144,10 @@ export default function TripForm(p: Props) {
         {p.busy ? 'PLANNING…' : 'CALL SHOTGUN'}
       </button>
       {p.error && <div className="error-strip">{p.error}</div>}
-      {p.dev && (
-      <div className="form-foot">
-        {DEMO_GROUPS.map(([group, trips]) => (
-          <div className="demo-group" key={group}>
-            <span className="demo-group-name">{group}</span>
-            {trips.map((t) => (
-              <button key={t.label} type="button" className="link-btn" onClick={() => p.onDemo(t)}>
-                {t.label}
-              </button>
-            ))}
-          </div>
-        ))}
-      </div>
+      {DemoPresets && p.dev && (
+        <Suspense fallback={null}>
+          <DemoPresets onDemo={p.onDemo} />
+        </Suspense>
       )}
     </div>
   )

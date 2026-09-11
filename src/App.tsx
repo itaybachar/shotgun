@@ -486,7 +486,7 @@ function Planner() {
           <small>everyone rides smarter</small>
         </h1>
         <div className="masthead-side">
-          {dev && (
+          {import.meta.env.DEV && dev && (
           <div className="skin-switch" role="group" aria-label="Sign finish">
             <button
               type="button"
@@ -551,9 +551,12 @@ function Planner() {
           <span>
             <b>Demo mode.</b> Routes and transit times are rough estimates over a small NYC/NJ
             gazetteer.{' '}
-            <button type="button" onClick={() => setSettingsOpen(true)}>
-              Add a Google Maps key for real routes
-            </button>
+            {/* A deployed build has no key field to send anyone to. */}
+            {import.meta.env.DEV && (
+              <button type="button" onClick={() => setSettingsOpen(true)}>
+                Add a Google Maps key for real routes
+              </button>
+            )}
           </span>
         </div>
       )}
@@ -567,7 +570,7 @@ function Planner() {
             setForceMock(true)
             setError(null)
           }}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={import.meta.env.DEV ? () => setSettingsOpen(true) : undefined}
           onRetry={() => {
             clearExhausted()
             resetGoogleQuotaFlag()

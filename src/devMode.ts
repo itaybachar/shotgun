@@ -3,14 +3,15 @@ const PASTED_KEY = 'shotgun.gmaps-key'
 
 /**
  * Developer mode: shows the controls that only make sense to whoever is
- * building this — the API key field and the sign-finish switch.
+ * building this — the API key field, the sign-finish switch and the presets.
  *
- * Off by default, because a deployed build carries its own key and a friend
- * opening the link should see a trip planner, not a settings panel asking them
- * for Google credentials they don't have. Not a security boundary: the toggle
- * lives in the glovebox and anyone can flip it. It's decluttering.
+ * It exists only in a local dev build. A deployed build carries its own key,
+ * and a friend opening the link should see a trip planner, not a settings
+ * panel asking for Google credentials they don't have. Production compiles
+ * all of it out rather than hiding it behind a switch anyone could flip.
  */
 export function devMode(): boolean {
+  if (!import.meta.env.DEV) return false
   try {
     return localStorage.getItem(KEY) === '1'
   } catch {
@@ -30,10 +31,11 @@ export function setDevMode(on: boolean): void {
 /**
  * The key the app should run on.
  *
- * A key pasted into the glovebox wins, so a developer can spend their own quota
- * instead of the deployment's. Otherwise the build-time key, injected at deploy
- * with `VITE_GMAPS_KEY=… npm run build`. Neither present means demo mode, which
- * is the right answer for a local checkout with nothing configured.
+ * In a dev build, a key pasted into the glovebox wins, so a developer can spend
+ * their own quota instead of the deployment's. Otherwise the build-time key,
+ * injected at deploy with `VITE_GMAPS_KEY=… npm run build`. Neither present
+ * means demo mode, which is the right answer for a local checkout with nothing
+ * configured.
  *
  * Note the deployed key is readable in the bundle — unavoidable for the Maps JS
  * SDK, which is why it has to be HTTP-referrer restricted and capped by daily
@@ -53,6 +55,9 @@ export function usingOwnKey(): boolean {
 }
 
 function pastedKey(): string {
+  // Production has no key field, so a key pasted during an old visit must not
+  // quietly take over — or skip the shared plan budget.
+  if (!import.meta.env.DEV) return ''
   try {
     return localStorage.getItem(PASTED_KEY) ?? ''
   } catch {

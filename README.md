@@ -75,6 +75,10 @@ development, create a separate key restricted to `http://localhost:5173/*`, turn
 in the glovebox and paste it there. A pasted key wins over the baked-in one and never leaves your
 browser.
 
+Developer mode — the key field, the sign-finish switch and the preset trips — exists only in a
+local dev build (`npm run dev`). Production compiles it out, and ignores any key pasted there
+before, so the shared plan budget always applies. Re-run presets locally.
+
 **The server key** is a Worker secret, used for the two Google web services a page must not call
 directly: Time Zone (only for trips into another zone) and Geocoding's destinations lookup (the
 drop-off point at the venue). A referrer restriction can't protect a web-service key, so this one

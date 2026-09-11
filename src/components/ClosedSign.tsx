@@ -8,7 +8,8 @@ interface Props {
   /** The day's budget, or the month's: different waits, different words. */
   scope: ClosedScope
   onDemoMode: () => void
-  onOpenSettings: () => void
+  /** Only where a key can be pasted — a dev build. */
+  onOpenSettings?: () => void
   onRetry: () => void
 }
 
@@ -56,10 +57,12 @@ export default function ClosedSign({ until, scope, onDemoMode, onOpenSettings, o
             KEEP PLANNING WITH ESTIMATES
           </button>
           <div className="closed-alts">
-            <button type="button" className="share-btn" onClick={onOpenSettings}>
-              <Icon name="gear" size={15} />
-              use your own key
-            </button>
+            {import.meta.env.DEV && onOpenSettings && (
+              <button type="button" className="share-btn" onClick={onOpenSettings}>
+                <Icon name="gear" size={15} />
+                use your own key
+              </button>
+            )}
             <button type="button" className="share-btn" onClick={onRetry}>
               <Icon name="nav" size={15} />
               try again

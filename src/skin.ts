@@ -7,6 +7,9 @@ export type Skin = 'plate' | 'neon'
 const KEY = 'shotgun.skin'
 
 export function loadSkin(): Skin {
+  // The finish switch is a developer control; everyone else gets neon,
+  // whatever an old visit stored.
+  if (!import.meta.env.DEV) return 'neon'
   try {
     return localStorage.getItem(KEY) === 'plate' ? 'plate' : 'neon'
   } catch {

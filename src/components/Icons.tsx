@@ -99,9 +99,12 @@ export function IconSprite() {
           <circle cx="12" cy="12" r="8.2" />
           <path d="M12 7.4V12l3.2 2" />
         </symbol>
+        {/* A toothed cog, not a ring of rays: the rays read as a sun, and a sun in a
+            corner reads as a dark-mode switch. Eight teeth, generated from radii
+            9.4 and 7.1 so they stay even. */}
         <symbol id="ic-gear" viewBox="0 0 24 24" {...S}>
-          <circle cx="12" cy="12" r="3.1" />
-          <path d="M12 3.2v2.4M12 18.4v2.4M20.8 12h-2.4M5.6 12H3.2M18.2 5.8l-1.7 1.7M7.5 16.5l-1.7 1.7M18.2 18.2l-1.7-1.7M7.5 7.5L5.8 5.8" />
+          <path d="M10.4 5.08L10.53 2.72A9.4 9.4 0 0 1 13.47 2.72L13.6 5.08A7.1 7.1 0 0 1 15.76 5.98L17.53 4.4A9.4 9.4 0 0 1 19.6 6.47L18.02 8.24A7.1 7.1 0 0 1 18.92 10.4L21.28 10.53A9.4 9.4 0 0 1 21.28 13.47L18.92 13.6A7.1 7.1 0 0 1 18.02 15.76L19.6 17.53A9.4 9.4 0 0 1 17.53 19.6L15.76 18.02A7.1 7.1 0 0 1 13.6 18.92L13.47 21.28A9.4 9.4 0 0 1 10.53 21.28L10.4 18.92A7.1 7.1 0 0 1 8.24 18.02L6.47 19.6A9.4 9.4 0 0 1 4.4 17.53L5.98 15.76A7.1 7.1 0 0 1 5.08 13.6L2.72 13.47A9.4 9.4 0 0 1 2.72 10.53L5.08 10.4A7.1 7.1 0 0 1 5.98 8.24L4.4 6.47A9.4 9.4 0 0 1 6.47 4.4L8.24 5.98A7.1 7.1 0 0 1 10.4 5.08Z" />
+          <circle cx="12" cy="12" r="3" />
         </symbol>
         <symbol id="ic-share" viewBox="0 0 24 24" {...S}>
           <path d="M12 15.5V4.2" />
