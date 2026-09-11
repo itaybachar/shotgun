@@ -13,7 +13,8 @@ import {
   googleQuotaExhausted,
   resetGoogleQuotaFlag,
 } from './providers/google'
-import { clearExhausted, exhaustedUntil, markExhausted } from './quota'
+import { clearExhausted, currentClosure, markExhausted, type Closure } from './quota'
+import { claimPlan } from './api'
 import { countingProvider, type CountingProvider } from './providers/counting'
 import { resolveTripTimeZone } from './engine/timezone'
 import ClosedSign from './components/ClosedSign'
@@ -27,9 +28,10 @@ import {
 import { reconcileReturn } from './engine/returnLeg'
 import { addMinutes, deviceTimeZone, todayStr, zonedDateTime } from './engine/schedule'
 import type { PlanBundle, Selections } from './planBundle'
-import { tripFromHash, tripLink } from './engine/shareLink'
-import { stubFromHash } from './engine/stubLink'
+import { readTripHash, tripLink } from './engine/shareLink'
+import { readStubHash } from './engine/stubLink'
 import StubPage from './components/StubPage'
+import ErrorBoundary from './components/ErrorBoundary'
 import type { DemoTrip } from './demo'
 import TripForm from './components/TripForm'
 import ResultsView from './components/ResultsView'
@@ -37,7 +39,7 @@ import SettingsDialog from './components/SettingsDialog'
 import { makeFriend } from './components/FriendEditor'
 import Icon, { IconSprite } from './components/Icons'
 import { loadSkin, saveSkin, type Skin } from './skin'
-import { devMode, resolveApiKey, setDevMode } from './devMode'
+import { devMode, resolveApiKey, setDevMode, usingOwnKey } from './devMode'
 
 const KEY_STORAGE = 'shotgun.gmaps-key'
 /** However fast a plan actually resolves, the overlay stays up at least this
@@ -78,10 +80,12 @@ function chosen(dirRes: DirectionResult, m: Record<string, string>) {
  * the URL, so there is no provider to build, no key to want and no plan to run.
  * Read before any state or effects so none of that machinery even mounts.
  */
-const SHARED_STUB = stubFromHash()
+const SHARED_STUB = readStubHash()
 
 export default function App() {
-  if (SHARED_STUB) return <StubPage data={SHARED_STUB} />
+  if (SHARED_STUB.kind !== 'none') {
+    return <StubPage data={SHARED_STUB.kind === 'ok' ? SHARED_STUB.data : null} />
+  }
   return <Planner />
 }
 
@@ -90,8 +94,8 @@ function Planner() {
   // their own quota rather than the deployment's.
   const [apiKey] = useState(resolveApiKey)
   const [dev, setDev] = useState(devMode)
-  // Set when the day's Google budget is spent; the user can opt into estimates.
-  const [exhausted, setExhausted] = useState<Date | null>(exhaustedUntil)
+  // Set when the day's or the month's budget is spent; the user can opt into estimates.
+  const [exhausted, setExhausted] = useState<Closure | null>(currentClosure)
   const [forceMock, setForceMock] = useState(false)
 
   // Wrapped in the call counter always — it costs nothing and it is the only
@@ -122,7 +126,11 @@ function Planner() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [combinedBusy, setCombinedBusy] = useState(false)
   const [linkLoaded, setLinkLoaded] = useState(false)
+  const [linkDamaged, setLinkDamaged] = useState(false)
   const [computedAt, setComputedAt] = useState<Date | null>(null)
+  /** The last trip this session drew from the shared budget. A re-plan of the
+   *  same trip is answered from the session cache, so it spends nothing. */
+  const claimedTripRef = useRef<string | null>(null)
   const resultsRef = useRef<HTMLDivElement | null>(null)
   const [skin, setSkinState] = useState<Skin>(loadSkin)
 
@@ -162,8 +170,10 @@ function Planner() {
 
   // A #trip=… hash carries a whole trip setup (see engine/shareLink.ts).
   useEffect(() => {
-    const snap = tripFromHash()
-    if (!snap) return
+    const link = readTripHash()
+    if (link.kind === 'damaged') setLinkDamaged(true)
+    if (link.kind !== 'ok') return
+    const snap = link.trip
     setOrigin(snap.origin)
     setDestination(snap.destination)
     setEventDate(snap.eventDate)
@@ -285,6 +295,28 @@ function Planner() {
     // visible long enough to read as "this worked" rather than a flicker.
     await new Promise(requestAnimationFrame)
     try {
+      // The deployment's key draws on one shared budget; ask for a share before
+      // spending anything. Demo data costs nothing and a pasted key is the
+      // developer's own quota, so neither asks.
+      if (provider.id === 'google' && !usingOwnKey()) {
+        const tripKey = JSON.stringify([
+          origin.location,
+          destination.location,
+          eventDate,
+          arriveBy,
+          roundTrip && [returnDate, returnAt],
+          active.map((f) => [f.place?.location, f.modes]),
+        ])
+        if (tripKey !== claimedTripRef.current) {
+          const claim = await claimPlan()
+          if (claim && !claim.ok) {
+            markExhausted(claim.resetAt, claim.scope)
+            setExhausted(currentClosure())
+            return
+          }
+          if (claim) claimedTripRef.current = tripKey
+        }
+      }
       await provider.ready()
       // A venue geocodes to the middle of its footprint, which for a stadium or
       // an airport can be somewhere no car can stop. Snap it to a real drop-off
@@ -384,7 +416,7 @@ function Planner() {
       // A spent budget is not an error the user can act on — show the sign.
       if (googleQuotaExhausted() && !googleAuthFailed()) {
         markExhausted()
-        setExhausted(exhaustedUntil())
+        setExhausted(currentClosure())
         return
       }
       setError(
@@ -499,6 +531,19 @@ function Planner() {
         </div>
       )}
 
+      {linkDamaged && (
+        <div className="notice" role="status">
+          <Icon name="warn" size={17} />
+          <span>
+            <b>That trip link is incomplete, so nothing was loaded.</b> Part of it got lost on
+            the way here — ask whoever sent it to send it again.{' '}
+            <button type="button" onClick={() => setLinkDamaged(false)}>
+              dismiss
+            </button>
+          </span>
+        </div>
+      )}
+
       {provider.id === 'mock' && (
         <div className="notice">
           <Icon name="warn" size={17} />
@@ -515,7 +560,8 @@ function Planner() {
       {/* keyless visitors are already on estimates — quota can't apply to them */}
       {exhausted && apiKey && !forceMock ? (
         <ClosedSign
-          until={exhausted}
+          until={exhausted.until}
+          scope={exhausted.scope}
           onDemoMode={() => {
             setForceMock(true)
             setError(null)
@@ -558,6 +604,15 @@ function Planner() {
 
       {bundle && combined.out && (
         <div ref={resultsRef}>
+        {/* Keyed on the plan, so planning again gets a fresh attempt at drawing it. */}
+        <ErrorBoundary
+          key={computedAt?.getTime()}
+          fallback={() => (
+            <div className="error-strip" role="alert">
+              Couldn't draw this plan. Your trip is still in the form above — plan it again.
+            </div>
+          )}
+        >
         <ResultsView
           bundle={bundle}
           sel={sel}
@@ -571,6 +626,7 @@ function Planner() {
           tripTz={tripTz}
           computedAt={computedAt}
         />
+        </ErrorBoundary>
         </div>
       )}
         </>

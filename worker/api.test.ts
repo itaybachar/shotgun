@@ -117,6 +117,52 @@ describe('/api/tz', () => {
   })
 })
 
+describe('/api/plan', () => {
+  /** A stand-in for the Durable Object namespace that records what it was asked. */
+  function budgetEnv(vars: Record<string, string>, claim: (limits: unknown) => Promise<unknown>) {
+    const asked: unknown[] = []
+    const namespace = {
+      idFromName: (name: string) => name,
+      get: () => ({
+        claim: (limits: unknown) => {
+          asked.push(limits)
+          return claim(limits)
+        },
+      }),
+    }
+    return { env: { ...vars, PLAN_BUDGET: namespace } as unknown as Env, asked }
+  }
+
+  it('passes the configured caps to the counter and relays its verdict', async () => {
+    const verdict = { ok: false, scope: 'day', resetAt: '2026-09-11T07:00:00.000Z' }
+    const { env: e, asked } = budgetEnv({ PLAN_BUDGET_DAY: '5', PLAN_BUDGET_MONTH: '60' }, async () => verdict)
+    const res = await handle(post('/api/plan', {}), e)
+    expect(await res.json()).toEqual(verdict)
+    expect(asked).toEqual([{ day: 5, month: 60 }])
+  })
+
+  it('falls back to the default caps when the vars are missing or nonsense', async () => {
+    const { env: e, asked } = budgetEnv({ PLAN_BUDGET_DAY: 'lots' }, async () => ({ ok: true }))
+    await handle(post('/api/plan', {}), e)
+    expect(asked).toEqual([{ day: 12, month: 120 }])
+  })
+
+  it('says the budget is unavailable, rather than full, when the counter fails', async () => {
+    const { env: e } = budgetEnv({}, async () => {
+      throw new Error('storage offline')
+    })
+    const res = await handle(post('/api/plan', {}), e)
+    expect(res.status).toBe(503)
+  })
+
+  it('refuses cross-site claims like the other lookups', async () => {
+    const { env: e, asked } = budgetEnv({}, async () => ({ ok: true }))
+    const res = await handle(post('/api/plan', {}, 'cross-site'), e)
+    expect(res.status).toBe(403)
+    expect(asked).toEqual([])
+  })
+})
+
 describe('/api/arrival', () => {
   const arena = { lat: 47.622094, lng: -122.353984, purpose: 'dropoff' }
   const destinations = {

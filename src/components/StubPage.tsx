@@ -9,25 +9,38 @@ import Icon, { IconSprite } from './Icons'
  * network call — which is the whole point: the driver spent the quota once, and
  * handing the result to three people costs nothing. It also means this works on
  * a phone with no signal in a car park, which is exactly when someone reads it.
+ *
+ * `data` is null when the link arrived damaged — a chat app that cut it short
+ * is the usual culprit — and the rider is told so rather than shown a planner
+ * they never asked for.
  */
-export default function StubPage({ data }: { data: RiderStubData }) {
+export default function StubPage({ data }: { data: RiderStubData | null }) {
   return (
     <div className="shell stub-page">
       <IconSprite />
       <header className="masthead">
         <h1 className="wordmark">
           SHOT<span>GUN</span>
-          <small>your ride, {data.riderName.toLowerCase()}</small>
+          <small>{data ? `your ride, ${data.riderName.toLowerCase()}` : 'your ride'}</small>
         </h1>
       </header>
 
-      <RiderStub data={data} />
+      {data ? (
+        <RiderStub data={data} />
+      ) : (
+        <div className="error-strip" role="alert">
+          This ticket link is incomplete — part of it got lost on the way here. Ask whoever sent
+          it to send it again.
+        </div>
+      )}
 
       <div className="stub-page-foot">
-        <p className="hint">
-          Someone planned this trip and sent you your part of it. Nothing here needs a
-          connection — it's all in the link, so you can keep it open on the way.
-        </p>
+        {data && (
+          <p className="hint">
+            Someone planned this trip and sent you your part of it. Nothing here needs a
+            connection — it's all in the link, so you can keep it open on the way.
+          </p>
+        )}
         <a className="share-btn" href={window.location.pathname}>
           <Icon name="car" size={15} />
           plan a trip of your own

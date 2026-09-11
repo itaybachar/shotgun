@@ -1,4 +1,5 @@
 const KEY = 'shotgun.dev'
+const PASTED_KEY = 'shotgun.gmaps-key'
 
 /**
  * Developer mode: shows the controls that only make sense to whoever is
@@ -39,11 +40,22 @@ export function setDevMode(on: boolean): void {
  * quota in the Cloud console rather than kept secret.
  */
 export function resolveApiKey(): string {
-  let stored = ''
+  return pastedKey() || (import.meta.env.VITE_GMAPS_KEY ?? '')
+}
+
+/**
+ * True when this browser runs on a key pasted into the glovebox. That spends
+ * the developer's own quota, not the deployment's, so the app's shared plan
+ * budget doesn't apply to it.
+ */
+export function usingOwnKey(): boolean {
+  return pastedKey() !== ''
+}
+
+function pastedKey(): string {
   try {
-    stored = localStorage.getItem('shotgun.gmaps-key') ?? ''
+    return localStorage.getItem(PASTED_KEY) ?? ''
   } catch {
-    stored = ''
+    return ''
   }
-  return stored || (import.meta.env.VITE_GMAPS_KEY ?? '')
 }

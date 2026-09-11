@@ -9,14 +9,36 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url)
   if (pathname === '/api/health') return json({ ok: true })
 
-  if (pathname === '/api/tz' || pathname === '/api/arrival') {
+  if (pathname === '/api/tz' || pathname === '/api/arrival' || pathname === '/api/plan') {
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
     if (crossSite(request)) return json({ error: 'Forbidden' }, 403)
+    if (pathname === '/api/plan') return planBudget(env)
     const body = await request.json().catch(() => null)
     return pathname === '/api/tz' ? timeZone(body, env) : arrival(body, env)
   }
 
   return json({ error: 'Not found' }, 404)
+}
+
+/** One plan's worth of the shared budget, from the single counter that holds it. */
+async function planBudget(env: Env): Promise<Response> {
+  const limits = {
+    day: limit(env.PLAN_BUDGET_DAY, 12),
+    month: limit(env.PLAN_BUDGET_MONTH, 120),
+  }
+  try {
+    const budget = env.PLAN_BUDGET.get(env.PLAN_BUDGET.idFromName('global'))
+    return json(await budget.claim(limits))
+  } catch (e) {
+    // The page plans anyway; Google's own quotas remain the brake.
+    console.error('[api] plan budget unavailable:', (e as Error).message)
+    return json({ error: 'Budget unavailable' }, 503)
+  }
+}
+
+function limit(raw: unknown, fallback: number): number {
+  const n = Number(raw)
+  return raw !== undefined && raw !== '' && Number.isInteger(n) && n >= 0 ? n : fallback
 }
 
 export function json(body: unknown, status = 200): Response {

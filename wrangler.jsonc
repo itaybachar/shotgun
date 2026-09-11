@@ -12,5 +12,17 @@
   "routes": [{ "pattern": "shotgunride.app", "custom_domain": true }],
   // Kept on as a fallback address; the canonical one is shotgunride.app.
   "workers_dev": true,
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // The app-wide plan budget: one SQLite-backed Durable Object (the only kind
+  // the Free plan allows).
+  "durable_objects": {
+    "bindings": [{ "name": "PLAN_BUDGET", "class_name": "PlanBudget" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PlanBudget"] }],
+  "vars": {
+    // Plans per Pacific day and per calendar month on the deployment's key.
+    // ~133 three-rider round trips fit Google's free tier in a month.
+    "PLAN_BUDGET_DAY": "12",
+    "PLAN_BUDGET_MONTH": "120"
+  }
 }

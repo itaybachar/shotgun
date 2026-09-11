@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RiderStubData } from '../components/RiderStub'
-import { packJson } from './shareLink'
+import { packJson, unpackJson } from './shareLink'
 import { decodeStub, encodeStub } from './stubLink'
 
 const stub: RiderStubData = {
@@ -29,6 +29,18 @@ describe('stub links', () => {
     for (let n = 0; n < raw.length; n++) {
       expect(decodeStub(raw.slice(0, n)), `cut at ${n} of ${raw.length}`).toBeNull()
     }
+  })
+
+  it('stamps new links with the version they were written in', () => {
+    expect(unpackJson<{ v: number }>(encodeStub(stub)).v).toBe(1)
+  })
+
+  it('still reads tickets sent before links carried a version', () => {
+    expect(decodeStub(packJson(stub))).toEqual(stub)
+  })
+
+  it('refuses a version it was never taught', () => {
+    expect(decodeStub(packJson({ v: 2, ...stub }))).toBeNull()
   })
 
   it('rejects a payload that decodes but is not a ticket', () => {

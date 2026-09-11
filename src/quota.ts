@@ -1,12 +1,20 @@
 import { zonedDateTime } from './engine/schedule'
 
 /**
- * Google gives no client-side way to read remaining quota, so we latch the
- * state when a call actually fails with a quota error. Latching also stops the
- * app re-attempting (and re-failing) on every interaction.
+ * The "closed" latch, set two ways: when a Google call actually fails with a
+ * quota error (Google gives no client-side way to read remaining quota), and
+ * when the app's own plan budget says the day or the month is spent. Latching
+ * also stops the app re-attempting, and re-failing, on every interaction.
  */
 
 const KEY = 'shotgun.exhausted'
+
+export type ClosedScope = 'day' | 'month'
+
+export interface Closure {
+  until: Date
+  scope: ClosedScope
+}
 
 /** Google Cloud daily quotas roll over at midnight US Pacific, not local midnight. */
 export function nextQuotaReset(from: Date = new Date()): Date {
@@ -36,25 +44,29 @@ export function nextQuotaReset(from: Date = new Date()): Date {
   return reset
 }
 
-export function markExhausted(): void {
+export function markExhausted(until: Date = nextQuotaReset(), scope: ClosedScope = 'day'): void {
   try {
-    localStorage.setItem(KEY, String(nextQuotaReset().getTime()))
+    localStorage.setItem(KEY, JSON.stringify({ until: until.getTime(), scope }))
   } catch {
     // private mode — the latch just won't survive a reload
   }
 }
 
-/** The reset instant while exhausted, or null. Self-clears once it passes. */
-export function exhaustedUntil(): Date | null {
+/** While closed: when it reopens and why. Self-clears once that moment passes. */
+export function currentClosure(): Closure | null {
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) return null
-    const until = Number(raw)
+    // Builds before the monthly budget stored the bare reset time.
+    const stored = raw.startsWith('{')
+      ? (JSON.parse(raw) as { until?: unknown; scope?: unknown })
+      : { until: Number(raw) }
+    const until = Number(stored.until)
     if (!Number.isFinite(until) || until <= Date.now()) {
       localStorage.removeItem(KEY)
       return null
     }
-    return new Date(until)
+    return { until: new Date(until), scope: stored.scope === 'month' ? 'month' : 'day' }
   } catch {
     return null
   }

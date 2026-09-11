@@ -49,9 +49,17 @@ export function decodeTrip(raw: string): TripSnapshot | null {
   }
 }
 
-export function tripFromHash(): TripSnapshot | null {
-  const m = /[#&]trip=([A-Za-z0-9_-]+)/.exec(window.location.hash)
-  return m ? decodeTrip(m[1]) : null
+export type TripHash =
+  | { kind: 'none' }
+  | { kind: 'ok'; trip: TripSnapshot }
+  | { kind: 'damaged' }
+
+/** What the URL's #trip= holds, keeping "no trip" apart from "a trip link that didn't survive". */
+export function readTripHash(): TripHash {
+  const m = /[#&]trip=([A-Za-z0-9_-]*)/.exec(window.location.hash)
+  if (!m) return { kind: 'none' }
+  const trip = decodeTrip(m[1])
+  return trip ? { kind: 'ok', trip } : { kind: 'damaged' }
 }
 
 export function tripLink(s: TripSnapshot): string {

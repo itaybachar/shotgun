@@ -37,6 +37,23 @@ export async function fetchArrivalPoint(
   return isPoint(location) ? location : null
 }
 
+export type PlanClaim = { ok: true } | { ok: false; scope: 'day' | 'month'; resetAt: Date }
+
+/**
+ * One plan's worth of the shared budget, asked for before any Google call.
+ * null means the budget couldn't be reached, and the caller plans anyway:
+ * Google's own quotas remain the hard brake.
+ */
+export async function claimPlan(): Promise<PlanClaim | null> {
+  const res = await post<{ ok?: unknown; scope?: unknown; resetAt?: unknown }>('/api/plan', {})
+  if (res?.ok === true) return { ok: true }
+  const resetAt = typeof res?.resetAt === 'string' ? new Date(res.resetAt) : null
+  if (res?.ok === false && (res.scope === 'day' || res.scope === 'month') && resetAt && !Number.isNaN(resetAt.getTime())) {
+    return { ok: false, scope: res.scope, resetAt }
+  }
+  return null
+}
+
 /** The IANA zone at a point; null when the lookup is unavailable. */
 export async function fetchTimeZone(p: LatLng, when: Date): Promise<string | null> {
   const res = await post<{ timeZoneId?: unknown }>('/api/tz', {

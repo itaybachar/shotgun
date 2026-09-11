@@ -1663,6 +1663,11 @@ input[type='range'] {
   color: var(--faint);
 }
 
+/* an error message can be one long unbreakable token */
+.crash-detail {
+  overflow-wrap: anywhere;
+}
+
 /* in NEON the tube goes dark — the design's own vocabulary */
 :root[data-skin='neon'] .closed .closed-lead {
   color: var(--faint);
