@@ -4,10 +4,12 @@
   "main": "./worker/index.ts",
   "compatibility_date": "2026-09-10",
   "assets": {
-    // Anything that isn't a file is the app. The Worker only ever sees /api;
-    // every other request is answered from static assets without invoking it.
+    // Anything that isn't a file is the app. The Worker only ever sees /api,
+    // and /carpool pages, whose link previews it writes; every other request
+    // is answered from static assets without invoking it.
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/carpool/*"]
   },
   "routes": [{ "pattern": "shotgunride.app", "custom_domain": true }],
   // Kept on as a fallback address; the canonical one is shotgunride.app.

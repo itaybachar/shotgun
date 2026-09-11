@@ -1,14 +1,16 @@
 import { navigationPoint, timeZoneId, type ArrivalPurpose, type LatLng } from './google'
 import { crossSite, json } from './http'
 import { carpoolRoute } from './carpool/routes'
+import { carpoolPage } from './carpool/preview'
 
 /**
- * The Worker's whole surface. It only ever sees /api/* — everything else is
- * served straight from static assets (run_worker_first in wrangler.jsonc), so
- * the app itself costs no Worker invocations at all.
+ * The Worker's whole surface. It only ever sees /api/* and /carpool/* —
+ * everything else is served straight from static assets (run_worker_first in
+ * wrangler.jsonc), so the app itself costs no Worker invocations at all.
  */
 export async function handle(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url)
+  if (pathname.startsWith('/carpool/')) return carpoolPage(request, env)
   if (pathname === '/api/health') return json({ ok: true })
   if (pathname === '/api/carpools' || pathname.startsWith('/api/carpools/')) {
     return carpoolRoute(request, env, pathname)
