@@ -1,7 +1,17 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { StoredPerson, StoredPlace } from '../src/people'
 import { carpoolOps } from './carpool/ops'
-import { view, type CarpoolPlan, type CarpoolState, type CarpoolTrip, type CarpoolView, type Result } from './carpool/model'
+import {
+  view,
+  type Caps,
+  type CarpoolPlan,
+  type CarpoolState,
+  type CarpoolTrip,
+  type CarpoolView,
+  type ClaimKind,
+  type Result,
+  type Usage,
+} from './carpool/model'
 import { applyRefresh, dueForRefresh, expiresAt, nextAlarmOf } from './carpool/expiry'
 import { placeLocation } from './google'
 
@@ -23,6 +33,8 @@ export class Carpool extends DurableObject<Env> {
   private ops = carpoolOps({
     get: () => this.ctx.storage.get<CarpoolState>('state'),
     put: (state) => this.ctx.storage.put('state', state),
+    getUsage: () => this.ctx.storage.get<Usage>('usage'),
+    putUsage: (usage) => this.ctx.storage.put('usage', usage),
   })
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -138,5 +150,9 @@ export class Carpool extends DurableObject<Env> {
 
   async savePlan(plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>, tokenHash: string | null) {
     return this.changed(await this.ops.savePlan(plan, tokenHash))
+  }
+
+  claim(kind: ClaimKind, tokenHash: string | null, day: string, caps: Caps) {
+    return this.ops.claim(kind, tokenHash, day, caps)
   }
 }

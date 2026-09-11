@@ -1,21 +1,27 @@
 import type { StoredPerson } from '../../src/people'
 import {
+  claimUsage,
   join,
   removePerson,
   savePlan,
   updatePerson,
   updateTrip,
   view,
+  type Caps,
   type CarpoolPlan,
   type CarpoolState,
   type CarpoolTrip,
   type CarpoolView,
+  type ClaimKind,
   type Result,
+  type Usage,
 } from './model'
 
 export interface StateStore {
   get(): Promise<CarpoolState | undefined>
   put(state: CarpoolState): Promise<void>
+  getUsage(): Promise<Usage | undefined>
+  putUsage(usage: Usage): Promise<void>
 }
 
 /**
@@ -54,6 +60,14 @@ export function carpoolOps(store: StateStore) {
       apply((s) => updateTrip(s, trip, driverId, tokenHash)),
     savePlan: (plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>, tokenHash: string | null) =>
       apply((s) => savePlan(s, plan, tokenHash, Date.now())),
+    async claim(kind: ClaimKind, tokenHash: string | null, day: string, caps: Caps): Promise<Result<null>> {
+      const s = await store.get()
+      if (!s) return { ok: false, status: 404, error: 'No such carpool.' }
+      const r = claimUsage(s, await store.getUsage(), kind, tokenHash, day, caps)
+      if (!r.ok) return r
+      await store.putUsage(r.value)
+      return { ok: true, value: null }
+    },
   }
 }
 

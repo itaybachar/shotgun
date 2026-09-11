@@ -1,5 +1,6 @@
 import { navigationPoint, timeZoneId, type ArrivalPurpose, type LatLng } from './google'
 import { crossSite, json } from './http'
+import { claimFromBudget } from './claim'
 import { carpoolRoute } from './carpool/routes'
 import { carpoolPage } from './carpool/preview'
 
@@ -27,25 +28,14 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   return json({ error: 'Not found' }, 404)
 }
 
-/** One plan's worth of the shared budget, from the single counter that holds it. */
 async function planBudget(env: Env): Promise<Response> {
-  const limits = {
-    day: limit(env.PLAN_BUDGET_DAY, 12),
-    month: limit(env.PLAN_BUDGET_MONTH, 120),
-  }
   try {
-    const budget = env.PLAN_BUDGET.get(env.PLAN_BUDGET.idFromName('global'))
-    return json(await budget.claim(limits))
+    return json(await claimFromBudget(env))
   } catch (e) {
     // The page plans anyway; Google's own quotas remain the brake.
     console.error('[api] plan budget unavailable:', (e as Error).message)
     return json({ error: 'Budget unavailable' }, 503)
   }
-}
-
-function limit(raw: unknown, fallback: number): number {
-  const n = Number(raw)
-  return raw !== undefined && raw !== '' && Number.isInteger(n) && n >= 0 ? n : fallback
 }
 
 const PURPOSES: readonly ArrivalPurpose[] = ['pickup', 'dropoff', 'parking']

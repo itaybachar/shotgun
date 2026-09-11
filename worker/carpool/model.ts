@@ -245,6 +245,54 @@ export function readPlan(x: unknown, now: number): Omit<CarpoolPlan, 'basedOn' |
   return plan
 }
 
+// ------------------------------------------------------------ daily caps
+
+/** What a carpool has spent today, kept apart from its state so it never bumps a version. */
+export interface Usage {
+  day: string
+  plans: number
+  rebuilds: number
+}
+
+export interface Caps {
+  plans: number
+  rebuilds: number
+}
+
+export type ClaimKind = 'plan' | 'rebuild'
+
+/**
+ * One plan or one rebuild of this carpool's times, if today's cap allows. A
+ * plan is the organizer's alone; working out your own times takes being in
+ * the carpool. The caps keep one carpool — a leaked link, a stuck page — from
+ * eating the whole app's Google budget.
+ */
+export function claimUsage(
+  s: CarpoolState,
+  usage: Usage | undefined,
+  kind: ClaimKind,
+  tokenHash: string | null,
+  day: string,
+  caps: Caps,
+): Result<Usage> {
+  const admin = !!tokenHash && tokenHash === s.adminHash
+  const member = admin || (!!tokenHash && s.members.some((m) => m.tokenHash === tokenHash))
+  if (kind === 'plan' ? !admin : !member) {
+    return fail(403, kind === 'plan' ? 'Only whoever started the carpool can plan it.' : 'Join the carpool to see your own times.')
+  }
+  const today = usage?.day === day ? usage : { day, plans: 0, rebuilds: 0 }
+  const field = kind === 'plan' ? 'plans' : 'rebuilds'
+  if (today[field] >= caps[field]) {
+    return fail(
+      429,
+      kind === 'plan'
+        ? `This carpool has been planned ${caps.plans} times today — that's the most it can be. Try again tomorrow.`
+        : "This carpool's times have been worked out a lot today. Try again tomorrow.",
+    )
+  }
+  return { ok: true, value: { ...today, [field]: today[field] + 1 } }
+}
+
 // ---------------------------------------------------------- ids and tokens
 
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'

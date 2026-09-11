@@ -1,17 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import { handle } from '../api'
-import type { CarpoolState } from './model'
+import type { CarpoolState, Usage } from './model'
 import { carpoolOps } from './ops'
 
 /** The real carpool operations over a Map, standing in for the Durable Objects. */
-function carpoolEnv(flag = 'on') {
+function carpoolEnv(flag = 'on', vars: Record<string, string> = {}) {
   const stores = new Map<string, CarpoolState>()
+  const usage = new Map<string, Usage>()
   const CARPOOL = {
     idFromName: (name: string) => name,
     get: (id: string) =>
-      carpoolOps({ get: async () => stores.get(id), put: async (s) => void stores.set(id, s) }),
+      carpoolOps({
+        get: async () => stores.get(id),
+        put: async (s) => void stores.set(id, s),
+        getUsage: async () => usage.get(id),
+        putUsage: async (u) => void usage.set(id, u),
+      }),
   }
-  return { env: { CARPOOLS: flag, CARPOOL } as unknown as Env, stores }
+  const budgetClaims: unknown[] = []
+  const PLAN_BUDGET = {
+    idFromName: (name: string) => name,
+    get: () => ({ claim: async (limits: unknown) => (budgetClaims.push(limits), { ok: true }) }),
+  }
+  return { env: { CARPOOLS: flag, CARPOOL, PLAN_BUDGET, ...vars } as unknown as Env, stores, budgetClaims }
 }
 
 function req(method: string, path: string, body?: unknown, token?: string, site: string | null = 'same-origin') {
@@ -136,6 +147,28 @@ describe('carpool routes', () => {
     await handle(req('POST', people, card('Noam')), env)
     const now = await (await handle(req('GET', `/api/carpools/${body.id}`), env)).json()
     expect(now).toMatchObject({ stale: true, staleBecause: 'Noam joined' })
+  })
+
+  it("cap a carpool's plans and rebuilds per day, and draw its plans from the shared budget", async () => {
+    const { env, budgetClaims } = carpoolEnv('on', { CARPOOL_PLANS_DAY: '2', CARPOOL_REBUILDS_DAY: '1' })
+    const { body } = await start(env)
+    const priya = (await (await handle(req('POST', `/api/carpools/${body.id}/people`, card('Priya')), env)).json()) as {
+      editToken: string
+    }
+    const claim = (kind: string, token?: string) =>
+      handle(req('POST', `/api/carpools/${body.id}/claim`, { kind }, token), env)
+
+    // Planning is the organizer's; working out your own times takes being in it.
+    expect((await claim('plan', priya.editToken)).status).toBe(403)
+    expect((await claim('rebuild')).status).toBe(403)
+
+    expect(await (await claim('plan', body.adminToken)).json()).toEqual({ ok: true })
+    expect((await claim('plan', body.adminToken)).status).toBe(200)
+    expect((await claim('plan', body.adminToken)).status).toBe(429)
+    expect(budgetClaims).toHaveLength(2)
+
+    expect((await claim('rebuild', priya.editToken)).status).toBe(200)
+    expect((await claim('rebuild', body.adminToken)).status).toBe(429)
   })
 
   it('open a live feed only as a WebSocket, and only for our own pages', async () => {

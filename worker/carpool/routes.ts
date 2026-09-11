@@ -2,6 +2,8 @@ import type { StoredPerson } from '../../src/people'
 import { crossSite, json } from '../http'
 import type { CarpoolOps } from './ops'
 import { expiresAt } from './expiry'
+import { claimFromBudget, limit } from '../claim'
+import { pacificKeys } from '../budget'
 import {
   CARPOOL_ID,
   MAX_PEOPLE,
@@ -27,6 +29,7 @@ const BODY_MAX = 16_384
  *   POST   /api/carpools                     start one → id + admin token
  *   GET    /api/carpools/:id                 read it (anyone with the link)
  *   PUT    /api/carpools/:id                 trip details and driver (admin)
+ *   POST   /api/carpools/:id/claim           a plan (admin) or a rebuild (member), within today's caps
  *   PUT    /api/carpools/:id/plan            the plan, as decisions (admin)
  *   POST   /api/carpools/:id/people          join → person id + edit token
  *   PUT    /api/carpools/:id/people/:pid     edit a card (its owner, or admin)
@@ -52,6 +55,18 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
       }
       if (method === 'PUT') return await changeTrip(request, carpool)
       return notAllowed()
+    }
+    if (sub === 'claim') {
+      if (pid) return notFound()
+      if (method !== 'POST') return notAllowed()
+      const b = (await body(request)) as Record<string, unknown> | undefined
+      const kind = b?.kind
+      if (kind !== 'plan' && kind !== 'rebuild') return badRequest()
+      const caps = { plans: limit(env.CARPOOL_PLANS_DAY, 5), rebuilds: limit(env.CARPOOL_REBUILDS_DAY, 40) }
+      const r = await carpool.claim(kind, await bearer(request), pacificKeys(new Date()).day, caps)
+      if (!r.ok) return reply(r)
+      // A carpool's plan is a plan: it draws on the app's shared budget too.
+      return kind === 'plan' ? json(await claimFromBudget(env)) : json({ ok: true })
     }
     if (sub === 'plan') {
       if (pid) return notFound()

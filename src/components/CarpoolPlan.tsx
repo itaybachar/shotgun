@@ -3,14 +3,15 @@ import type { RoutingProvider } from '../providers/RoutingProvider'
 import type { CombinedPlan, Friend, Place, TravelOption } from '../types'
 import { fromStored, fromStoredPlace, planInput, toStoredPlace, type Person } from '../people'
 import {
+  claimCarpool,
   placeKey,
   savePlan,
+  tokenFor,
   type CarpoolKeys,
   type CarpoolView,
   type NewPlan,
   type StoredDecision,
 } from '../carpool'
-import { claimPlan } from '../api'
 import { usingOwnKey } from '../devMode'
 import { loadSettings } from '../settings'
 import { picked, runPlan, tripTimes } from '../planTrip'
@@ -113,6 +114,16 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
     const reader = keys.me
     let cancelled = false
     ;(async () => {
+      // Working out your times spends the deployment's Google budget, so it
+      // takes a share of the carpool's daily cap first.
+      if (provider.id === 'google' && !usingOwnKey()) {
+        const token = tokenFor(keys, reader)
+        const claim = token ? await claimCarpool(id, 'rebuild', token) : null
+        if (!claim?.ok) {
+          if (!cancelled) setError(claim?.error ?? "Couldn't work out your times.")
+          return
+        }
+      }
       // Names go into the times (and the ticket), so wait for them. The page
       // has usually asked already, and the provider answers repeats itself.
       const people = await Promise.all(
@@ -207,12 +218,21 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
         setError(times.error)
         return
       }
-      // The same shared budget as the planner: a carpool's plan is a plan.
+      // Within this carpool's daily cap, and from the same shared budget as the
+      // planner: a carpool's plan is a plan. Demo data and a developer's own
+      // key spend nothing of the deployment's.
       if (provider.id === 'google' && !usingOwnKey()) {
-        const claim = await claimPlan()
-        if (claim && !claim.ok) {
+        const claim = await claimCarpool(id, 'plan', keys.admin)
+        if (!claim.ok) {
+          setError(claim.error)
+          return
+        }
+        if (!claim.value.ok) {
+          const back = claim.value.resetAt ? new Date(claim.value.resetAt) : null
           setError(
-            `Today's plans are used up — they're back ${claim.resetAt.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.`,
+            `Today's plans are used up across Shotgun${
+              back ? ` — they're back ${back.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''
+            }.`,
           )
           return
         }

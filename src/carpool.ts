@@ -92,6 +92,14 @@ export const saveTrip = (id: string, trip: CarpoolTrip, driverId: string | undef
 export const savePlan = (id: string, plan: NewPlan, token: string) =>
   call<CarpoolView>('PUT', `/api/carpools/${id}/plan`, { plan }, token)
 
+/**
+ * One plan (the organizer's) or one working-out of your own times, within the
+ * carpool's daily caps. A plan also draws on the app's shared budget, which
+ * may say it's spent until `resetAt`.
+ */
+export const claimCarpool = (id: string, kind: 'plan' | 'rebuild', token: string) =>
+  call<{ ok: boolean; scope?: 'day' | 'month'; resetAt?: string }>('POST', `/api/carpools/${id}/claim`, { kind }, token)
+
 /** One key per stored place, for the labels looked up for it this session. */
 export const placeKey = (p: { placeId?: string; lat: number; lng: number }) => p.placeId ?? `${p.lat},${p.lng}`
 
