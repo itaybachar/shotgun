@@ -3,10 +3,10 @@ import type {
   CombinedPlan,
   CostSettings,
   Direction,
-  Friend,
   Place,
   TravelOption,
 } from './types'
+import { makePerson, peopleFromTrip, planInput, type Person } from './people'
 import {
   GoogleProvider,
   googleAuthFailed,
@@ -37,7 +37,6 @@ import type { DemoTrip } from './demo'
 import TripForm from './components/TripForm'
 import ResultsView from './components/ResultsView'
 import SettingsDialog from './components/SettingsDialog'
-import { makeFriend } from './components/FriendEditor'
 import Icon, { IconSprite } from './components/Icons'
 import { loadSkin, saveSkin, type Skin } from './skin'
 import { devMode, resolveApiKey, setDevMode, usingOwnKey } from './devMode'
@@ -108,7 +107,10 @@ function Planner() {
   )
 
   const [settings, setSettingsState] = useState<CostSettings>(loadSettings)
-  const [origin, setOrigin] = useState<Place | null>(null)
+  // Everyone coming, you first. Who drives is a choice, not "whoever filled in
+  // the first box" — see people.ts.
+  const [people, setPeopleState] = useState<Person[]>(() => [makePerson(''), makePerson('Friend 1')])
+  const [driverId, setDriverId] = useState(() => people[0].id)
   const [destination, setDestination] = useState<Place | null>(null)
   const [eventDate, setEventDate] = useState(todayStr())
   const [arriveBy, setArriveBy] = useState('19:00')
@@ -116,7 +118,14 @@ function Planner() {
   /** Empty string = same day as the event. */
   const [returnDate, setReturnDate] = useState('')
   const [returnAt, setReturnAt] = useState('23:00')
-  const [friends, setFriends] = useState<Friend[]>(() => [makeFriend('Friend 1')])
+
+  /** People changed: keep the driver if they still can, else hand the wheel to whoever can. */
+  function setPeople(next: Person[]) {
+    setPeopleState(next)
+    setDriverId((id) =>
+      next.some((p) => p.id === id && p.canDrive) ? id : (next.find((p) => p.canDrive) ?? next[0]).id,
+    )
+  }
 
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -175,29 +184,29 @@ function Planner() {
     if (link.kind === 'damaged') setLinkDamaged(true)
     if (link.kind !== 'ok') return
     const snap = link.trip
-    setOrigin(snap.origin)
+    setPeopleState(snap.people)
+    setDriverId(snap.driverId)
     setDestination(snap.destination)
     setEventDate(snap.eventDate)
     setArriveBy(snap.arriveBy)
     setRoundTrip(snap.roundTrip)
     setReturnDate(snap.returnDate)
     setReturnAt(snap.returnAt)
-    if (snap.friends.length) setFriends(snap.friends)
     setLinkLoaded(true)
   }, [])
 
   function buildTripLink(): string {
-    if (!origin || !destination) return ''
+    if (!destination) return ''
     return tripLink({
-      v: 1,
-      origin,
+      v: 2,
+      people,
+      driverId,
       destination,
       eventDate,
       arriveBy,
       roundTrip,
       returnDate,
       returnAt,
-      friends,
     })
   }
 
@@ -221,7 +230,9 @@ function Planner() {
   }
 
   function loadDemo(trip: DemoTrip) {
-    setOrigin(trip.origin)
+    const cast = peopleFromTrip(trip.origin, trip.friends)
+    setPeopleState(cast.people)
+    setDriverId(cast.driverId)
     setDestination(trip.destination)
     setEventDate(trip.eventDate ?? todayStr())
     setArriveBy(trip.arriveBy)
@@ -231,27 +242,39 @@ function Planner() {
     // Scenario overrides are applied for the run but never written to storage —
     // clicking a preset shouldn't quietly rewrite the user's own settings.
     setSettingsState(trip.settings ? { ...loadSettings(), ...trip.settings } : loadSettings())
-    setFriends(
-      trip.friends.map((f) => ({
-        ...makeFriend(f.name),
-        place: f.place,
-        modes: { ...f.modes },
-        loadMin: f.loadMin,
-      })),
-    )
     setError(null)
   }
 
   async function plan() {
-    if (!origin || !destination) {
-      setError('Set both your starting point and the destination.')
+    if (!destination) {
+      setError("Pick where everyone's headed.")
+      return
+    }
+    const driver = people.find((p) => p.id === driverId && p.canDrive)
+    if (!driver) {
+      setError("Pick who's driving — tick “can drive” on whoever has a car.")
+      return
+    }
+    const you = driver.id === people[0].id
+    // Riding rather than driving, you're written about like any rider — and
+    // "You cabs over to Sloop Tavern" is what a rider called "You" gets.
+    const myName = people[0].name.trim()
+    if (!you && people[0].start && (!myName || /^(you|me)$/i.test(myName))) {
+      setError(`Add your name — you're riding with ${driver.name || 'the driver'}, so the plan needs something to call you.`)
+      return
+    }
+    const { origin, friends } = planInput(people, driver.id)
+    if (!origin) {
+      setError(you ? "Add where you're leaving from." : `Add where ${driver.name || 'the driver'} is leaving from.`)
       return
     }
     const active = friends.filter((f) => f.place)
     if (!active.length) {
-      setError('Add at least one friend with a starting point.')
+      setError('Add at least one more person with a starting point.')
       return
     }
+    // The plan talks to the driver as "you" only when that's who is reading it.
+    const driverName = you ? undefined : driver.name.trim() || 'Your driver'
     // Resolve the destination's zone before building any Date — entered times
     // are destination wall-clock, not device-local.
     let tz = tripTz
@@ -332,6 +355,7 @@ function Planner() {
         friends: active,
         settings,
         roundTrip,
+        ...(driverName ? { driverName } : {}),
       }
       const out = await planDirection(provider, outInput, setBusy)
 
@@ -352,6 +376,7 @@ function Planner() {
           settings,
           roundTrip,
           outboundOptions,
+          ...(driverName ? { driverName } : {}),
         }
         retRes = await planDirection(provider, retInput, setBusy)
       }
@@ -582,8 +607,6 @@ function Planner() {
       <TripForm
         dev={dev}
         provider={provider}
-        origin={origin}
-        setOrigin={setOrigin}
         destination={destination}
         setDestination={setDestination}
         eventDate={eventDate}
@@ -596,8 +619,10 @@ function Planner() {
         setReturnDate={setReturnDate}
         returnAt={returnAt}
         setReturnAt={setReturnAt}
-        friends={friends}
-        setFriends={setFriends}
+        people={people}
+        setPeople={setPeople}
+        driverId={driverId}
+        setDriverId={setDriverId}
         tripTz={tripTz}
         deviceTz={deviceTimeZone()}
         busy={busy != null}

@@ -1,11 +1,12 @@
 import { lazy, Suspense } from 'react'
-import type { Friend, Place } from '../types'
+import type { Place } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
 import type { DemoTrip } from '../demo'
+import type { Person } from '../people'
 import { tzAbbrev } from '../engine/schedule'
 import Icon from './Icons'
 import PlaceInput from './PlaceInput'
-import FriendEditor from './FriendEditor'
+import PeopleEditor from './PeopleEditor'
 
 // The presets carry real addresses from field tests, so they live in a chunk
 // only a dev build ever creates; production drops the import entirely.
@@ -14,8 +15,6 @@ const DemoPresets = import.meta.env.DEV ? lazy(() => import('./DemoPresets')) : 
 interface Props {
   dev: boolean
   provider: RoutingProvider
-  origin: Place | null
-  setOrigin: (p: Place | null) => void
   destination: Place | null
   setDestination: (p: Place | null) => void
   eventDate: string
@@ -29,8 +28,10 @@ interface Props {
   setReturnDate: (v: string) => void
   returnAt: string
   setReturnAt: (v: string) => void
-  friends: Friend[]
-  setFriends: (f: Friend[]) => void
+  people: Person[]
+  setPeople: (people: Person[]) => void
+  driverId: string
+  setDriverId: (id: string) => void
   /** Destination timezone once resolved; null = falling back to the device zone. */
   tripTz: string | null
   deviceTz: string
@@ -45,25 +46,16 @@ export default function TripForm(p: Props) {
     <div>
       <section className="section">
         <div className="section-head">
-          <h2>The run</h2>
-          <span className="hint">where you start, where everyone's headed</span>
+          <h2>Where &amp; when</h2>
+          <span className="hint">where everyone's headed, and when to be there</span>
         </div>
-        <div className="grid-2">
-          <PlaceInput
-            label="You start from"
-            placeholder="Your driveway…"
-            value={p.origin}
-            onChange={p.setOrigin}
-            provider={p.provider}
-          />
-          <PlaceInput
-            label="Everyone's headed to"
-            placeholder="The trailhead, the game, the airport…"
-            value={p.destination}
-            onChange={p.setDestination}
-            provider={p.provider}
-          />
-        </div>
+        <PlaceInput
+          label="Everyone's headed to"
+          placeholder="The trailhead, the game, the airport…"
+          value={p.destination}
+          onChange={p.setDestination}
+          provider={p.provider}
+        />
         <div className="grid-3" style={{ marginTop: 16 }}>
           <div className="field">
             <label>Date</label>
@@ -134,10 +126,16 @@ export default function TripForm(p: Props) {
 
       <section className="section">
         <div className="section-head">
-          <h2>The crew</h2>
-          <span className="hint">up to three riders</span>
+          <h2>Who's coming</h2>
+          <span className="hint">you, and up to three more</span>
         </div>
-        <FriendEditor friends={p.friends} onChange={p.setFriends} provider={p.provider} />
+        <PeopleEditor
+          people={p.people}
+          driverId={p.driverId}
+          onChange={p.setPeople}
+          onDriver={p.setDriverId}
+          provider={p.provider}
+        />
       </section>
 
       <button type="button" className="btn-primary" disabled={p.busy} onClick={p.onSubmit}>

@@ -1,6 +1,21 @@
 import type { Friend, Place } from '../types'
+import { peopleFromTrip, type Person } from '../people'
 
+/** A trip's inputs: everyone coming, who drives, where and when. */
 export interface TripSnapshot {
+  v: 2
+  people: Person[]
+  driverId: string
+  destination: Place
+  eventDate: string
+  arriveBy: string
+  roundTrip: boolean
+  returnDate: string
+  returnAt: string
+}
+
+/** Links made before people existed: a start point that meant "you drive", plus friends. */
+interface TripSnapshotV1 {
   v: 1
   origin: Place
   destination: Place
@@ -31,19 +46,33 @@ export function encodeTrip(s: TripSnapshot): string {
   return packJson(s)
 }
 
+const isPerson = (p: unknown): p is Person => {
+  const q = p as Person
+  return (
+    typeof q?.id === 'string' &&
+    typeof q.name === 'string' &&
+    typeof q.canDrive === 'boolean' &&
+    typeof q.seats === 'number' &&
+    typeof q.modes?.transit === 'boolean' &&
+    typeof q.modes?.taxi === 'boolean' &&
+    (q.start === null || !!q.start?.location)
+  )
+}
+
+/** Old links still open: links already sitting in group chats can't be re-sent. */
 export function decodeTrip(raw: string): TripSnapshot | null {
   try {
-    const s = unpackJson<TripSnapshot>(raw)
-    if (
-      s?.v !== 1 ||
-      !s.origin?.location ||
-      !s.destination?.location ||
-      typeof s.eventDate !== 'string' ||
-      !Array.isArray(s.friends)
-    ) {
+    const s = unpackJson<TripSnapshot | TripSnapshotV1>(raw)
+    if (!s?.destination?.location || typeof s.eventDate !== 'string') return null
+    if (s.v === 1) {
+      if (!s.origin?.location || !Array.isArray(s.friends)) return null
+      const { origin, friends, ...rest } = s
+      return { ...rest, v: 2, ...peopleFromTrip(origin, friends) }
+    }
+    if (s.v !== 2 || !Array.isArray(s.people) || !s.people.length || !s.people.every(isPerson)) {
       return null
     }
-    return s
+    return s.people.some((p) => p.id === s.driverId) ? s : null
   } catch {
     return null
   }

@@ -1,5 +1,5 @@
 import type { Friend, TravelOption } from '../types'
-import { friendColor } from './FriendEditor'
+import { friendColor } from './PeopleEditor'
 
 interface Props {
   originName: string

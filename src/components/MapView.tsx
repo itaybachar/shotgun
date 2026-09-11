@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { CombinedPlan, Friend, Place, TravelOption } from '../types'
-import { friendColor } from './FriendEditor'
+import { friendColor } from './PeopleEditor'
 
 // Night-drive map styling to match the app chrome.
 const NIGHT_STYLE: google.maps.MapTypeStyle[] = [
