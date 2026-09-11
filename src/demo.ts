@@ -6,7 +6,7 @@ export interface DemoTrip {
   label: string
   origin: Place
   destination: Place
-  /** Fixed date for scenarios tied to a specific day; otherwise today. */
+  /** Set for scenarios tied to a day of the week (see `upcoming`); otherwise today. */
   eventDate?: string
   arriveBy: string
   returnAt: string
@@ -24,14 +24,36 @@ const NO_TAXI: FriendModes = { drive: true, transit: true, taxi: false }
 const TRANSIT_ONLY: FriendModes = { drive: false, transit: true, taxi: false }
 const NO_MODES: FriendModes = { drive: false, transit: false, taxi: false }
 
+const SUN = 0
+const FRI = 5
+const SAT = 6
+
+/**
+ * The next given weekday at least two days out, plus `thenDays`, as a date on
+ * this device's calendar.
+ *
+ * Presets used to carry fixed dates, and each one went quietly stale the day it
+ * passed: a departure in the past makes Google fall back to traffic-unaware
+ * routing, and the numbers stop matching the record. Rolling forward keeps
+ * what made each scenario what it is — a Saturday ski day, a Friday airport run
+ * with the flight home on Sunday.
+ */
+function upcoming(weekday: number, thenDays = 0): string {
+  const d = new Date()
+  d.setDate(d.getDate() + 2)
+  d.setDate(d.getDate() + ((weekday - d.getDay() + 7) % 7) + thenDays)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
 /**
  * Built-in example runs — real scenarios that double as regression cases.
  * Places carry exact coordinates so they work in both live and demo mode.
  *
  * The eight entries added 2026-08-29 come from a live field-test session; each
- * one is the reproduction case for a specific finding, noted above it. Dates
- * are deliberately in the future: a departure in the past makes Google fall
- * back to traffic-unaware routing and the numbers stop matching the report.
+ * one is the reproduction case for a specific finding, noted above it. The
+ * dates in the notes are when each run happened; the presets themselves roll
+ * forward (see `upcoming`).
  */
 export const DEMO_TRIPS: DemoTrip[] = [
   // ---------------------------------------------------------------- Seattle
@@ -92,7 +114,7 @@ export const DEMO_TRIPS: DemoTrip[] = [
       location: { lat: 47.7446937, lng: -121.0894306 },
       placeId: 'ChIJDaQL2StdkFQRZ5c7p9U5LQ8',
     },
-    eventDate: '2026-09-05',
+    eventDate: upcoming(SAT),
     arriveBy: '11:30',
     returnAt: '16:00',
     friends: [
@@ -144,7 +166,7 @@ export const DEMO_TRIPS: DemoTrip[] = [
       location: { lat: 47.622094, lng: -122.353984 },
       placeId: 'ChIJ046-cUQVkFQRJy7KU2evBN4',
     },
-    eventDate: '2026-09-05',
+    eventDate: upcoming(SAT),
     arriveBy: '19:00',
     returnAt: '22:00',
     friends: [
@@ -187,7 +209,7 @@ export const DEMO_TRIPS: DemoTrip[] = [
       location: { lat: 47.5951518, lng: -122.3316394 },
       placeId: 'ChIJKxjxuaNqkFQR3CK6O1HNNqY',
     },
-    eventDate: '2026-09-06',
+    eventDate: upcoming(SUN),
     arriveBy: '12:00',
     returnAt: '16:30',
     friends: [
@@ -221,7 +243,7 @@ export const DEMO_TRIPS: DemoTrip[] = [
       location: { lat: 47.7310438, lng: -122.1510228 },
       placeId: 'ChIJeSBs_7ANkFQRtUTMZjKQB9c',
     },
-    eventDate: '2026-09-12',
+    eventDate: upcoming(SAT),
     arriveBy: '14:00',
     returnAt: '18:00',
     friends: [
@@ -256,7 +278,7 @@ export const DEMO_TRIPS: DemoTrip[] = [
       location: { lat: 47.7310438, lng: -122.1510228 },
       placeId: 'ChIJeSBs_7ANkFQRtUTMZjKQB9c',
     },
-    eventDate: '2026-09-12',
+    eventDate: upcoming(SAT),
     arriveBy: '14:00',
     returnAt: '18:00',
     roundTrip: false,
@@ -303,9 +325,9 @@ export const DEMO_TRIPS: DemoTrip[] = [
       location: { lat: 47.4483652, lng: -122.3085927 },
       placeId: 'ChIJ_f7qQlVDkFQRtzfcx8TZ05k',
     },
-    eventDate: '2026-09-11',
+    eventDate: upcoming(FRI),
     arriveBy: '05:30',
-    returnDate: '2026-09-13',
+    returnDate: upcoming(FRI, 2),
     returnAt: '23:40',
     friends: [
       {
@@ -368,7 +390,7 @@ export const DEMO_TRIPS: DemoTrip[] = [
       location: { lat: 40.3430942, lng: -74.6550739 },
       placeId: 'ChIJ6baYzdjmw4kRTwKQ-tZ-ugI',
     },
-    eventDate: '2026-09-19',
+    eventDate: upcoming(SAT),
     arriveBy: '15:00',
     returnAt: '20:00',
     friends: [
@@ -404,7 +426,7 @@ export const DEMO_TRIPS: DemoTrip[] = [
       location: { lat: 41.1921333, lng: -74.5023023 },
       placeId: 'ChIJkfn6mQU-w4kRlUetCw30Lh4',
     },
-    eventDate: '2026-09-26',
+    eventDate: upcoming(SAT),
     arriveBy: '09:00',
     returnAt: '16:00',
     friends: [
@@ -450,7 +472,7 @@ export const DEMO_TRIPS: DemoTrip[] = [
       location: { lat: 39.9012015, lng: -75.1719795 },
       placeId: 'ChIJR7HjD-zFxokRLbpFP7Ixn1I',
     },
-    eventDate: '2026-10-03',
+    eventDate: upcoming(SAT),
     arriveBy: '19:00',
     returnAt: '23:00',
     friends: [
