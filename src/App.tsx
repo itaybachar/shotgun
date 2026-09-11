@@ -32,6 +32,7 @@ import { readTripHash, tripLink } from './engine/shareLink'
 import { readStubHash } from './engine/stubLink'
 import StubPage from './components/StubPage'
 import ErrorBoundary from './components/ErrorBoundary'
+import SiteFooter from './components/SiteFooter'
 import type { DemoTrip } from './demo'
 import TripForm from './components/TripForm'
 import ResultsView from './components/ResultsView'
@@ -631,6 +632,8 @@ function Planner() {
       )}
         </>
       )}
+
+      <SiteFooter />
 
       {busy && (
         <div className="loading-overlay">

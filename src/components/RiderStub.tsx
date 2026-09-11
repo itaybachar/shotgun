@@ -1,4 +1,5 @@
 import Icon from './Icons'
+import GoogleMapsCredit from './GoogleMapsCredit'
 
 /**
  * The rider's plan as a physical object. Deliberately dependency-free and
@@ -20,6 +21,12 @@ export interface RiderStubData {
   home?: StubLine[]
   share?: string
   navUrl?: string | null
+  /**
+   * Set on plans made from demo data, which must not be credited to Google.
+   * Absent means Google-sourced — which covers every ticket sent before the
+   * field existed, since those all came from the live site.
+   */
+  demo?: boolean
 }
 
 export default function RiderStub({ data }: { data: RiderStubData }) {
@@ -88,6 +95,12 @@ export default function RiderStub({ data }: { data: RiderStubData }) {
           </div>
         )}
       </div>
+
+      {!data.demo && (
+        <div className="stub-credit">
+          <GoogleMapsCredit />
+        </div>
+      )}
     </div>
   )
 }

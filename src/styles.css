@@ -424,6 +424,53 @@ input[type='range'] {
   color: var(--faint);
 }
 
+.suggestions li.suggest-credit,
+.suggestions li.suggest-credit:hover {
+  cursor: default;
+  text-align: right;
+  padding: 6px 13px;
+  background: none;
+}
+
+/* ---------- Google Maps credit ----------
+   Google's rules for crediting its content off a map: its words, in Roboto 400
+   at 12-16px, white or grey for contrast, on one line, never translated. */
+.gmp-credit {
+  font-family: Roboto, sans-serif;
+  font-weight: 400;
+  font-style: normal;
+  font-size: 12px;
+  letter-spacing: normal;
+  white-space: nowrap;
+  color: #fff;
+}
+
+.results-credit {
+  margin-top: 22px;
+  text-align: right;
+}
+
+/* ---------- site footer ---------- */
+.site-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 64px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+  font-size: 0.8rem;
+  color: var(--faint);
+}
+
+.site-foot a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.site-foot a:hover {
+  color: var(--amber);
+}
+
 /* toggle */
 .toggle-row {
   display: flex;
@@ -1566,6 +1613,16 @@ input[type='range'] {
   font-family: var(--f-display);
   font-weight: 800;
   font-size: 1.24rem;
+}
+
+.stub-credit {
+  margin-top: 10px;
+  text-align: right;
+  line-height: 1;
+}
+
+.stub .gmp-credit {
+  color: #5e5e5e;
 }
 
 .stub-nav {

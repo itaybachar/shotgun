@@ -133,7 +133,12 @@ export interface FriendShareArgs {
   tz?: string | null
   /** Maps link for the rider's own leg to the meetup, when they have one. */
   riderUrl?: string | null
+  /** Planned on demo data: nothing in it came from Google, so nothing is credited to it. */
+  demo?: boolean
 }
+
+/** Google's content leaves the app in these texts too, so they carry its credit. */
+const signOff = (demo?: boolean) => (demo ? '— sent with Shotgun 🚗' : '— sent with Shotgun 🚗 · via Google Maps')
 
 export function friendShareText(a: FriendShareArgs): string {
   const tz = a.tz
@@ -162,7 +167,7 @@ export function friendShareText(a: FriendShareArgs): string {
   if (a.outPlan && a.outOption && !travelsSeparately(a.outOption)) {
     L.push(`⛽ split: ${fmtUSD(a.outPlan.costPerPersonUSD)} each way (gas + tolls)`)
   }
-  L.push(`— sent with Shotgun 🚗`)
+  L.push(signOff(a.demo))
   return L.join('\n')
 }
 
@@ -200,6 +205,7 @@ export function stubFromPlan(a: FriendShareArgs): import('../components/RiderStu
         ? fmtUSD(a.outPlan.costPerPersonUSD)
         : undefined,
     navUrl: a.riderUrl ?? null,
+    demo: a.demo || undefined,
   }
 }
 
@@ -215,6 +221,7 @@ export function fullPlanText(
   retPlan?: CombinedPlan,
   tz?: string | null,
   driverUrl?: string | null,
+  demo?: boolean,
 ): string {
   const L: string[] = []
   const line = (d: Date, who: string, text: string) =>
@@ -232,6 +239,6 @@ export function fullPlanText(
     L.push('', `🌙 Ride home — ${fmtDayTime(retPlan.depart, tz)}`)
     for (const ev of retPlan.timeline) L.push(line(ev.time, ev.who, ev.text))
   }
-  L.push('', `— sent with Shotgun 🚗`)
+  L.push('', signOff(demo))
   return L.join('\n')
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Place } from '../types'
 import type { PlaceSuggestion, RoutingProvider } from '../providers/RoutingProvider'
 import Icon from './Icons'
+import GoogleMapsCredit from './GoogleMapsCredit'
 
 interface Props {
   label: string
@@ -135,6 +136,12 @@ export default function PlaceInput({ label, placeholder, value, onChange, provid
             </li>
           ))}
           {note && <li className="empty">{note}</li>}
+          {/* Autocomplete predictions are Google content shown off a map. */}
+          {provider.id === 'google' && sugs.length > 0 && (
+            <li className="suggest-credit">
+              <GoogleMapsCredit />
+            </li>
+          )}
         </ul>
       )}
     </div>

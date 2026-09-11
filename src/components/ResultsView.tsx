@@ -13,6 +13,7 @@ import MapView from './MapView'
 import SchematicView from './SchematicView'
 import type { RiderStubData } from './RiderStub'
 import TicketDialog from './TicketDialog'
+import GoogleMapsCredit from './GoogleMapsCredit'
 import Icon, { type IconName } from './Icons'
 
 const EVENT_ICON: Record<string, IconName> = {
@@ -171,6 +172,7 @@ export default function ResultsView({
               combined.ret,
               tripTz,
               plan ? driverRouteUrl(input, plan) : null,
+              providerId === 'mock',
             )
           }
         />
@@ -253,6 +255,7 @@ export default function ResultsView({
               retPlan: combined.ret,
               tz: tripTz,
               riderUrl,
+              demo: providerId === 'mock',
             }
             return (
               <div className="rider" key={fp.friendId}>
@@ -459,6 +462,14 @@ export default function ResultsView({
           )}
         </aside>
       </div>
+
+      {/* The times, stops and places above are Google's, and only the map
+          carries its own credit. */}
+      {providerId === 'google' && (
+        <p className="results-credit">
+          <GoogleMapsCredit />
+        </p>
+      )}
 
       {ticket && (
         <TicketDialog

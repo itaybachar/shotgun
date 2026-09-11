@@ -1,6 +1,7 @@
 import type { RiderStubData } from './RiderStub'
 import RiderStub from './RiderStub'
 import Icon, { IconSprite } from './Icons'
+import SiteFooter from './SiteFooter'
 
 /**
  * What a rider sees when they open their link.
@@ -46,6 +47,8 @@ export default function StubPage({ data }: { data: RiderStubData | null }) {
           plan a trip of your own
         </a>
       </div>
+
+      <SiteFooter />
     </div>
   )
 }
