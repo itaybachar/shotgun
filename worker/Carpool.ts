@@ -1,15 +1,23 @@
 import { DurableObject } from 'cloudflare:workers'
-import type { StoredPerson } from '../src/people'
+import type { StoredPerson, StoredPlace } from '../src/people'
 import { carpoolOps } from './carpool/ops'
-import type { CarpoolPlan, CarpoolState, CarpoolTrip, CarpoolView, Result } from './carpool/model'
+import { view, type CarpoolPlan, type CarpoolState, type CarpoolTrip, type CarpoolView, type Result } from './carpool/model'
+import { applyRefresh, dueForRefresh, expiresAt, nextAlarmOf } from './carpool/expiry'
+import { placeLocation } from './google'
+
+const HOUR = 60 * 60 * 1000
 
 /**
  * One carpool: a thin shell over carpoolOps, with its state under one key,
- * plus a live feed. Every page showing the carpool holds a WebSocket here and
- * gets the whole carpool back each time anything changes.
+ * plus a live feed and an alarm.
  *
- * The sockets use the Hibernation API: the object can leave memory between
- * changes while they stay connected, so an open page costs almost nothing.
+ * Every page showing the carpool holds a WebSocket here and gets the whole
+ * carpool back each time anything changes. The sockets use the Hibernation
+ * API: the object can leave memory between changes while they stay connected.
+ *
+ * The alarm keeps the carpool honest about time: coordinates are refreshed
+ * before they're 30 days old, and a few days after the trip the carpool
+ * deletes itself.
  */
 export class Carpool extends DurableObject<Env> {
   private ops = carpoolOps({
@@ -38,6 +46,48 @@ export class Carpool extends DurableObject<Env> {
   // ignored, and close frames are answered by the runtime.
   async webSocketMessage() {}
 
+  async alarm() {
+    const s = await this.ctx.storage.get<CarpoolState>('state')
+    if (!s) return
+    const now = Date.now()
+    if (now >= expiresAt(s.trip)) return this.end()
+
+    const key = this.env.GMAPS_SERVER_KEY?.trim()
+    const fresh = new Map<StoredPlace, StoredPlace | null>()
+    for (const p of dueForRefresh(s, now)) {
+      let next: StoredPlace | null = null
+      if (p.placeId && key) {
+        try {
+          const at = await placeLocation(key, p.placeId)
+          if (at) next = { ...p, lat: at.lat, lng: at.lng, fetchedAt: now }
+        } catch (e) {
+          // Google unreachable: try again in an hour rather than let it go.
+          console.error('[carpool] coordinate refresh failed:', (e as Error).message)
+          await this.ctx.storage.setAlarm(now + HOUR)
+          return
+        }
+      }
+      fresh.set(p, next)
+    }
+    const next = applyRefresh(s, (p) => (fresh.has(p) ? fresh.get(p) : undefined))
+    if (!next) return this.end()
+    await this.ctx.storage.put('state', next)
+    this.broadcast({ ok: true, value: view(next) })
+    await this.ctx.storage.setAlarm(nextAlarmOf(next))
+  }
+
+  private async end() {
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.close(1000, 'This carpool has ended')
+      } catch {
+        // already going
+      }
+    }
+    await this.ctx.storage.deleteAlarm()
+    await this.ctx.storage.deleteAll()
+  }
+
   private broadcast(r: Result<CarpoolView>): Result<CarpoolView> {
     if (!r.ok) return r
     const message = JSON.stringify({ type: 'carpool', carpool: r.value })
@@ -51,8 +101,19 @@ export class Carpool extends DurableObject<Env> {
     return r
   }
 
-  create(state: CarpoolState) {
-    return this.ops.create(state)
+  /** Tell everyone, and move the alarm to whatever this change makes due next. */
+  private async changed(r: Result<CarpoolView>): Promise<Result<CarpoolView>> {
+    if (!r.ok) return r
+    this.broadcast(r)
+    const s = await this.ctx.storage.get<CarpoolState>('state')
+    if (s) await this.ctx.storage.setAlarm(nextAlarmOf(s))
+    return r
+  }
+
+  async create(state: CarpoolState) {
+    const made = await this.ops.create(state)
+    if (made) await this.ctx.storage.setAlarm(nextAlarmOf(state))
+    return made
   }
 
   read() {
@@ -60,22 +121,22 @@ export class Carpool extends DurableObject<Env> {
   }
 
   async join(person: StoredPerson, tokenHash: string) {
-    return this.broadcast(await this.ops.join(person, tokenHash))
+    return this.changed(await this.ops.join(person, tokenHash))
   }
 
   async updatePerson(person: StoredPerson, tokenHash: string | null) {
-    return this.broadcast(await this.ops.updatePerson(person, tokenHash))
+    return this.changed(await this.ops.updatePerson(person, tokenHash))
   }
 
   async removePerson(personId: string, tokenHash: string | null) {
-    return this.broadcast(await this.ops.removePerson(personId, tokenHash))
+    return this.changed(await this.ops.removePerson(personId, tokenHash))
   }
 
   async updateTrip(trip: CarpoolTrip, driverId: string | undefined, tokenHash: string | null) {
-    return this.broadcast(await this.ops.updateTrip(trip, driverId, tokenHash))
+    return this.changed(await this.ops.updateTrip(trip, driverId, tokenHash))
   }
 
   async savePlan(plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>, tokenHash: string | null) {
-    return this.broadcast(await this.ops.savePlan(plan, tokenHash))
+    return this.changed(await this.ops.savePlan(plan, tokenHash))
   }
 }

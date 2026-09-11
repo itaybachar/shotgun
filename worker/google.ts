@@ -117,3 +117,27 @@ export async function timeZoneId(key: string, p: LatLng, atSeconds: number): Pro
   }
   return data.timeZoneId
 }
+
+/**
+ * A place's coordinates, asked for again by its ID. A carpool may keep
+ * coordinates only 30 days, so its alarm refreshes them this way (Geocoding,
+ * billed as Essentials). Null when Google no longer knows the place.
+ */
+export async function placeLocation(key: string, placeId: string): Promise<LatLng | null> {
+  const params = new URLSearchParams({ place_id: placeId, key })
+  const res = await fetch(`https://maps.googleapis.com/maps/api/geocode/json?${params}`, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  })
+  if (!res.ok) throw new UpstreamError('geocode', res.status)
+  const data = (await res.json()) as {
+    status?: string
+    results?: { geometry?: { location?: { lat?: number; lng?: number } } }[]
+    error_message?: string
+  }
+  if (data.status === 'ZERO_RESULTS' || data.status === 'NOT_FOUND') return null
+  const at = data.results?.[0]?.geometry?.location
+  if (data.status !== 'OK' || typeof at?.lat !== 'number' || typeof at.lng !== 'number') {
+    throw new UpstreamError('geocode', res.status, [data.status, data.error_message].filter(Boolean).join(': '))
+  }
+  return { lat: at.lat, lng: at.lng }
+}
