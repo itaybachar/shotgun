@@ -1,7 +1,8 @@
 # Shotgun — post-migration regression run
 
 All eleven `DEMO_TRIPS` presets against the live Google provider, 2026-08-30, on
-branch `provider-matrix-migration`.
+branch `provider-matrix-migration`. Six of them were re-run on production on
+2026-09-11 — see [the end](#re-run-on-shotgunrideapp-2026-09-11).
 
 The original `field-test-log.md` was measured against the legacy Directions and
 Distance Matrix services, which the app no longer uses. This is the replacement
@@ -97,3 +98,117 @@ computed as though that rider were the only pickup. On the Philadelphia run the
 three cards claim +11/+11/+19, but the real joint detour is far smaller because
 the pickups overlap. Unchanged by this work, and the largest remaining
 correctness gap.
+
+---
+
+## Re-run on shotgunride.app, 2026-09-11
+
+Six presets against production after Phase A. The engine is unchanged; what's
+new is around it:
+
+- the Cloudflare Worker now serves the app;
+- the time-zone and drop-off lookups go through the Worker, on the server key;
+- every plan claims from the budget before it starts.
+
+This was the production build on the deployment key, with developer mode on for
+the preset list. Presets roll forward now, so the dates were:
+
+- the Saturday presets: Saturday 2026-09-19;
+- Lumen Field: Sunday 09-13;
+- Cherry Hill, which has no date: that evening.
+
+**Zero errors across all six.** No error strip, no incomplete-options warning,
+no closed sign. All six budget claims were granted.
+
+| Preset | Wall | Routes | Matrix elem | Toll-bearing | 08-30 |
+|---|---|---|---|---|---|
+| Lumen Field, Bainbridge | 5.7s | 17 | 21 | 2 | 4.0s · 17 · 21 · 4 |
+| Chateau Ste. Michelle, Tacoma | 5.1s | 15 | 25 | 2 | 3.0s · 15 · 25 · 4 |
+| Chateau Ste. Michelle, one-way | 2.0s | 14 | 24 | 1 | 1.1s · 14 · 24 · 3 |
+| Cherry Hill, Manhattan | 5.3s | 17 | 25 | 2 | 3.3s · 17 · 25 · 2 |
+| Princeton, Williamsburg | 3.1s | 13 | 10 | 2 | 2.1s · 13 · 10 · 2 |
+| Mountain Creek, no transit | 1.9s | 13 | 0 | 4 | 1.3s · 13 · 0 · 8 |
+
+Each plan also made one drop-off lookup. As on 08-30, these are the calls the
+engine made, cache hits included. The one-way Chateau run came straight after
+the round trip to the same winery, and resource timing shows that ten of its
+eighteen Routes requests were answered from the session cache.
+
+### What moved
+
+- **Routes and matrix elements: identical on all six.** Phase A changed where
+  requests come from, not what the engine asks for.
+- **Toll-bearing routes: 13, down from 23.** This isn't Phase A. `49597c3`
+  stopped pricing tolls on door-pickup routes, twelve minutes after the 08-30
+  table was written. Now each direction prices one route when nobody is a
+  waypoint, and two when someone is (the base route and the combined one).
+  Mountain Creek has two door pickups, so it prices four.
+- **Wall time: slower on all six, by 0.6 to 2.1 seconds.** Only part of that is
+  Phase A's:
+  - The budget claim is new and runs before anything else: 74 to 332 ms.
+  - The drop-off lookup was already there, but it now goes through the Worker:
+    249 to 439 ms when it isn't cached.
+  - The other half-second to two seconds happens during planning itself.
+    Google being slower that day is the likeliest cause, but 08-30 recorded no
+    per-call times, so this run can't confirm it.
+
+  The browser pane was hidden during the run, which pauses animation frames,
+  so the one frame the app waits for before planning came from a timer instead.
+  Wall times match the network span to within 0.06 s, so the timer didn't
+  inflate them.
+
+### What each preset confirmed
+
+- **Time zones through the Worker.** The Seattle presets were planned on a
+  device set to Eastern time, and the Lumen Field times came out in PDT. The
+  spend tally shows zero Time Zone calls because the zone is resolved when the
+  destination is chosen, before the counter resets for the plan.
+- **Lumen Field / Bainbridge:**
+  - Tolls: $1.50 both ways, the SR-99 tunnel figure from 08-30.
+  - Per head: $2.45, which is the driver's own gas and toll, so Marcus isn't in
+    the car. On 08-30, full transit won.
+- **Chateau Ste. Michelle, Tacoma:**
+  - Tolls: none on the way out, $3.20 home.
+  - Per head: $3.16 on the way out, the driver alone again, so Priya drives
+    separately, as on 08-30.
+- **Chateau Ste. Michelle, one-way:**
+  - Priya and Noam both drive: Priya for an hour ($6.24 in fuel), Noam for 26
+    minutes ($2.56).
+  - Priya is still told to drive rather than ride along, so finding #5 stays
+    fixed.
+- **Cherry Hill:**
+  - "Tolls — not priced" still shows on both legs, with the explanation.
+  - Alex drives, 1 hr 37 min.
+  - The driver leaves at 4:54 on a Friday and takes 126 minutes; the 11 PM ride
+    home takes 98.
+- **Princeton:**
+  - "Not priced" on both legs.
+  - Matan can only take transit, and goes full transit both ways on the
+    Northeast Corridor: 2 hr 15 out, 2 hr 31 home.
+- **Mountain Creek:**
+  - "No transit service found for this window" still shows, and the transit
+    probes behind it are still skipped (zero matrix elements).
+  - Itamar and Gil both get door pickups and door drop-offs.
+  - Tolls read $0.00: a route known to be toll-free. Cherry Hill and Princeton
+    say "not priced" instead.
+
+The picks for the first two presets weren't read directly. The script that
+reads them missed the card titles until after both had run, and re-running them
+would have spent two of the day's last three shared plan slots. The per-head
+figures show who was in the car.
+
+### New observation
+
+**The per-rider "+N min" can understate the driver's detour as well as overstate
+it.**
+
+| Mountain Creek | Cards | "Your detour" (joint) |
+|---|---|---|
+| Out | +7 and +14 | +27 |
+| Home | +11 and +13 | +29 |
+
+The last open item above expected overlapping pickups to make the cards add up
+to more than the real detour. `49597c3` found them nearly additive on the
+Philadelphia run. Here the second pickup costs the driver more with the first
+rider already aboard. Of the two numbers, only the joint figure holds once more
+than one rider is aboard, which matters for Phase B's carpools.
