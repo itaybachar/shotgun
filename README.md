@@ -33,6 +33,7 @@ Workers runtime — so `/api` behaves locally the way it does deployed.
 | `npm run build` | Typecheck, then build the app (`dist/client`) and the Worker (`dist/shotgun`) |
 | `npm run preview` | Serve the build in the Workers runtime |
 | `npm run deploy` | Build and `wrangler deploy` (run `npx wrangler login` once first) |
+| `npm run brand` | Re-render the icons and link-preview image from `public/icon.svg` and `design/og.html` (Windows, uses Edge) |
 
 ## Platform
 

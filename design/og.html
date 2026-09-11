@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- The link-preview image (public/og.png, 1200x630), rendered by
+     scripts/render-brand.ps1. It shows what the app does the way the app shows
+     it: the wordmark, one line of pitch, and the option list as stations on the
+     amber rail with the pick branching off in guide green. -->
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Archivo:wght@800&family=Overpass:wght@600;700&display=block"
+      rel="stylesheet"
+    />
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body {
+        width: 1200px; height: 630px; overflow: hidden;
+        background: #0b0c0e; color: #ece7dc;
+        font-family: Overpass, sans-serif;
+        padding: 64px 72px 0;
+        position: relative;
+      }
+      .mark { font: 800 150px/0.9 Archivo, sans-serif; letter-spacing: -0.035em; }
+      .mark span { color: #ffb020; }
+      .rule { height: 6px; background: #ffb020; margin-top: 26px; width: 1056px; }
+      .pitch { margin-top: 34px; font: 600 38px/1.25 Overpass, sans-serif; max-width: 17ch; }
+      .pitch em { font-style: normal; color: #8b8577; }
+      .url {
+        position: absolute; left: 72px; bottom: 54px;
+        font: 700 24px Overpass, sans-serif; color: #8b8577;
+      }
+      .line { position: absolute; left: 700px; top: 262px; width: 430px; }
+      .line::before {
+        content: ''; position: absolute; left: 12px; top: 12px; bottom: 30px;
+        width: 9px; background: #ffb020;
+      }
+      .st { position: relative; padding-left: 58px; height: 74px; }
+      .st::before {
+        content: ''; position: absolute; left: 0; top: 2px;
+        width: 33px; height: 33px; border-radius: 50%;
+        background: #0b0c0e; border: 8px solid #ffb020;
+        /* the * rule above doesn't reach pseudo-elements */
+        box-sizing: border-box;
+        z-index: 2;
+      }
+      .st .name { font: 700 27px Overpass, sans-serif; color: #8b8577; line-height: 38px; }
+      .st.pick::before { border-color: #35d0a5; }
+      .st.pick .name { color: #ece7dc; }
+      .st.pick::after {
+        content: ''; position: absolute; left: 0; top: 18px;
+        width: 34px; height: 48px;
+        border-left: 9px solid #35d0a5; border-bottom: 9px solid #35d0a5;
+        border-bottom-left-radius: 16px;
+      }
+      .tag {
+        display: inline-block; margin-left: 12px; vertical-align: 4px;
+        background: #35d0a5; color: #06281e;
+        font: 800 15px Archivo, sans-serif; letter-spacing: 0.1em;
+        padding: 4px 9px 3px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="mark">SHOT<span>GUN</span></div>
+    <div class="rule"></div>
+    <p class="pitch">Plan the carpool. <em>Who picks up whom, where, and when everyone leaves.</em></p>
+    <div class="line">
+      <div class="st"><div class="name">Door pickup</div></div>
+      <div class="st pick"><div class="name">Transit to your route<span class="tag">PICK</span></div></div>
+      <div class="st"><div class="name">Park &amp; ride on the way</div></div>
+      <div class="st"><div class="name">Cab to the route</div></div>
+    </div>
+    <div class="url">shotgunride.app</div>
+  </body>
+</html>

@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- Renders public/icon.svg at ?size=N, top-left, for scripts/render-brand.ps1
+     to screenshot and crop. The SVG is rasterised at each size, not scaled
+     down from a large bitmap, so the small icons stay sharp. -->
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      html, body { margin: 0; background: #0b0c0e; }
+      img { display: block; }
+    </style>
+  </head>
+  <body>
+    <img id="mark" src="../public/icon.svg" alt="" />
+    <script>
+      const size = Number(new URLSearchParams(location.search).get('size')) || 512
+      const mark = document.getElementById('mark')
+      mark.width = size
+      mark.height = size
+    </script>
+  </body>
+</html>

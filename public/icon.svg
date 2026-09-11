@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The app's own diagram: options are stations on the amber rail, and the
+       pick branches off in guide green. Source for every icon size; the PNGs
+       and favicon.ico come from scripts/render-brand.ps1. -->
+  <rect width="512" height="512" fill="#0b0c0e" />
+  <rect x="146" y="36" width="60" height="440" fill="#ffb020" />
+  <circle cx="176" cy="142" r="64" fill="#0b0c0e" stroke="#ffb020" stroke-width="38" />
+  <path d="M176 238 V318 Q176 366 224 366 H316" fill="none" stroke="#35d0a5" stroke-width="60" />
+  <circle cx="352" cy="366" r="70" fill="#0b0c0e" stroke="#35d0a5" stroke-width="38" />
+</svg>
