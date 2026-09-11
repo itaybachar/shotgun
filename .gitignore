@@ -7,8 +7,10 @@ dist/
 # time, and the server key is a Worker secret (.dev.vars locally)
 .env
 .env.*
-# holds no key, only blanks one out for `npm run dev:demo`
+# hold no keys: one blanks the key out for `npm run dev:demo`, the other
+# carries the public analytics token
 !.env.demo
+!.env.production
 .dev.vars
 .wrangler/
 

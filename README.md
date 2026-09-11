@@ -43,15 +43,19 @@ One Cloudflare Worker serves everything, on the Workers Free plan:
   invokes the Worker.
 - **`/api/*`** — the only requests that run Worker code.
 
-Configuration lives in `wrangler.jsonc`, including the `shotgunride.app` custom domain. Pushes to
-`main` deploy through GitHub Actions once the repository variable `DEPLOY_ON_MAIN` is `true` and
-the `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `VITE_GMAPS_KEY` secrets exist. Every push
-runs the tests and a build.
+Configuration lives in `wrangler.jsonc`, including the `shotgunride.app` custom domain.
 
-Visits are counted with Cloudflare Web Analytics (cookieless) when the build has a site token:
-`VITE_CF_BEACON_TOKEN` in `.env.local`, and the `CF_BEACON_TOKEN` repository variable for CI. Set
-the site up in manual (JS snippet) mode — automatic injection would also fire on trip and ticket
-links, which carry names and places; the app keeps the beacon off those itself.
+**Deploys.** The Worker is linked to this repo through Cloudflare Workers Builds: every push to
+`main` runs `npm run build` and `npx wrangler deploy`; other branches only upload a version. The
+build needs `VITE_GMAPS_KEY` under the Worker's *Settings → Build → Variables and secrets*, and a
+`main` build without it fails on purpose rather than ship the demo. GitHub Actions runs the tests
+and a build on every push. `npm run deploy` still works for a deploy by hand.
+
+Visits are counted with Cloudflare Web Analytics, which is cookieless. Its site token is public and
+lives in `.env.production`; the app loads the beacon only on shotgunride.app and never on trip or
+ticket links, which carry names and places. That's why the site is set up in manual (JS snippet)
+mode: automatic injection can't tell those links apart, because the part after the # never
+reaches the server.
 
 ## Keys
 
