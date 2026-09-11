@@ -28,6 +28,7 @@ const BODY_MAX = 16_384
  *   POST   /api/carpools/:id/people          join → person id + edit token
  *   PUT    /api/carpools/:id/people/:pid     edit a card (its owner, or admin)
  *   DELETE /api/carpools/:id/people/:pid     remove one (its owner, or admin)
+ *   GET    /api/carpools/:id/ws              live feed: the carpool, on every change
  */
 export async function carpoolRoute(request: Request, env: Env, pathname: string): Promise<Response> {
   // Dark until launch: as far as anyone can tell, these routes don't exist.
@@ -48,6 +49,14 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
       }
       if (method === 'PUT') return await changeTrip(request, carpool)
       return notAllowed()
+    }
+    if (sub === 'ws') {
+      if (pid) return notFound()
+      if (method !== 'GET') return notAllowed()
+      if (request.headers.get('Upgrade') !== 'websocket') return json({ error: 'Expected a WebSocket' }, 426)
+      // A browser always says which page opened a socket, and only ours may.
+      if (request.headers.get('Origin') !== new URL(request.url).origin) return json({ error: 'Forbidden' }, 403)
+      return env.CARPOOL.get(env.CARPOOL.idFromName(id)).fetch(request)
     }
     if (sub !== 'people') return notFound()
     if (!pid) return method === 'POST' ? await joinCarpool(request, carpool) : notAllowed()

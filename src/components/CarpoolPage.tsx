@@ -81,13 +81,57 @@ export default function CarpoolPage({ id }: { id: string }) {
 
   useEffect(() => {
     void refresh()
-    // Until live updates arrive, coming back to the tab brings it up to date.
-    const onFocus = () => void refresh()
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
   }, [refresh])
 
   const carpool = load.kind === 'ok' ? load.carpool : null
+  const found = carpool !== null
+
+  // Live: the carpool's Durable Object sends the whole carpool whenever anyone
+  // changes it. A dropped connection comes back with a growing pause, and
+  // fetches once on return in case something changed in between.
+  useEffect(() => {
+    if (!found) return
+    let socket: WebSocket | null = null
+    let retries = 0
+    let retryTimer: number | undefined
+    let pingTimer: number | undefined
+    let stopped = false
+    const connect = () => {
+      const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
+      socket = new WebSocket(`${scheme}://${window.location.host}/api/carpools/${id}/ws`)
+      socket.onopen = () => {
+        if (retries > 0) void refresh()
+        retries = 0
+        // Idle connections get dropped along the way; the object answers this without waking.
+        pingTimer = window.setInterval(() => socket?.readyState === WebSocket.OPEN && socket.send('ping'), 40_000)
+      }
+      socket.onmessage = (e) => {
+        if (typeof e.data !== 'string' || e.data === 'pong') return
+        try {
+          const msg = JSON.parse(e.data) as { type?: string; carpool?: CarpoolView }
+          const next = msg.carpool
+          if (msg.type !== 'carpool' || !next) return
+          // Never step backwards: a slow message mustn't undo a newer answer.
+          setLoad((l) => (l.kind === 'ok' && l.carpool.version > next.version ? l : { kind: 'ok', carpool: next }))
+        } catch {
+          // not ours to read
+        }
+      }
+      socket.onclose = () => {
+        window.clearInterval(pingTimer)
+        if (stopped) return
+        retries++
+        retryTimer = window.setTimeout(connect, Math.min(30_000, 1000 * 2 ** Math.min(retries, 5)))
+      }
+    }
+    connect()
+    return () => {
+      stopped = true
+      window.clearTimeout(retryTimer)
+      window.clearInterval(pingTimer)
+      socket?.close()
+    }
+  }, [id, found, refresh])
 
   // The carpool keeps place IDs and coordinates, never names, so names are
   // looked up again each visit: the destination's own name, and people's

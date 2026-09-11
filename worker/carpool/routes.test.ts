@@ -119,6 +119,20 @@ describe('carpool routes', () => {
     expect(await res.json()).toMatchObject({ version: 2, trip: { arriveBy: '10:00' } })
   })
 
+  it('open a live feed only as a WebSocket, and only for our own pages', async () => {
+    const { env } = carpoolEnv()
+    const { body } = await start(env)
+    const ws = (headers: Record<string, string>) =>
+      handle(
+        new Request(`https://shotgunride.app/api/carpools/${body.id}/ws`, {
+          headers: { 'Sec-Fetch-Site': 'same-origin', ...headers },
+        }),
+        env,
+      )
+    expect((await ws({})).status).toBe(426)
+    expect((await ws({ Upgrade: 'websocket', Origin: 'https://elsewhere.example' })).status).toBe(403)
+  })
+
   it('refuse other sites', async () => {
     const { env } = carpoolEnv()
     const res = await handle(req('POST', '/api/carpools', { trip }, undefined, 'cross-site'), env)
