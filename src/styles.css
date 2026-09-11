@@ -1741,6 +1741,47 @@ input[type='range'] {
   font-size: 0.85rem;
 }
 
+/* ---------- ticket dialog: the rider stub, previewed before it goes out ---------- */
+.ticket-dialog {
+  width: min(460px, 100%);
+}
+
+.ticket-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+/* the stub's perforations are punched in the page colour; in here that's the dialog's */
+.ticket-dialog .stub::before,
+.ticket-dialog .stub::after {
+  background-image: radial-gradient(circle at 9px 9px, var(--ground-2) 7.5px, transparent 8px);
+}
+
+.ticket-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.share-btn-primary {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: #17120a;
+  font-weight: 800;
+  padding: 11px 16px;
+}
+
+.share-btn-primary:hover {
+  background: #ffc44d;
+  border-color: #ffc44d;
+  color: #17120a;
+}
+
 /* ---------- responsive ---------- */
 @media (max-width: 940px) {
   /* minmax(0, …) rather than 1fr: an auto-minimum track grows to its widest
@@ -1846,6 +1887,27 @@ input[type='range'] {
   .station.selected::before,
   .station.selected::after {
     left: -27.5px;
+  }
+
+  /* On a phone the ticket is a sheet from the bottom edge, where thumbs are,
+     and its two actions split the width. */
+  .ticket-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .ticket-dialog {
+    width: 100%;
+    max-height: 92vh;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    padding: 22px 18px calc(22px + env(safe-area-inset-bottom));
+  }
+
+  .ticket-actions .share-btn {
+    flex: 1;
+    justify-content: center;
   }
 }
 

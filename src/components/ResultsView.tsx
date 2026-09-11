@@ -4,7 +4,6 @@ import type { DirectionInput, DirectionResult } from '../engine/optimizer'
 import type { PlanBundle, Selections } from '../planBundle'
 import { fmtDayTime, fmtDur, fmtMiles, fmtTime, fmtUSD, tzAbbrev } from '../engine/schedule'
 import { friendShareText, fullPlanText, stubFromPlan } from '../engine/shareText'
-import { stubLink } from '../engine/stubLink'
 import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
 import { googleTollsError, googleTollsUnavailable } from '../providers/google'
 import ShareButton from './ShareButton'
@@ -12,7 +11,8 @@ import { friendColor } from './FriendEditor'
 import OptionCard from './OptionCard'
 import MapView from './MapView'
 import SchematicView from './SchematicView'
-import RiderStub from './RiderStub'
+import type { RiderStubData } from './RiderStub'
+import TicketDialog from './TicketDialog'
 import Icon, { type IconName } from './Icons'
 
 const EVENT_ICON: Record<string, IconName> = {
@@ -100,6 +100,10 @@ export default function ResultsView({
   // Keyed by direction and rider: expanding one rider's tail shouldn't expand
   // everyone's, and the outbound and return lists are separate questions.
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  // Built when the button is pressed, from the picks on screen at that moment.
+  const [ticket, setTicket] = useState<{ name: string; stub: RiderStubData; text: string } | null>(
+    null,
+  )
   const isReturn = tab === 'return' && !!bundle.ret
   const dirRes: DirectionResult = isReturn ? (bundle.ret as DirectionResult) : bundle.out
   const input: DirectionInput = isReturn ? (bundle.retInput as DirectionInput) : bundle.outInput
@@ -268,21 +272,25 @@ export default function ResultsView({
                       their route
                     </a>
                   )}
-                  <ShareButton
-                    label={`send ${friend.name}`}
-                    icon="share"
-                    title={`Shotgun plan for ${friend.name}`}
-                    buildText={() => friendShareText(shareArgs)}
-                  />
-                  {/* The link carries the answer, not the question: opening it
-                      renders the stub straight from the URL and plans nothing,
-                      so sending it to three people costs no quota at all. */}
-                  <ShareButton
-                    label={`${friend.name}'s link`}
-                    icon="link"
-                    title={`Shotgun plan for ${friend.name}`}
-                    buildText={() => stubLink(stubFromPlan(shareArgs))}
-                  />
+                  {/* The ticket carries the answer, not the question: opening
+                      it renders the stub straight from the URL and plans
+                      nothing, so sending it to three people costs no quota. */}
+                  {combined.out && shareArgs.outOption && (
+                    <button
+                      type="button"
+                      className="share-btn"
+                      onClick={() =>
+                        setTicket({
+                          name: friend.name,
+                          stub: stubFromPlan(shareArgs),
+                          text: friendShareText(shareArgs),
+                        })
+                      }
+                    >
+                      <Icon name="ticket" size={15} />
+                      send ticket
+                    </button>
+                  )}
                 </div>
 
                 {fp.error && <div className="error-strip">{fp.error}</div>}
@@ -345,15 +353,6 @@ export default function ResultsView({
                     )
                   })()}
                 </div>
-
-                {combined.out && chosenOpt && (
-                  <>
-                    <div className="panel-title" style={{ marginTop: 26 }}>
-                      {friend.name}'s stub
-                    </div>
-                    <RiderStub data={stubFromPlan(shareArgs)} />
-                  </>
-                )}
               </div>
             )
           })}
@@ -461,6 +460,14 @@ export default function ResultsView({
         </aside>
       </div>
 
+      {ticket && (
+        <TicketDialog
+          riderName={ticket.name}
+          stub={ticket.stub}
+          text={ticket.text}
+          onClose={() => setTicket(null)}
+        />
+      )}
     </section>
   )
 }

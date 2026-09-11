@@ -6,11 +6,22 @@ interface Props {
   buildText: () => string
   title?: string
   icon?: IconName
+  /** The text is a URL: hand it to the share sheet as one, so chats can preview it. */
+  asLink?: boolean
+  /** The main action where it sits, drawn in amber. */
+  primary?: boolean
 }
 
 const IS_MOBILE = /Android|iPhone|iPad/i.test(navigator.userAgent)
 
-export default function ShareButton({ label, buildText, title, icon = 'share' }: Props) {
+export default function ShareButton({
+  label,
+  buildText,
+  title,
+  icon = 'share',
+  asLink = false,
+  primary = false,
+}: Props) {
   const [state, setState] = useState<'idle' | 'shared' | 'copied' | 'fail'>('idle')
   const timer = useRef<number | undefined>(undefined)
 
@@ -22,7 +33,7 @@ export default function ShareButton({ label, buildText, title, icon = 'share' }:
     // share dialog is more annoying than a paste).
     if (IS_MOBILE && typeof navigator.share === 'function') {
       try {
-        await navigator.share({ text, title })
+        await navigator.share(asLink ? { url: text, title } : { text, title })
         result = 'shared'
       } catch (e) {
         if ((e as Error).name === 'AbortError') return // user closed the sheet
@@ -44,7 +55,11 @@ export default function ShareButton({ label, buildText, title, icon = 'share' }:
   const done = state === 'copied' || state === 'shared'
 
   return (
-    <button type="button" className="share-btn" onClick={() => void go()}>
+    <button
+      type="button"
+      className={primary ? 'share-btn share-btn-primary' : 'share-btn'}
+      onClick={() => void go()}
+    >
       <Icon name={done ? 'check' : icon} size={15} />
       {state === 'copied'
         ? 'copied'

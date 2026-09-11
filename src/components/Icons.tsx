@@ -25,6 +25,7 @@ export type IconName =
   | 'ferry'
   | 'warn'
   | 'chevron'
+  | 'ticket'
 
 const S = {
   fill: 'none',
@@ -110,6 +111,11 @@ export function IconSprite() {
         <symbol id="ic-link" viewBox="0 0 24 24" {...S}>
           <path d="M10.2 13.8a3.6 3.6 0 0 0 5.1 0l2.9-2.9a3.6 3.6 0 0 0-5.1-5.1l-1.3 1.3" />
           <path d="M13.8 10.2a3.6 3.6 0 0 0-5.1 0l-2.9 2.9a3.6 3.6 0 0 0 5.1 5.1l1.3-1.3" />
+        </symbol>
+        {/* the rider stub: notched at both edges, with its tear-off line */}
+        <symbol id="ic-ticket" viewBox="0 0 24 24" {...S}>
+          <path d="M3 6.5h18v3.7a1.8 1.8 0 0 0 0 3.6v3.7H3v-3.7a1.8 1.8 0 0 0 0-3.6z" />
+          <path d="M15 8.6v6.8" strokeDasharray="1.4 2" />
         </symbol>
         <symbol id="ic-chevron" viewBox="0 0 24 24" {...S}>
           <path d="M6.5 9.5l5.5 5.5 5.5-5.5" />
