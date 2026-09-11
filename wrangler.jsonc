@@ -15,16 +15,25 @@
   // No public URL per uploaded version: there's one site, at one address.
   "preview_urls": false,
   "observability": { "enabled": true },
-  // The app-wide plan budget: one SQLite-backed Durable Object (the only kind
-  // the Free plan allows).
+  // SQLite-backed Durable Objects, the only kind the Free plan allows: the
+  // app-wide plan budget (one instance), and one per carpool.
   "durable_objects": {
-    "bindings": [{ "name": "PLAN_BUDGET", "class_name": "PlanBudget" }]
+    "bindings": [
+      { "name": "PLAN_BUDGET", "class_name": "PlanBudget" },
+      { "name": "CARPOOL", "class_name": "Carpool" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PlanBudget"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["PlanBudget"] },
+    { "tag": "v2", "new_sqlite_classes": ["Carpool"] }
+  ],
   "vars": {
     // Plans per Pacific day and per calendar month on the deployment's key.
     // ~133 three-rider round trips fit Google's free tier in a month.
     "PLAN_BUDGET_DAY": "12",
-    "PLAN_BUDGET_MONTH": "120"
+    "PLAN_BUDGET_MONTH": "120",
+    // Carpools stay dark until they launch: their routes answer 404. Local dev
+    // turns them on in .dev.vars.
+    "CARPOOLS": "off"
   }
 }

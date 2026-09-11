@@ -3,3 +3,7 @@
 # Server-side Google key, used only by the Worker for the Time Zone and
 # Geocoding (destinations) calls. Restrict it to Time Zone API + Geocoding API.
 GMAPS_SERVER_KEY=
+
+# Carpools stay dark in production (wrangler.jsonc sets "off") until they
+# launch. Turn them on locally to build and test them.
+CARPOOLS=on

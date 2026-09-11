@@ -1,0 +1,56 @@
+import type { StoredPerson } from '../../src/people'
+import {
+  join,
+  removePerson,
+  updatePerson,
+  updateTrip,
+  view,
+  type CarpoolState,
+  type CarpoolTrip,
+  type CarpoolView,
+  type Result,
+} from './model'
+
+export interface StateStore {
+  get(): Promise<CarpoolState | undefined>
+  put(state: CarpoolState): Promise<void>
+}
+
+/**
+ * What a carpool's Durable Object does, over whatever holds its state. The
+ * whole carpool is one small value, so every change is read, apply, write —
+ * and the Durable Object holds other requests back while the write is in
+ * flight. The tests run these same operations over a Map.
+ */
+export function carpoolOps(store: StateStore) {
+  async function apply(change: (s: CarpoolState) => Result<CarpoolState>): Promise<Result<CarpoolView>> {
+    const s = await store.get()
+    if (!s) return { ok: false, status: 404, error: 'No such carpool.' }
+    const r = change(s)
+    if (!r.ok) return r
+    await store.put(r.value)
+    return { ok: true, value: view(r.value) }
+  }
+
+  return {
+    /** False if the id is taken — at 65 bits, a collision means something else is wrong. */
+    async create(state: CarpoolState): Promise<boolean> {
+      if (await store.get()) return false
+      await store.put(state)
+      return true
+    },
+    async read(): Promise<CarpoolView | null> {
+      const s = await store.get()
+      return s ? view(s) : null
+    },
+    join: (person: StoredPerson, tokenHash: string) => apply((s) => join(s, person, tokenHash)),
+    updatePerson: (person: StoredPerson, tokenHash: string | null) =>
+      apply((s) => updatePerson(s, person, tokenHash)),
+    removePerson: (personId: string, tokenHash: string | null) =>
+      apply((s) => removePerson(s, personId, tokenHash)),
+    updateTrip: (trip: CarpoolTrip, driverId: string | undefined, tokenHash: string | null) =>
+      apply((s) => updateTrip(s, trip, driverId, tokenHash)),
+  }
+}
+
+export type CarpoolOps = ReturnType<typeof carpoolOps>

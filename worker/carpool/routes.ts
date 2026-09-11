@@ -1,0 +1,124 @@
+import type { StoredPerson } from '../../src/people'
+import { crossSite, json } from '../http'
+import type { CarpoolOps } from './ops'
+import {
+  CARPOOL_ID,
+  MAX_PEOPLE,
+  PERSON_ID,
+  createState,
+  hashToken,
+  newCarpoolId,
+  newPersonId,
+  newToken,
+  readPerson,
+  readTrip,
+  view,
+  type Result,
+} from './model'
+
+/** A carpool is a handful of short strings; anything bigger isn't one. */
+const BODY_MAX = 16_384
+
+/**
+ * /api/carpools and everything under it:
+ *
+ *   POST   /api/carpools                     start one → id + admin token
+ *   GET    /api/carpools/:id                 read it (anyone with the link)
+ *   PUT    /api/carpools/:id                 trip details and driver (admin)
+ *   POST   /api/carpools/:id/people          join → person id + edit token
+ *   PUT    /api/carpools/:id/people/:pid     edit a card (its owner, or admin)
+ *   DELETE /api/carpools/:id/people/:pid     remove one (its owner, or admin)
+ */
+export async function carpoolRoute(request: Request, env: Env, pathname: string): Promise<Response> {
+  // Dark until launch: as far as anyone can tell, these routes don't exist.
+  if (env.CARPOOLS !== 'on') return json({ error: 'Not found' }, 404)
+  if (crossSite(request)) return json({ error: 'Forbidden' }, 403)
+
+  const [id, sub, pid, ...rest] = pathname.split('/').slice(3).filter(Boolean)
+  const method = request.method
+  try {
+    if (!id) return method === 'POST' ? await create(request, env) : notAllowed()
+    if (!CARPOOL_ID.test(id) || rest.length) return notFound()
+    const carpool = env.CARPOOL.get(env.CARPOOL.idFromName(id)) as unknown as CarpoolOps
+
+    if (!sub) {
+      if (method === 'GET') {
+        const found = await carpool.read()
+        return found ? json(found) : notFound()
+      }
+      if (method === 'PUT') return await changeTrip(request, carpool)
+      return notAllowed()
+    }
+    if (sub !== 'people') return notFound()
+    if (!pid) return method === 'POST' ? await joinCarpool(request, carpool) : notAllowed()
+    if (!PERSON_ID.test(pid)) return notFound()
+    if (method === 'PUT') {
+      const person = readPerson(await body(request), pid, Date.now())
+      return person ? reply(await carpool.updatePerson(person, await bearer(request))) : badRequest()
+    }
+    if (method === 'DELETE') return reply(await carpool.removePerson(pid, await bearer(request)))
+    return notAllowed()
+  } catch (e) {
+    console.error('[carpool] storage unavailable:', (e as Error).message)
+    return json({ error: 'Carpools are unavailable right now.' }, 503)
+  }
+}
+
+async function create(request: Request, env: Env): Promise<Response> {
+  const b = (await body(request)) as Record<string, unknown> | undefined
+  const now = Date.now()
+  const trip = readTrip(b?.trip, now)
+  const raw = b?.people ?? []
+  if (!trip || !Array.isArray(raw) || raw.length > MAX_PEOPLE) return badRequest()
+  const people = raw.map((p) => readPerson(p, newPersonId(), now))
+  if (people.some((p) => !p)) return badRequest()
+  const driver = b?.driver
+  if (driver !== undefined && !(Number.isInteger(driver) && (driver as number) >= 0)) return badRequest()
+
+  const id = newCarpoolId()
+  const adminToken = newToken()
+  const state = createState(id, trip, people as StoredPerson[], driver as number | undefined, await hashToken(adminToken), now)
+  if (!state.ok) return json({ error: state.error }, state.status)
+  const carpool = env.CARPOOL.get(env.CARPOOL.idFromName(id)) as unknown as CarpoolOps
+  if (!(await carpool.create(state.value))) return json({ error: 'Try that again.' }, 503)
+  return json({ id, adminToken, carpool: view(state.value) }, 201)
+}
+
+async function joinCarpool(request: Request, carpool: CarpoolOps): Promise<Response> {
+  const person = readPerson(await body(request), newPersonId(), Date.now())
+  if (!person) return badRequest()
+  const editToken = newToken()
+  const r = await carpool.join(person, await hashToken(editToken))
+  return r.ok ? json({ personId: person.id, editToken, carpool: r.value }, 201) : reply(r)
+}
+
+async function changeTrip(request: Request, carpool: CarpoolOps): Promise<Response> {
+  const b = (await body(request)) as Record<string, unknown> | undefined
+  const trip = readTrip(b?.trip, Date.now())
+  const driverId = b?.driverId
+  if (!trip || (driverId !== undefined && (typeof driverId !== 'string' || !PERSON_ID.test(driverId)))) {
+    return badRequest()
+  }
+  return reply(await carpool.updateTrip(trip, driverId as string | undefined, await bearer(request)))
+}
+
+async function body(request: Request): Promise<unknown> {
+  const raw = await request.text()
+  if (raw.length > BODY_MAX) return undefined
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+}
+
+/** The hash of the caller's token, which is all a carpool ever compares. */
+async function bearer(request: Request): Promise<string | null> {
+  const m = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(request.headers.get('Authorization') ?? '')
+  return m ? hashToken(m[1]) : null
+}
+
+const reply = (r: Result<unknown>) => (r.ok ? json(r.value) : json({ error: r.error }, r.status))
+const badRequest = () => json({ error: "That isn't a carpool the app would send." }, 400)
+const notFound = () => json({ error: 'Not found' }, 404)
+const notAllowed = () => json({ error: 'Method not allowed' }, 405)

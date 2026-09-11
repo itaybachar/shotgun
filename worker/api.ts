@@ -1,4 +1,6 @@
 import { navigationPoint, timeZoneId, type ArrivalPurpose, type LatLng } from './google'
+import { crossSite, json } from './http'
+import { carpoolRoute } from './carpool/routes'
 
 /**
  * The Worker's whole surface. It only ever sees /api/* — everything else is
@@ -8,6 +10,9 @@ import { navigationPoint, timeZoneId, type ArrivalPurpose, type LatLng } from '.
 export async function handle(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url)
   if (pathname === '/api/health') return json({ ok: true })
+  if (pathname === '/api/carpools' || pathname.startsWith('/api/carpools/')) {
+    return carpoolRoute(request, env, pathname)
+  }
 
   if (pathname === '/api/tz' || pathname === '/api/arrival' || pathname === '/api/plan') {
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
@@ -39,22 +44,6 @@ async function planBudget(env: Env): Promise<Response> {
 function limit(raw: unknown, fallback: number): number {
   const n = Number(raw)
   return raw !== undefined && raw !== '' && Number.isInteger(n) && n >= 0 ? n : fallback
-}
-
-export function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
-}
-
-/**
- * These routes spend a key only this Worker holds, so another site must not be
- * able to spend it through its own visitors' browsers — and browsers say where
- * a request came from. A caller without the header (a script) gets through:
- * it could forge the header anyway, and the daily quotas on the server key are
- * the real brake.
- */
-function crossSite(request: Request): boolean {
-  const site = request.headers.get('Sec-Fetch-Site')
-  return site !== null && site !== 'same-origin'
 }
 
 const PURPOSES: readonly ArrivalPurpose[] = ['pickup', 'dropoff', 'parking']

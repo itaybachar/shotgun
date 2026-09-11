@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest'
+import { handle } from '../api'
+import type { CarpoolState } from './model'
+import { carpoolOps } from './ops'
+
+/** The real carpool operations over a Map, standing in for the Durable Objects. */
+function carpoolEnv(flag = 'on') {
+  const stores = new Map<string, CarpoolState>()
+  const CARPOOL = {
+    idFromName: (name: string) => name,
+    get: (id: string) =>
+      carpoolOps({ get: async () => stores.get(id), put: async (s) => void stores.set(id, s) }),
+  }
+  return { env: { CARPOOLS: flag, CARPOOL } as unknown as Env, stores }
+}
+
+function req(method: string, path: string, body?: unknown, token?: string, site: string | null = 'same-origin') {
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  if (site) headers['Sec-Fetch-Site'] = site
+  if (token) headers.Authorization = `Bearer ${token}`
+  return new Request(`https://shotgunride.app${path}`, {
+    method,
+    headers,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+}
+
+const place = (lat: number, lng: number) => ({ lat, lng, fetchedAt: Date.now() - 60_000 })
+const card = (name: string) => ({
+  name,
+  start: place(47.6, -122.3),
+  canDrive: true,
+  seats: 4,
+  modes: { transit: true, taxi: true },
+})
+const trip = {
+  organizerName: 'Itay',
+  destination: { placeId: 'ChIJDaQL2StdkFQRZ5c7p9U5LQ8', ...place(47.74, -121.09) },
+  eventDate: '2026-09-19',
+  arriveBy: '11:30',
+  roundTrip: true,
+  returnDate: '',
+  returnAt: '16:00',
+}
+
+async function start(env: Env) {
+  const res = await handle(req('POST', '/api/carpools', { trip, people: [card('Itay')], driver: 0 }), env)
+  return { res, body: (await res.json()) as { id: string; adminToken: string; carpool: { driverId: string } } }
+}
+
+describe('carpool routes', () => {
+  it("don't exist until carpools launch", async () => {
+    const { env } = carpoolEnv('off')
+    expect((await start(env)).res.status).toBe(404)
+  })
+
+  it('start a carpool and keep only a hash of its admin token', async () => {
+    const { env, stores } = carpoolEnv()
+    const { res, body } = await start(env)
+    expect(res.status).toBe(201)
+    expect(body.id).toMatch(/^[0-9A-Za-z]{11}$/)
+    expect(body.carpool.driverId).toMatch(/^p/)
+    expect(JSON.stringify([...stores.values()])).not.toContain(body.adminToken)
+    expect(JSON.stringify(body.carpool)).not.toContain('adminHash')
+  })
+
+  it('show it to anyone with the link, and nothing to a wrong or malformed one', async () => {
+    const { env } = carpoolEnv()
+    const { body } = await start(env)
+    const res = await handle(req('GET', `/api/carpools/${body.id}`), env)
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { trip: { organizerName: string } }).trip.organizerName).toBe('Itay')
+    expect((await handle(req('GET', '/api/carpools/Zz9Zz9Zz9Zz'), env)).status).toBe(404)
+    expect((await handle(req('GET', '/api/carpools/short'), env)).status).toBe(404)
+  })
+
+  it('let people join, edit their own card, and nobody else’s', async () => {
+    const { env } = carpoolEnv()
+    const { body } = await start(env)
+    const people = `/api/carpools/${body.id}/people`
+    const priya = (await (await handle(req('POST', people, card('Priya')), env)).json()) as {
+      personId: string
+      editToken: string
+    }
+    const noam = (await (await handle(req('POST', people, card('Noam')), env)).json()) as { editToken: string }
+    const edit = (token?: string) =>
+      handle(req('PUT', `${people}/${priya.personId}`, { ...card('Priya'), seats: 2 }, token), env)
+
+    expect((await edit(priya.editToken)).status).toBe(200)
+    expect((await edit(noam.editToken)).status).toBe(403)
+    expect((await edit()).status).toBe(403)
+    expect((await edit(body.adminToken)).status).toBe(200)
+    expect((await handle(req('DELETE', `${people}/${priya.personId}`, undefined, priya.editToken), env)).status).toBe(200)
+  })
+
+  it('turn away a fifth person', async () => {
+    const { env } = carpoolEnv()
+    const { body } = await start(env)
+    const join = (name: string) => handle(req('POST', `/api/carpools/${body.id}/people`, card(name)), env)
+    for (const name of ['Priya', 'Noam', 'Theo']) expect((await join(name)).status).toBe(201)
+    expect((await join('Tyler')).status).toBe(409)
+  })
+
+  it("refuse a card that carries a place's name — the storage boundary holds at the door too", async () => {
+    const { env } = carpoolEnv()
+    const { body } = await start(env)
+    const named = { ...card('Priya'), start: { ...place(47.27, -122.49), name: 'Proctor District' } }
+    expect((await handle(req('POST', `/api/carpools/${body.id}/people`, named), env)).status).toBe(400)
+  })
+
+  it('let only the organizer change the trip', async () => {
+    const { env } = carpoolEnv()
+    const { body } = await start(env)
+    const change = (token?: string) =>
+      handle(req('PUT', `/api/carpools/${body.id}`, { trip: { ...trip, arriveBy: '10:00' } }, token), env)
+    expect((await change('not-the-admin-token-at-all')).status).toBe(403)
+    const res = await change(body.adminToken)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ version: 2, trip: { arriveBy: '10:00' } })
+  })
+
+  it('refuse other sites', async () => {
+    const { env } = carpoolEnv()
+    const res = await handle(req('POST', '/api/carpools', { trip }, undefined, 'cross-site'), env)
+    expect(res.status).toBe(403)
+  })
+})
