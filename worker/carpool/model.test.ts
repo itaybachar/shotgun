@@ -9,8 +9,10 @@ import {
   randomId,
   readPerson,
   readPlace,
+  readPlan,
   readTrip,
   removePerson,
+  savePlan,
   updatePerson,
   updateTrip,
   view,
@@ -161,6 +163,47 @@ describe('changes', () => {
     expect(updateTrip(s, trip, 'pItay0000', 'priya')).toMatchObject({ status: 403 })
     expect(updateTrip(s, trip, 'pNobody00', 'admin')).toMatchObject({ status: 400 })
     expect(ok(updateTrip(s, trip, undefined, 'admin'))).not.toHaveProperty('driverId')
+  })
+
+  describe('the plan', () => {
+    const withPriya = () => ok(join(fresh(), person('pPriya000', 'Priya'), 'priya'))
+    const plan = {
+      driverId: 'pItay0000',
+      venue: place,
+      out: { pPriya000: { kind: 'meet-transit' as const, spot: place, riderMode: 'transit' as const } },
+    }
+
+    it('is saved by the organizer only, and only naming riders who are in it', () => {
+      const s = withPriya()
+      expect(savePlan(s, plan, 'priya', NOW)).toMatchObject({ status: 403 })
+      expect(savePlan(s, { ...plan, out: { pNobody00: { kind: 'direct' } } }, 'admin', NOW)).toMatchObject({
+        status: 400,
+      })
+      expect(savePlan(s, { ...plan, out: { pItay0000: { kind: 'direct' } } }, 'admin', NOW)).toMatchObject({
+        status: 400,
+      })
+      const saved = ok(savePlan(s, plan, 'admin', NOW))
+      expect(saved.plan).toMatchObject({ basedOn: saved.version, plannedAt: NOW, driverId: 'pItay0000' })
+      expect(view(saved).stale).toBeUndefined()
+    })
+
+    it('goes stale when anything changes afterwards, and says what', () => {
+      const planned = ok(savePlan(withPriya(), plan, 'admin', NOW))
+      const joined = ok(join(planned, person('pNoam0000', 'Noam'), 'noam'))
+      expect(view(joined)).toMatchObject({ stale: true, staleBecause: 'Noam joined' })
+      const edited = ok(updatePerson(joined, { ...person('pPriya000', 'Priya'), seats: 1 }, 'priya'))
+      expect(view(edited).staleBecause).toBe("Priya's card changed")
+      expect(view(ok(savePlan(edited, plan, 'admin', NOW)))).not.toHaveProperty('stale')
+    })
+
+    it('arrives as decisions only: a spot carrying a name, or an unknown kind, is refused', () => {
+      expect(readPlan(plan, NOW)).toEqual(plan)
+      const named = { ...plan, out: { pPriya000: { kind: 'meet-transit', spot: { ...place, name: 'Northgate Station' } } } }
+      expect(readPlan(named, NOW)).toBeNull()
+      expect(readPlan({ ...plan, out: { pPriya000: { kind: 'teleport' } } }, NOW)).toBeNull()
+      // As a request body parses it: a real "__proto__" key, not a prototype.
+      expect(readPlan({ ...plan, out: JSON.parse('{"__proto__":{"kind":"direct"}}') }, NOW)).toBeNull()
+    })
   })
 
   it('shows anyone with the link everything but the token hashes', () => {

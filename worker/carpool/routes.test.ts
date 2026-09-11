@@ -119,6 +119,25 @@ describe('carpool routes', () => {
     expect(await res.json()).toMatchObject({ version: 2, trip: { arriveBy: '10:00' } })
   })
 
+  it("keep the organizer's plan, and say when a change has overtaken it", async () => {
+    const { env } = carpoolEnv()
+    const { body } = await start(env)
+    const people = `/api/carpools/${body.id}/people`
+    const priya = (await (await handle(req('POST', people, card('Priya')), env)).json()) as { personId: string; editToken: string }
+    const plan = {
+      driverId: body.carpool.driverId,
+      venue: trip.destination,
+      out: { [priya.personId]: { kind: 'direct' } },
+    }
+    const save = (token?: string) => handle(req('PUT', `/api/carpools/${body.id}/plan`, { plan }, token), env)
+    expect((await save(priya.editToken)).status).toBe(403)
+    expect(await (await save(body.adminToken)).json()).toMatchObject({ plan: { driverId: plan.driverId } })
+
+    await handle(req('POST', people, card('Noam')), env)
+    const now = await (await handle(req('GET', `/api/carpools/${body.id}`), env)).json()
+    expect(now).toMatchObject({ stale: true, staleBecause: 'Noam joined' })
+  })
+
   it('open a live feed only as a WebSocket, and only for our own pages', async () => {
     const { env } = carpoolEnv()
     const { body } = await start(env)

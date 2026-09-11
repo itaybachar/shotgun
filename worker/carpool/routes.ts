@@ -11,6 +11,7 @@ import {
   newPersonId,
   newToken,
   readPerson,
+  readPlan,
   readTrip,
   view,
   type Result,
@@ -25,6 +26,7 @@ const BODY_MAX = 16_384
  *   POST   /api/carpools                     start one → id + admin token
  *   GET    /api/carpools/:id                 read it (anyone with the link)
  *   PUT    /api/carpools/:id                 trip details and driver (admin)
+ *   PUT    /api/carpools/:id/plan            the plan, as decisions (admin)
  *   POST   /api/carpools/:id/people          join → person id + edit token
  *   PUT    /api/carpools/:id/people/:pid     edit a card (its owner, or admin)
  *   DELETE /api/carpools/:id/people/:pid     remove one (its owner, or admin)
@@ -49,6 +51,13 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
       }
       if (method === 'PUT') return await changeTrip(request, carpool)
       return notAllowed()
+    }
+    if (sub === 'plan') {
+      if (pid) return notFound()
+      if (method !== 'PUT') return notAllowed()
+      const b = (await body(request)) as Record<string, unknown> | undefined
+      const plan = readPlan(b?.plan, Date.now())
+      return plan ? reply(await carpool.savePlan(plan, await bearer(request))) : badRequest()
     }
     if (sub === 'ws') {
       if (pid) return notFound()

@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import type { StoredPerson } from '../src/people'
 import { carpoolOps } from './carpool/ops'
-import type { CarpoolState, CarpoolTrip, CarpoolView, Result } from './carpool/model'
+import type { CarpoolPlan, CarpoolState, CarpoolTrip, CarpoolView, Result } from './carpool/model'
 
 /**
  * One carpool: a thin shell over carpoolOps, with its state under one key,
@@ -73,5 +73,9 @@ export class Carpool extends DurableObject<Env> {
 
   async updateTrip(trip: CarpoolTrip, driverId: string | undefined, tokenHash: string | null) {
     return this.broadcast(await this.ops.updateTrip(trip, driverId, tokenHash))
+  }
+
+  async savePlan(plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>, tokenHash: string | null) {
+    return this.broadcast(await this.ops.savePlan(plan, tokenHash))
   }
 }

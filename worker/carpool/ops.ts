@@ -2,9 +2,11 @@ import type { StoredPerson } from '../../src/people'
 import {
   join,
   removePerson,
+  savePlan,
   updatePerson,
   updateTrip,
   view,
+  type CarpoolPlan,
   type CarpoolState,
   type CarpoolTrip,
   type CarpoolView,
@@ -50,6 +52,8 @@ export function carpoolOps(store: StateStore) {
       apply((s) => removePerson(s, personId, tokenHash)),
     updateTrip: (trip: CarpoolTrip, driverId: string | undefined, tokenHash: string | null) =>
       apply((s) => updateTrip(s, trip, driverId, tokenHash)),
+    savePlan: (plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>, tokenHash: string | null) =>
+      apply((s) => savePlan(s, plan, tokenHash, Date.now())),
   }
 }
 

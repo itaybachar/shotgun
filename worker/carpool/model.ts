@@ -1,4 +1,5 @@
 import type { StoredPerson, StoredPlace } from '../../src/people'
+import type { OptionKind } from '../../src/types'
 
 /**
  * A carpool as its Durable Object keeps it, and every change that can be made
@@ -41,6 +42,30 @@ interface Member {
   tokenHash?: string
 }
 
+/** One rider's part of the plan: how they link up with the car, and where. */
+export interface StoredDecision {
+  kind: OptionKind
+  spot?: StoredPlace
+  riderMode?: 'transit' | 'driving'
+  bringsOwnCar?: boolean
+}
+
+/**
+ * The plan, as decisions only. Google's terms don't allow durations, times or
+ * route lines to be stored, so whoever opens the carpool works those out again
+ * from these (src/engine/rebuild.ts).
+ */
+export interface CarpoolPlan {
+  /** The carpool's version when this plan was saved; any later change overtakes it. */
+  basedOn: number
+  plannedAt: number
+  driverId: string
+  /** The drop-off point the car was aimed at, snapped from the destination. */
+  venue: StoredPlace
+  out: Record<string, StoredDecision>
+  ret?: Record<string, StoredDecision>
+}
+
 export interface CarpoolState {
   id: string
   createdAt: number
@@ -50,6 +75,9 @@ export interface CarpoolState {
   trip: CarpoolTrip
   driverId?: string
   members: Member[]
+  plan?: CarpoolPlan
+  /** What changed since the plan was made, in words, for the "plan again" note. */
+  staleBecause?: string
 }
 
 /** What anyone holding the link may read: everything but the token hashes. */
@@ -59,6 +87,10 @@ export interface CarpoolView {
   trip: CarpoolTrip
   driverId?: string
   people: StoredPerson[]
+  plan?: CarpoolPlan
+  /** True once anything has changed since the plan was made. */
+  stale?: boolean
+  staleBecause?: string
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string }
@@ -68,6 +100,13 @@ const fail = (status: number, error: string): Result<never> => ({ ok: false, sta
 export function view(s: CarpoolState): CarpoolView {
   const v: CarpoolView = { id: s.id, version: s.version, trip: s.trip, people: s.members.map((m) => m.person) }
   if (s.driverId) v.driverId = s.driverId
+  if (s.plan) {
+    v.plan = s.plan
+    if (s.plan.basedOn < s.version) {
+      v.stale = true
+      if (s.staleBecause) v.staleBecause = s.staleBecause
+    }
+  }
   return v
 }
 
@@ -147,6 +186,65 @@ export function readTrip(x: unknown, now: number): CarpoolTrip | null {
   return trip
 }
 
+const KINDS: readonly OptionKind[] = [
+  'direct',
+  'meet-driver',
+  'meet-drive',
+  'meet-transit',
+  'meet-taxi',
+  'full-transit',
+  'own-car',
+]
+
+function readDecision(x: unknown, now: number): StoredDecision | null {
+  if (!isObj(x) || !onlyKeys(x, ['kind', 'spot', 'riderMode', 'bringsOwnCar'])) return null
+  if (!KINDS.includes(x.kind as OptionKind)) return null
+  const d: StoredDecision = { kind: x.kind as OptionKind }
+  if (x.spot !== undefined) {
+    const spot = readPlace(x.spot, now)
+    if (!spot) return null
+    d.spot = spot
+  }
+  if (x.riderMode !== undefined) {
+    if (x.riderMode !== 'transit' && x.riderMode !== 'driving') return null
+    d.riderMode = x.riderMode
+  }
+  if (x.bringsOwnCar !== undefined) {
+    if (typeof x.bringsOwnCar !== 'boolean') return null
+    if (x.bringsOwnCar) d.bringsOwnCar = true
+  }
+  return d
+}
+
+function readDecisions(x: unknown, now: number): Record<string, StoredDecision> | null {
+  if (!isObj(x)) return null
+  const entries = Object.entries(x)
+  if (entries.length > MAX_PEOPLE) return null
+  const out: Record<string, StoredDecision> = {}
+  for (const [pid, raw] of entries) {
+    const d = PERSON_ID.test(pid) ? readDecision(raw, now) : null
+    if (!d) return null
+    out[pid] = d
+  }
+  return out
+}
+
+/** A plan as the organizer's browser sends it: decisions only, in the storage-safe shape. */
+export function readPlan(x: unknown, now: number): Omit<CarpoolPlan, 'basedOn' | 'plannedAt'> | null {
+  if (!isObj(x) || !onlyKeys(x, ['driverId', 'venue', 'out', 'ret'])) return null
+  if (typeof x.driverId !== 'string' || !PERSON_ID.test(x.driverId)) return null
+  const venue = readPlace(x.venue, now)
+  const out = readDecisions(x.out, now)
+  if (!venue || !out) return null
+  const plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'> = { driverId: x.driverId, venue, out }
+  if (x.ret !== undefined) {
+    const ret = readDecisions(x.ret, now)
+    if (!ret) return null
+    plan.ret = ret
+  }
+  return plan
+}
+
 // ---------------------------------------------------------- ids and tokens
 
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
@@ -186,11 +284,15 @@ export async function hashToken(token: string): Promise<string> {
 
 // ---------------------------------------------------------------- changes
 
-const bumped = (s: CarpoolState, patch: Partial<CarpoolState>): CarpoolState => ({
-  ...s,
-  ...patch,
-  version: s.version + 1,
-})
+/**
+ * The next version. Any change after a plan overtakes it, and `because` says
+ * how, in words the "plan again" note can use as they are.
+ */
+function bumped(s: CarpoolState, patch: Partial<CarpoolState>, because: string): CarpoolState {
+  const next = { ...s, ...patch, version: s.version + 1 }
+  if (next.plan) next.staleBecause = because
+  return next
+}
 
 /** The admin can change anything; a person's own token changes their own card. */
 function mayEdit(s: CarpoolState, tokenHash: string | null, personId: string): boolean {
@@ -201,7 +303,7 @@ function mayEdit(s: CarpoolState, tokenHash: string | null, personId: string): b
 
 export function join(s: CarpoolState, person: StoredPerson, tokenHash: string): Result<CarpoolState> {
   if (s.members.length >= MAX_PEOPLE) return fail(409, 'This carpool is full.')
-  return { ok: true, value: bumped(s, { members: [...s.members, { person, tokenHash }] }) }
+  return { ok: true, value: bumped(s, { members: [...s.members, { person, tokenHash }] }, `${person.name} joined`) }
 }
 
 export function updatePerson(s: CarpoolState, person: StoredPerson, tokenHash: string | null): Result<CarpoolState> {
@@ -209,13 +311,18 @@ export function updatePerson(s: CarpoolState, person: StoredPerson, tokenHash: s
   if (at < 0) return fail(404, 'No such person in this carpool.')
   if (!mayEdit(s, tokenHash, person.id)) return fail(403, "That card isn't yours to change.")
   const members = s.members.map((m, i) => (i === at ? { ...m, person } : m))
-  return { ok: true, value: bumped(s, { members }) }
+  return { ok: true, value: bumped(s, { members }, `${person.name}'s card changed`) }
 }
 
 export function removePerson(s: CarpoolState, personId: string, tokenHash: string | null): Result<CarpoolState> {
-  if (!s.members.some((m) => m.person.id === personId)) return fail(404, 'No such person in this carpool.')
+  const leaving = s.members.find((m) => m.person.id === personId)
+  if (!leaving) return fail(404, 'No such person in this carpool.')
   if (!mayEdit(s, tokenHash, personId)) return fail(403, "That card isn't yours to remove.")
-  const next = bumped(s, { members: s.members.filter((m) => m.person.id !== personId) })
+  const next = bumped(
+    s,
+    { members: s.members.filter((m) => m.person.id !== personId) },
+    `${leaving.person.name} left`,
+  )
   if (next.driverId === personId) delete next.driverId
   return { ok: true, value: next }
 }
@@ -230,9 +337,32 @@ export function updateTrip(
   if (driverId !== undefined && !s.members.some((m) => m.person.id === driverId)) {
     return fail(400, "The driver has to be one of the carpool's people.")
   }
-  const next = bumped(s, { trip })
+  const next = bumped(s, { trip }, driverId === s.driverId ? 'The trip changed' : 'The driver changed')
   if (driverId === undefined) delete next.driverId
   else next.driverId = driverId
+  return { ok: true, value: next }
+}
+
+/**
+ * The organizer's plan, as decisions. Saving it makes its driver the
+ * carpool's driver and marks the version it was made against.
+ */
+export function savePlan(
+  s: CarpoolState,
+  plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>,
+  tokenHash: string | null,
+  now: number,
+): Result<CarpoolState> {
+  if (tokenHash !== s.adminHash) return fail(403, 'Only whoever started the carpool can plan it.')
+  const ids = new Set(s.members.map((m) => m.person.id))
+  if (!ids.has(plan.driverId)) return fail(400, "The driver has to be one of the carpool's people.")
+  const riders = [...Object.keys(plan.out), ...Object.keys(plan.ret ?? {})]
+  if (riders.some((id) => !ids.has(id) || id === plan.driverId)) {
+    return fail(400, "The plan names someone who isn't riding in this carpool.")
+  }
+  const version = s.version + 1
+  const next: CarpoolState = { ...s, version, driverId: plan.driverId, plan: { ...plan, basedOn: version, plannedAt: now } }
+  delete next.staleBecause
   return { ok: true, value: next }
 }
 

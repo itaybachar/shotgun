@@ -1,4 +1,5 @@
 import type { PersonModes, StoredPerson, StoredPlace } from './people'
+import type { OptionKind } from './types'
 
 /**
  * Carpools, from the browser's side: the calls to /api/carpools, the tokens
@@ -19,12 +20,35 @@ export interface CarpoolTrip {
   returnAt: string
 }
 
+/** One rider's part of a stored plan: how they link up, and where. */
+export interface StoredDecision {
+  kind: OptionKind
+  spot?: StoredPlace
+  riderMode?: 'transit' | 'driving'
+  bringsOwnCar?: boolean
+}
+
+export interface CarpoolPlan {
+  basedOn: number
+  plannedAt: number
+  driverId: string
+  venue: StoredPlace
+  out: Record<string, StoredDecision>
+  ret?: Record<string, StoredDecision>
+}
+
+export type NewPlan = Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>
+
 export interface CarpoolView {
   id: string
   version: number
   trip: CarpoolTrip
   driverId?: string
   people: StoredPerson[]
+  plan?: CarpoolPlan
+  /** Something has changed since the plan was made. */
+  stale?: boolean
+  staleBecause?: string
 }
 
 export type Answer<T> = { ok: true; value: T } | { ok: false; status: number; error: string }
@@ -64,6 +88,9 @@ export const removePerson = (id: string, personId: string, token: string) =>
 
 export const saveTrip = (id: string, trip: CarpoolTrip, driverId: string | undefined, token: string) =>
   call<CarpoolView>('PUT', `/api/carpools/${id}`, { trip, driverId }, token)
+
+export const savePlan = (id: string, plan: NewPlan, token: string) =>
+  call<CarpoolView>('PUT', `/api/carpools/${id}/plan`, { plan }, token)
 
 export function carpoolUrl(id: string): string {
   return `${window.location.origin}/carpool/${id}`
