@@ -163,6 +163,12 @@ export interface TravelOption {
    * for the trip. Distinct from riderMode 'driving', which a cab shares.
    */
   bringsOwnCar?: boolean
+  /**
+   * Rebuilt from a stored carpool plan without this rider's own leg (see
+   * rebuild.ts): where and when the car meets them is exact, but their own
+   * travel times aren't known, so the timeline leaves their side out.
+   */
+  sketch?: boolean
 }
 
 export interface FriendPlan {

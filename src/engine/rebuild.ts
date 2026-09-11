@@ -1,0 +1,208 @@
+import type { CombinedPlan, Friend, OptionKind, Place, TravelOption } from '../types'
+import type { RoutingProvider } from '../providers/RoutingProvider'
+import { baseRoute, buildCombined, trimWalk, type DirectionInput } from './optimizer'
+import { minutesBetween } from './schedule'
+import { gasCostUSD } from './gas'
+import { taxiFareUSD } from './taxi'
+import { haversineKm } from './geo'
+
+/*
+ * A carpool keeps its plan as decisions only: who drives, and for each rider
+ * how they link up with the car and where. Google's terms don't let durations,
+ * times or route lines be stored, so whoever opens the carpool works those out
+ * again — the car's route through the chosen stops, and their own leg — for a
+ * handful of calls instead of the whole search that found the plan.
+ */
+
+/** One rider's part of a plan: how they link up, and where. Nothing Google timed. */
+export interface Decision {
+  kind: OptionKind
+  /** Where the car meets them, when that's neither their own door nor the driver's place. */
+  spot?: Place
+  riderMode?: 'transit' | 'driving'
+  bringsOwnCar?: boolean
+}
+
+const SPOT_KINDS: readonly OptionKind[] = ['meet-transit', 'meet-drive', 'meet-taxi']
+
+export function decisionOf(o: TravelOption): Decision {
+  const d: Decision = { kind: o.kind }
+  if (SPOT_KINDS.includes(o.kind) && o.meetingPoint) d.spot = o.meetingPoint
+  if (o.riderMode) d.riderMode = o.riderMode
+  if (o.bringsOwnCar) d.bringsOwnCar = true
+  return d
+}
+
+/** A rider as the car sees them: where it meets them is exact, their own times aren't known. */
+export function sketchOf(friend: Friend, d: Decision, input: DirectionInput): TravelOption {
+  const driverHome = input.direction === 'return' ? input.driverTo : input.driverFrom
+  const meetingPoint =
+    d.kind === 'direct' ? (friend.place ?? undefined) : d.kind === 'meet-driver' ? driverHome : d.spot
+  const o: TravelOption = {
+    id: `${friend.id}:${d.kind}${d.bringsOwnCar ? ':car' : ''}`,
+    kind: d.kind,
+    friendId: friend.id,
+    title: '',
+    driverAddedMin: 0,
+    friendMin: 0,
+    waitMin: 0,
+    totalScoreMin: 0,
+    reason: '',
+    warnings: [],
+    riderTotalMin: 0,
+    sketch: true,
+  }
+  if (meetingPoint) o.meetingPoint = meetingPoint
+  if (d.riderMode) o.riderMode = d.riderMode
+  if (d.bringsOwnCar) o.bringsOwnCar = true
+  return o
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10
+const round2 = (n: number) => Math.round(n * 100) / 100
+
+/**
+ * The reader's own leg, worked out again from their start: one route at most,
+ * anchored on when the car reaches them — which the rebuilt car route has just
+ * said. Rider drives stay untimed, as they are when planning. Falls back to
+ * the sketch when there's no route, so the car's side still shows.
+ */
+async function ownLeg(
+  provider: RoutingProvider,
+  friend: Friend,
+  d: Decision,
+  input: DirectionInput,
+  car: CombinedPlan,
+): Promise<TravelOption> {
+  const sketch = sketchOf(friend, d, input)
+  const from = friend.place?.location
+  if (!from) return sketch
+  const s = input.settings
+  const isReturn = input.direction === 'return'
+  const driverHome = isReturn ? input.driverTo : input.driverFrom
+  const event = isReturn ? input.driverFrom : input.driverTo
+  const stop = car.stops.find((st) => st.friendId === friend.id)
+  const { sketch: _, ...own } = sketch as TravelOption & { sketch?: boolean }
+
+  const drive = (a: Place['location'], b: Place['location']) =>
+    provider.route({ origin: a, destination: b, mode: 'driving' })
+
+  switch (d.kind) {
+    case 'direct':
+      break
+    case 'meet-transit': {
+      if (!d.spot || !stop) return sketch
+      const r = await provider.route(
+        isReturn
+          ? { origin: d.spot.location, destination: from, mode: 'transit', departureTime: stop.time }
+          : { origin: from, destination: d.spot.location, mode: 'transit', arrivalTime: stop.time },
+      )
+      if (!r) return sketch
+      const steps = r.transitSteps ?? []
+      own.transitSteps = steps
+      own.riderMode = 'transit'
+      own.friendMin = round1(r.durationMin - trimWalk(steps, isReturn ? 'lead' : 'trail'))
+      own.waitMin = !isReturn && r.arrivalTime ? round1(Math.max(0, minutesBetween(r.arrivalTime, stop.time))) : 0
+      // The station's real name, off the route that reaches it — the carpool
+      // only kept its coordinates.
+      const legs = steps.filter((st) => st.kind === 'transit')
+      const edge = isReturn ? legs[0] : legs[legs.length - 1]
+      const stopName = isReturn ? edge?.departStop : edge?.arriveStop
+      const stopAt = isReturn ? edge?.departStopLocation : edge?.arriveStopLocation
+      if (stopName && stopAt && haversineKm(stopAt, d.spot.location) < 0.5) {
+        own.meetingPoint = { ...d.spot, name: stopName }
+      }
+      break
+    }
+    case 'meet-drive':
+    case 'meet-taxi': {
+      if (!d.spot) return sketch
+      const r = isReturn ? await drive(d.spot.location, from) : await drive(from, d.spot.location)
+      if (!r) return sketch
+      own.riderMode = 'driving'
+      own.friendMin = round1(r.durationMin)
+      own.costUSD = round2(
+        d.kind === 'meet-drive' ? gasCostUSD(r.distanceKm, s) : taxiFareUSD(r.distanceKm, r.durationMin, s),
+      )
+      break
+    }
+    case 'meet-driver': {
+      if (d.riderMode === 'transit') {
+        const r = await provider.route(
+          isReturn
+            ? { origin: driverHome.location, destination: from, mode: 'transit', departureTime: car.arrive }
+            : { origin: from, destination: driverHome.location, mode: 'transit', arrivalTime: car.depart },
+        )
+        if (!r) return sketch
+        own.transitSteps = r.transitSteps
+        own.friendMin = round1(r.durationMin)
+        own.waitMin =
+          !isReturn && r.arrivalTime ? round1(Math.max(0, minutesBetween(r.arrivalTime, car.depart))) : 0
+      } else {
+        const r = isReturn ? await drive(driverHome.location, from) : await drive(from, driverHome.location)
+        if (!r) return sketch
+        own.friendMin = round1(r.durationMin)
+        own.costUSD = round2(
+          d.bringsOwnCar ? gasCostUSD(r.distanceKm, s) : taxiFareUSD(r.distanceKm, r.durationMin, s),
+        )
+      }
+      break
+    }
+    case 'full-transit': {
+      const r = await provider.route(
+        isReturn
+          ? { origin: event.location, destination: from, mode: 'transit', departureTime: input.departAt }
+          : { origin: from, destination: event.location, mode: 'transit', arrivalTime: input.arriveBy },
+      )
+      if (!r) return sketch
+      own.transitSteps = r.transitSteps
+      own.riderMode = 'transit'
+      own.friendMin = round1(r.durationMin)
+      break
+    }
+    case 'own-car': {
+      const r = isReturn ? await drive(event.location, from) : await drive(from, event.location)
+      if (!r) return sketch
+      own.riderMode = 'driving'
+      own.friendMin = round1(r.durationMin)
+      own.costUSD = round2(gasCostUSD(r.distanceKm, s))
+      break
+    }
+  }
+  own.riderTotalMin = round1(own.friendMin + own.waitMin)
+  return own
+}
+
+export interface Rebuilt {
+  /** The car's plan: every stop exact, and the reader's own side filled in. */
+  plan: CombinedPlan
+  /** The reader's own option, when they ride in this direction and their leg was found. */
+  own?: TravelOption
+}
+
+/**
+ * One direction of a stored plan, for one reader. The driver's base route is
+ * asked for exactly as planning asks for it, so the car goes through the same
+ * stops at the same times; `readerId` is whoever is looking, whose own leg is
+ * the only one worth a call. Pass null to rebuild the car alone.
+ */
+export async function rebuildDirection(
+  provider: RoutingProvider,
+  input: DirectionInput,
+  decisions: Record<string, Decision>,
+  readerId: string | null,
+): Promise<Rebuilt> {
+  const { base, departApprox } = await baseRoute(provider, input)
+  const riders = input.friends.filter((f) => decisions[f.id])
+  const sketches = riders.map((f) => sketchOf(f, decisions[f.id], input))
+  const car = await buildCombined(provider, input, base, sketches, input.friends, departApprox)
+
+  const reader = riders.find((f) => f.id === readerId)
+  if (!reader) return { plan: car }
+  const own = await ownLeg(provider, reader, decisions[reader.id], input, car)
+  if (own.sketch) return { plan: car }
+  const chosen = sketches.map((o) => (o.friendId === reader.id ? own : o))
+  // Same stops, so the car's route is the one just fetched.
+  const plan = await buildCombined(provider, input, base, chosen, input.friends, departApprox, car.driverRoute)
+  return { plan, own }
+}

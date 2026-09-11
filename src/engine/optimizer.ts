@@ -235,16 +235,15 @@ function makeCandidates(base: RouteResult, depart: Date, fractions: number[]): C
   }))
 }
 
-export async function planDirection(
+/**
+ * The driver's route with nobody in it, and roughly when the car leaves. Every
+ * detour is measured against this, so planning and rebuilding a stored plan
+ * (rebuild.ts) must ask for it the same way.
+ */
+export async function baseRoute(
   provider: RoutingProvider,
   input: DirectionInput,
-  onProgress?: ProgressFn,
-): Promise<DirectionResult> {
-  onProgress?.(
-    input.direction === 'outbound'
-      ? `Computing ${voice(input.driverName).whose} route out…`
-      : 'Computing the route home…',
-  )
+): Promise<{ base: RouteResult; departApprox: Date }> {
   // On a return leg this is the only base call, so it carries the toll request.
   // Outbound re-asks with a departure time below, and the tolls ride on that
   // one instead — no point pricing a route we are about to throw away.
@@ -278,8 +277,6 @@ export async function planDirection(
       departApprox = addMinutes(input.arriveBy as Date, -(timed.durationMin + DEPART_SLACK_MIN))
     }
   }
-  // Dense sampling is fine here: these feed one Distance Matrix call, not Directions.
-  const candidates = makeCandidates(base, departApprox, SAMPLE_FRACTIONS)
 
   // Came back on the base route itself rather than as its own billed request.
   // The one gap is an outbound trip already in the past, which skips the timed
@@ -295,6 +292,22 @@ export async function planDirection(
     })
     if (priced) base = priced
   }
+  return { base, departApprox }
+}
+
+export async function planDirection(
+  provider: RoutingProvider,
+  input: DirectionInput,
+  onProgress?: ProgressFn,
+): Promise<DirectionResult> {
+  onProgress?.(
+    input.direction === 'outbound'
+      ? `Computing ${voice(input.driverName).whose} route out…`
+      : 'Computing the route home…',
+  )
+  const { base, departApprox } = await baseRoute(provider, input)
+  // Dense sampling is fine here: these feed one Distance Matrix call, not Directions.
+  const candidates = makeCandidates(base, departApprox, SAMPLE_FRACTIONS)
   const baseTollsUSD: number | null = base.tollsUSD ?? null
 
   // Riders are planned concurrently. Each one's options depend only on the
@@ -978,7 +991,7 @@ async function planFriend(
   }
 }
 
-function trimWalk(steps: TransitStep[], side: 'lead' | 'trail'): number {
+export function trimWalk(steps: TransitStep[], side: 'lead' | 'trail'): number {
   const arr = side === 'lead' ? steps : [...steps].reverse()
   let sum = 0
   for (const st of arr) {
@@ -1005,6 +1018,8 @@ export async function buildCombined(
   /** Outbound legs have no departAt; pass DirectionResult.departApprox so the
    *  final route is asked for with a time like every other route in the plan. */
   departApprox?: Date,
+  /** The route through these same stops, when it's already been fetched. */
+  known?: RouteResult,
 ): Promise<CombinedPlan> {
   const s = input.settings
   const isReturn = input.direction === 'return'
@@ -1022,7 +1037,8 @@ export async function buildCombined(
   const friendOf = (id: string) => friends.find((f) => f.id === id) as Friend
 
   let route = base
-  if (riders.length) {
+  if (riders.length && known) route = known
+  else if (riders.length) {
     const r = await provider.route({
       origin: input.driverFrom.location,
       destination: input.driverTo.location,
@@ -1089,7 +1105,10 @@ export async function buildCombined(
     const f = friendOf(stop.friendId)
     if (!isReturn) {
       const setOff = addMinutes(stop.time, -(opt.friendMin + opt.waitMin + 5))
-      if (opt.kind === 'meet-drive') {
+      // A sketched rider's own times aren't known; only the car's side is.
+      if (opt.sketch) {
+        // nothing on their side
+      } else if (opt.kind === 'meet-drive') {
         ev.push({ time: setOff, who: f.name, icon: 'drive', text: `${f.name} drives out to ${stop.place.name}` })
       } else if (opt.kind === 'meet-taxi') {
         ev.push({ time: setOff, who: f.name, icon: 'taxi', text: `${f.name} grabs a cab to ${stop.place.name}` })
@@ -1121,7 +1140,9 @@ export async function buildCombined(
             ? `Drop ${f.name} at their door`
             : `Drop ${f.name} — ${stop.place.name}`,
       })
-      if (opt.kind === 'meet-transit') {
+      if (opt.sketch) {
+        // their way home from the drop isn't known
+      } else if (opt.kind === 'meet-transit') {
         ev.push({
           time: addMinutes(stop.time, opt.friendMin + opt.waitMin),
           who: f.name,
@@ -1149,14 +1170,16 @@ export async function buildCombined(
   for (const o of atDriver) {
     const f = friendOf(o.friendId)
     if (!isReturn) {
-      ev.push({
-        time: addMinutes(depart, -(o.friendMin + o.waitMin)),
-        who: f.name,
-        icon: o.transitSteps ? 'transit' : 'drive',
-        text: `${f.name} sets off for ${d.whose} place — ${
-          transitSummary(o.transitSteps) || (o.bringsOwnCar ? 'driving over' : 'on their way over')
-        }`,
-      })
+      if (!o.sketch) {
+        ev.push({
+          time: addMinutes(depart, -(o.friendMin + o.waitMin)),
+          who: f.name,
+          icon: o.transitSteps ? 'transit' : 'drive',
+          text: `${f.name} sets off for ${d.whose} place — ${
+            transitSummary(o.transitSteps) || (o.bringsOwnCar ? 'driving over' : 'on their way over')
+          }`,
+        })
+      }
       ev.push({
         time: addMinutes(depart, -1),
         who: f.name,
@@ -1172,17 +1195,21 @@ export async function buildCombined(
           ? `${f.name} gets in their own car at ${d.whose} place`
           : `${f.name} carries on from ${d.whose} place — ${transitSummary(o.transitSteps) || 'their own way home'}`,
       })
-      ev.push({
-        time: addMinutes(arrive, o.friendMin + o.waitMin),
-        who: f.name,
-        icon: 'arrive',
-        text: `${f.name} gets home`,
-      })
+      if (!o.sketch) {
+        ev.push({
+          time: addMinutes(arrive, o.friendMin + o.waitMin),
+          who: f.name,
+          icon: 'arrive',
+          text: `${f.name} gets home`,
+        })
+      }
     }
   }
 
   for (const o of solo) {
     const f = friendOf(o.friendId)
+    // Travelling on their own: without their leg there's nothing to place in time.
+    if (o.sketch) continue
     if (o.kind === 'own-car') {
       const setOff = isReturn ? arrive : addMinutes(arrive, -o.friendMin)
       ev.push({
