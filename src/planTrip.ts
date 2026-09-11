@@ -1,4 +1,5 @@
-import type { CombinedPlan, CostSettings, Friend, Place, TravelOption } from './types'
+import type { CombinedPlan, CostSettings, Direction, Friend, Place, TravelOption } from './types'
+import type { PlanBundle, Selections } from './planBundle'
 import type { RoutingProvider } from './providers/RoutingProvider'
 import { buildCombined, planDirection, type DirectionInput, type DirectionResult } from './engine/optimizer'
 import { reconcileReturn } from './engine/returnLeg'
@@ -128,3 +129,43 @@ export async function runPlan(
 
 /** The picks, taken from a planned trip, in the order the engine offered them. */
 export const picked = chosen
+
+/**
+ * A rider's pick changed. The new selections, with the ride home re-gated
+ * against a new ride out, and which directions' car plans that touched.
+ * Synchronous, so the pick can show before the car's route comes back.
+ */
+export function nextSelections(
+  bundle: PlanBundle,
+  sel: Selections,
+  dir: Direction,
+  friendId: string,
+  optionId: string,
+): { sel: Selections; dirty: Set<Direction> } {
+  const next: Selections = { out: { ...sel.out }, ret: { ...sel.ret } }
+  next[dir === 'outbound' ? 'out' : 'ret'][friendId] = optionId
+  const dirty = new Set<Direction>([dir])
+  if (dir === 'outbound' && bundle.ret && bundle.retInput) {
+    const before = JSON.stringify(next.ret)
+    reconcileReturn(bundle.out, bundle.ret, next.out, next.ret, bundle.outInput)
+    if (before !== JSON.stringify(next.ret)) dirty.add('return')
+  }
+  return { sel: next, dirty }
+}
+
+/** The car's plan again for the directions a pick touched. */
+export async function combinedFor(
+  provider: RoutingProvider,
+  bundle: PlanBundle,
+  sel: Selections,
+  dirty: Set<Direction>,
+): Promise<{ out?: CombinedPlan; ret?: CombinedPlan }> {
+  const patch: { out?: CombinedPlan; ret?: CombinedPlan } = {}
+  if (dirty.has('outbound')) {
+    patch.out = await buildCombined(provider, bundle.outInput, bundle.out.base, chosen(bundle.out, sel.out), bundle.friends, bundle.out.departApprox)
+  }
+  if (dirty.has('return') && bundle.ret && bundle.retInput) {
+    patch.ret = await buildCombined(provider, bundle.retInput, bundle.ret.base, chosen(bundle.ret, sel.ret), bundle.friends, bundle.ret.departApprox)
+  }
+  return patch
+}

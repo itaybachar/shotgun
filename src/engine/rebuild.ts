@@ -176,6 +176,8 @@ async function ownLeg(
 export interface Rebuilt {
   /** The car's plan: every stop exact, and the reader's own side filled in. */
   plan: CombinedPlan
+  /** Every rider's option as rebuilt — sketches, and the reader's own in full. For the map. */
+  chosen: TravelOption[]
   /** The reader's own option, when they ride in this direction and their leg was found. */
   own?: TravelOption
 }
@@ -198,11 +200,11 @@ export async function rebuildDirection(
   const car = await buildCombined(provider, input, base, sketches, input.friends, departApprox)
 
   const reader = riders.find((f) => f.id === readerId)
-  if (!reader) return { plan: car }
+  if (!reader) return { plan: car, chosen: sketches }
   const own = await ownLeg(provider, reader, decisions[reader.id], input, car)
-  if (own.sketch) return { plan: car }
+  if (own.sketch) return { plan: car, chosen: sketches }
   const chosen = sketches.map((o) => (o.friendId === reader.id ? own : o))
   // Same stops, so the car's route is the one just fetched.
   const plan = await buildCombined(provider, input, base, chosen, input.friends, departApprox, car.driverRoute)
-  return { plan, own }
+  return { plan, chosen, own }
 }

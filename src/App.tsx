@@ -14,10 +14,8 @@ import { countingProvider, type CountingProvider } from './providers/counting'
 import { resolveTripTimeZone } from './engine/timezone'
 import ClosedSign from './components/ClosedSign'
 import { MockProvider } from './providers/mock'
-import { buildCombined, type DirectionResult } from './engine/optimizer'
-import { reconcileReturn } from './engine/returnLeg'
 import { deviceTimeZone, todayStr } from './engine/schedule'
-import { runPlan, tripTimes } from './planTrip'
+import { combinedFor, nextSelections, runPlan, tripTimes } from './planTrip'
 import { COSTS_STORAGE, loadSettings } from './settings'
 import type { PlanBundle, Selections } from './planBundle'
 import { readTripHash, tripLink } from './engine/shareLink'
@@ -39,12 +37,6 @@ const KEY_STORAGE = 'shotgun.gmaps-key'
  *  real multi-second plan never feels artificially held back. */
 const MIN_BUSY_MS = 500
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-
-function chosen(dirRes: DirectionResult, m: Record<string, string>) {
-  return dirRes.friendPlans
-    .map((fp) => fp.options.find((o) => o.id === m[fp.friendId]))
-    .filter((o): o is NonNullable<typeof o> => !!o)
-}
 
 /**
  * A rider's link short-circuits the whole app: everything they need came out of
@@ -417,41 +409,13 @@ function Planner() {
 
   async function handleSelect(dir: Direction, friendId: string, optionId: string) {
     if (!bundle) return
-    const next: Selections = { out: { ...sel.out }, ret: { ...sel.ret } }
-    next[dir === 'outbound' ? 'out' : 'ret'][friendId] = optionId
-
-    const dirty = new Set<Direction>([dir])
-    if (dir === 'outbound' && bundle.ret && bundle.retInput) {
-      const before = JSON.stringify(next.ret)
-      reconcileReturn(bundle.out, bundle.ret, next.out, next.ret, bundle.outInput)
-      if (before !== JSON.stringify(next.ret)) dirty.add('return')
-    }
+    const { sel: next, dirty } = nextSelections(bundle, sel, dir, friendId, optionId)
     setSel(next)
 
     const seq = ++seqRef.current
     setCombinedBusy(true)
     try {
-      const patch: { out?: CombinedPlan; ret?: CombinedPlan } = {}
-      if (dirty.has('outbound')) {
-        patch.out = await buildCombined(
-          provider,
-          bundle.outInput,
-          bundle.out.base,
-          chosen(bundle.out, next.out),
-          bundle.friends,
-          bundle.out.departApprox,
-        )
-      }
-      if (dirty.has('return') && bundle.ret && bundle.retInput) {
-        patch.ret = await buildCombined(
-          provider,
-          bundle.retInput,
-          bundle.ret.base,
-          chosen(bundle.ret, next.ret),
-          bundle.friends,
-          bundle.ret.departApprox,
-        )
-      }
+      const patch = await combinedFor(provider, bundle, next, dirty)
       if (seq === seqRef.current) setCombined((c) => ({ ...c, ...patch }))
     } catch (e) {
       if (seq === seqRef.current) setError((e as Error).message)

@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { RoutingProvider } from '../providers/RoutingProvider'
-import type { CombinedPlan, Friend, Place, TravelOption } from '../types'
+import type { CombinedPlan, Direction, Friend, Place, TravelOption } from '../types'
+import type { PlanBundle, Selections } from '../planBundle'
 import { fromStored, fromStoredPlace, planInput, toStoredPlace, type Person } from '../people'
 import {
+  carpoolUrl,
   claimCarpool,
   placeKey,
   savePlan,
@@ -14,12 +16,15 @@ import {
 } from '../carpool'
 import { usingOwnKey } from '../devMode'
 import { loadSettings } from '../settings'
-import { picked, runPlan, tripTimes } from '../planTrip'
+import { combinedFor, nextSelections, picked, runPlan, tripTimes } from '../planTrip'
 import { decisionOf, rebuildDirection, type Decision, type Rebuilt } from '../engine/rebuild'
 import { resolveTripTimeZone } from '../engine/timezone'
 import { deviceTimeZone, fmtTime } from '../engine/schedule'
 import { stubFromPlan } from '../engine/shareText'
 import RiderStub from './RiderStub'
+import ResultsView from './ResultsView'
+import MapView from './MapView'
+import SchematicView from './SchematicView'
 import Icon from './Icons'
 
 interface Props {
@@ -38,7 +43,25 @@ interface Mine {
   tz: string | null
   friend?: Friend
   venue: Place
+  origin: Place
+  riders: Friend[]
   driverName?: string
+}
+
+/**
+ * The organizer's full plan, straight after planning: every option, so picks
+ * can change. It lives only in the organizer's browser (Google's answers may
+ * not be kept); after a reload they see what everyone else sees, until they
+ * plan again.
+ */
+interface Results {
+  bundle: PlanBundle
+  sel: Selections
+  combined: { out?: CombinedPlan; ret?: CombinedPlan }
+  tz: string | null
+  computedAt: Date
+  venue: Place
+  driverId: string
 }
 
 /** How a rider links up, in a few words, for anyone looking at the plan. */
@@ -72,7 +95,16 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
   const [error, setError] = useState<string | null>(null)
   const [spots, setSpots] = useState<Record<string, string>>({})
   const [mine, setMine] = useState<Mine | null>(null)
+  const [results, setResults] = useState<Results | null>(null)
+  const [tab, setTab] = useState<Direction>('outbound')
+  const [combinedBusy, setCombinedBusy] = useState(false)
+  const pickSeq = useRef(0)
   const plan = carpool.plan
+
+  // A change from anyone overtakes the organizer's results along with the plan.
+  useEffect(() => {
+    if (carpool.stale) setResults(null)
+  }, [carpool.stale])
   const peopleById = new Map(carpool.people.map((p) => [p.id, p]))
   const destinationName = names[placeKey(carpool.trip.destination)] ?? 'the destination'
 
@@ -108,9 +140,11 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
   // A member's own view: the car's route through the planned stops and their
   // own leg, looked up again now — never kept.
   const basedOn = plan?.basedOn
+  const showingResults = !!results
   useEffect(() => {
     setMine(null)
-    if (!plan || carpool.stale || !keys.me) return
+    // The organizer looking at their full results already has every time.
+    if (!plan || carpool.stale || !keys.me || showingResults) return
     const reader = keys.me
     let cancelled = false
     ;(async () => {
@@ -180,7 +214,9 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
               who,
             )
           : undefined
-      if (!cancelled) setMine({ out, ret, tz, friend: riders.find((f) => f.id === reader), venue: dest, driverName })
+      if (!cancelled) {
+        setMine({ out, ret, tz, friend: riders.find((f) => f.id === reader), venue: dest, origin, riders, driverName })
+      }
     })().catch((e) => {
       if (!cancelled) setError(`Couldn't work out your times: ${(e as Error).message}`)
     })
@@ -188,7 +224,53 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
       cancelled = true
     }
     // The plan's version stands in for the plan; names only relabel it.
-  }, [basedOn, carpool.stale, keys.me, provider])
+  }, [basedOn, carpool.stale, keys.me, provider, showingResults])
+
+  /** The picks as decisions — all the carpool keeps of them — saved for everyone. */
+  async function saveDecisions(r: Results): Promise<void> {
+    if (!keys.admin) return
+    const now = Date.now()
+    const keep = (options: TravelOption[]) =>
+      Object.fromEntries(
+        options.map((o) => {
+          const d = decisionOf(o)
+          const stored: StoredDecision = { kind: d.kind }
+          if (d.spot) stored.spot = toStoredPlace(d.spot, now)
+          if (d.riderMode) stored.riderMode = d.riderMode
+          if (d.bringsOwnCar) stored.bringsOwnCar = true
+          return [o.friendId, stored]
+        }),
+      )
+    const next: NewPlan = {
+      driverId: r.driverId,
+      venue: toStoredPlace(r.venue, now),
+      out: keep(picked(r.bundle.out, r.sel.out)),
+    }
+    if (r.bundle.ret) next.ret = keep(picked(r.bundle.ret, r.sel.ret))
+    const saved = await savePlan(id, next, keys.admin)
+    if (saved.ok) onCarpool(saved.value)
+    else setError(saved.error)
+  }
+
+  /** The organizer changed a pick: the car's plan again, then the carpool's copy. */
+  async function onPick(dir: Direction, friendId: string, optionId: string) {
+    if (!results) return
+    const { sel, dirty } = nextSelections(results.bundle, results.sel, dir, friendId, optionId)
+    setResults({ ...results, sel })
+    const seq = ++pickSeq.current
+    setCombinedBusy(true)
+    try {
+      const patch = await combinedFor(provider, results.bundle, sel, dirty)
+      if (seq !== pickSeq.current) return
+      const next = { ...results, sel, combined: { ...results.combined, ...patch } }
+      setResults(next)
+      await saveDecisions(next)
+    } catch (e) {
+      if (seq === pickSeq.current) setError((e as Error).message)
+    } finally {
+      if (seq === pickSeq.current) setCombinedBusy(false)
+    }
+  }
 
   async function planIt() {
     if (!keys.admin) return
@@ -237,32 +319,39 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
           return
         }
       }
+      // The results talk to the driver as "you" only when that's who planned.
+      const driverName = driver.id === keys.me ? undefined : driver.name
       const planned = await runPlan(
         provider,
-        { origin, destination: dest, riders, arrive: times.arrive, returnDepart: times.returnDepart, settings: loadSettings() },
+        {
+          origin,
+          destination: dest,
+          riders,
+          arrive: times.arrive,
+          returnDepart: times.returnDepart,
+          settings: loadSettings(),
+          ...(driverName ? { driverName } : {}),
+        },
         setBusy,
       )
-      const now = Date.now()
-      const keep = (options: TravelOption[]) =>
-        Object.fromEntries(
-          options.map((o) => {
-            const d = decisionOf(o)
-            const stored: StoredDecision = { kind: d.kind }
-            if (d.spot) stored.spot = toStoredPlace(d.spot, now)
-            if (d.riderMode) stored.riderMode = d.riderMode
-            if (d.bringsOwnCar) stored.bringsOwnCar = true
-            return [o.friendId, stored]
-          }),
-        )
-      const next: NewPlan = {
+      const next: Results = {
+        bundle: {
+          out: planned.out,
+          ret: planned.ret,
+          outInput: planned.outInput,
+          retInput: planned.retInput,
+          friends: riders,
+        },
+        sel: { out: planned.selOut, ret: planned.selRet },
+        combined: { out: planned.outCombined, ret: planned.retCombined },
+        tz,
+        computedAt: new Date(),
+        venue: planned.venue,
         driverId: driver.id,
-        venue: toStoredPlace(planned.venue, now),
-        out: keep(picked(planned.out, planned.selOut)),
       }
-      if (planned.ret) next.ret = keep(picked(planned.ret, planned.selRet))
-      const r = await savePlan(id, next, keys.admin)
-      if (r.ok) onCarpool(r.value)
-      else setError(r.error)
+      setTab('outbound')
+      setResults(next)
+      await saveDecisions(next)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -294,6 +383,28 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
       </tbody>
     </table>
   )
+
+  /** The car's route, as the member's own browser rebuilt it — no extra calls to draw. */
+  const routeMap = (m: Mine) => {
+    const stops = m.out.chosen.filter((o) => o.kind !== 'full-transit' && o.meetingPoint)
+    return (
+      <div className="bleed plan-map">
+        {provider.id === 'google' ? (
+          <MapView
+            plan={m.out.plan}
+            driverFrom={m.origin}
+            driverTo={m.venue}
+            friends={m.riders}
+            selectedOptions={stops}
+          />
+        ) : (
+          <div className="shell">
+            <SchematicView originName={m.origin.name} destName={m.venue.name} friends={m.riders} selectedOptions={stops} />
+          </div>
+        )}
+      </div>
+    )
+  }
 
   const iAmDriving = !!plan && keys.me === plan.driverId
   const stub =
@@ -336,7 +447,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
         </div>
       )}
 
-      {plan && (
+      {plan && !results && (
         <div className={`plan-outline ${carpool.stale ? 'stale' : ''}`}>
           <p className="person-line">
             <b>{driverSp?.name ?? 'Someone'}</b> drives.
@@ -355,6 +466,8 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
         <p className="person-line">Join the carpool to see your own times.</p>
       )}
 
+      {mine && routeMap(mine)}
+
       {mine && iAmDriving && (
         <div className="plan-mine">
           <div className="panel-title">Your drive</div>
@@ -371,6 +484,27 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
       {stub && (
         <div className="plan-mine">
           <RiderStub data={stub} />
+        </div>
+      )}
+
+      {results?.combined.out && (
+        <div className="carpool-results">
+          <p className="person-line">
+            Change anyone's pick below and it's saved for the whole carpool as you go.
+          </p>
+          <ResultsView
+            bundle={results.bundle}
+            sel={results.sel}
+            combined={results.combined}
+            tab={tab}
+            onTab={setTab}
+            onSelect={(d, f, o) => void onPick(d, f, o)}
+            providerId={provider.id}
+            combinedBusy={combinedBusy}
+            buildTripLink={() => carpoolUrl(id)}
+            tripTz={results.tz}
+            computedAt={results.computedAt}
+          />
         </div>
       )}
 

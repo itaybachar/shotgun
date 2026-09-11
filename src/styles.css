@@ -886,6 +886,15 @@ input[type='range'] {
   margin-top: 14px;
 }
 
+.plan-map {
+  margin: 14px 0 18px;
+}
+
+/* the planner's own results, nested in the carpool's plan section */
+.carpool-results > .section {
+  padding-top: 14px;
+}
+
 .add-friend,
 .link-btn {
   background: none;
