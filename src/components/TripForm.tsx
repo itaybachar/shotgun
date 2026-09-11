@@ -106,7 +106,7 @@ export default function TripForm(p: Props) {
             <span>
               times in your device zone (<b>{p.deviceTz.replace('_', ' ')}</b>)
               {p.provider.id === 'google'
-                ? ' — add the Time Zone API to your key for destination-local times'
+                ? ' — the destination’s clock couldn’t be looked up'
                 : ' — demo mode can’t look up the destination’s clock'}
             </span>
           ) : (
