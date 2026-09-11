@@ -126,6 +126,26 @@ different transit schedule.)
 - **Rider tickets** (`#stub=`) carry one rider's finished plan and render straight from the URL,
   with no Google script and no API call, so handing a plan to three people costs nothing.
 
+## Carpools
+
+"Invite the crew" turns a trip into a carpool at `/carpool/<id>`, where everyone adds their own
+card from the link and the organizer plans once. Each carpool is a Durable Object
+(`worker/Carpool.ts`, logic in `worker/carpool/`):
+
+- **The link is the key.** 11 base62 characters. The organizer holds an admin token and each person
+  an edit token for their own card, kept in their browser; the server stores only hashes.
+- **Nothing of Google's is stored except what its terms allow.** Places are place IDs plus
+  coordinates stamped with when they were fetched, never names. Coordinates are refreshed by place
+  ID before they're 30 days old. The plan is decisions only; each member's times are worked out
+  again in their browser (`src/engine/rebuild.ts`).
+- **Live.** Every change is broadcast over the Durable Object's hibernating WebSockets.
+- **Previews.** The Worker writes a carpool's own words (organizer, title, date) into the page's
+  Open Graph tags, since group chats don't run the app.
+- **Limits.** Starting one takes a Cloudflare Turnstile check (`TURNSTILE_SECRET`, fails closed);
+  each carpool gets 5 plans and 40 time lookups a Pacific day, and its plans draw on the shared
+  budget; it deletes itself three days after the trip.
+- **Off switch.** `CARPOOLS` in `wrangler.jsonc` and `VITE_CARPOOLS` in `.env.production`.
+
 ## Limits
 
 - Transit fares aren't available, so transit options show time only.

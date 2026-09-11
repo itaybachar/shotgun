@@ -34,9 +34,9 @@
     // ~133 three-rider round trips fit Google's free tier in a month.
     "PLAN_BUDGET_DAY": "12",
     "PLAN_BUDGET_MONTH": "120",
-    // Carpools stay dark until they launch: their routes answer 404. Local dev
-    // turns them on in .dev.vars.
-    "CARPOOLS": "off",
+    // "off" takes carpools dark again: their routes answer 404 and carpool
+    // links show the planner. Pair it with VITE_CARPOOLS in .env.production.
+    "CARPOOLS": "on",
     // Per carpool, per Pacific day: organizer plans (each also claims from the
     // budget above) and members working out their own times.
     "CARPOOL_PLANS_DAY": "5",
