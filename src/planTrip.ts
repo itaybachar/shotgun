@@ -1,10 +1,12 @@
 import type { CombinedPlan, CostSettings, Direction, Friend, Place, TravelOption } from './types'
+import { planInput, type Person } from './people'
 import type { PlanBundle, Selections } from './planBundle'
 import type { RoutingProvider } from './providers/RoutingProvider'
 import { buildCombined, planDirection, type DirectionInput, type DirectionResult } from './engine/optimizer'
 import { reconcileReturn } from './engine/returnLeg'
 import { fitSeats, type SeatFit } from './engine/seats'
-import { addMinutes, zonedDateTime } from './engine/schedule'
+import { screenDrivers, worthPlanning, type Screened } from './engine/whoDrives'
+import { addMinutes, minutesBetween, zonedDateTime } from './engine/schedule'
 
 /**
  * The trip's two anchors as instants. Times are the destination's wall clock,
@@ -192,4 +194,132 @@ export async function combinedFor(
     patch.ret = await buildCombined(provider, bundle.retInput, bundle.ret.base, chosen(bundle.ret, sel.ret), bundle.friends, bundle.ret.departApprox)
   }
   return patch
+}
+
+/**
+ * What a whole plan costs the group, in the terms the ranking already uses:
+ * the driver's own time weighted by `driverWeight`, plus every rider's journey
+ * door to door. Taken from the finished plan — the car's real departure and
+ * arrival, and the riders' own totals — never from summed per-card detours,
+ * which overlap and don't add up.
+ */
+export function groupScore(
+  p: PlannedTrip,
+  s: CostSettings,
+): { driverMin: number; riderMin: number; groupMin: number; score: number } {
+  const leg = (c?: CombinedPlan) => (c ? minutesBetween(c.depart, c.arrive) : 0)
+  const driverMin = leg(p.outCombined) + leg(p.retCombined)
+  const ride = (dir: DirectionResult | undefined, sel: Record<string, string>) =>
+    dir ? picked(dir, sel).reduce((sum, o) => sum + o.riderTotalMin, 0) : 0
+  const riderMin = ride(p.out, p.selOut) + ride(p.ret, p.selRet)
+  return {
+    driverMin,
+    riderMin,
+    groupMin: driverMin + riderMin,
+    score: driverMin * s.driverWeight + riderMin,
+  }
+}
+
+export interface BestDriverArgs {
+  /** Everyone coming, driver included — whoever can drive is a candidate. */
+  people: Person[]
+  destination: Place
+  arrive: Date
+  returnDepart: Date | null
+  settings: CostSettings
+  /** Whose browser this is: the plan says "you" only when they end up driving. */
+  meId?: string
+}
+
+export interface DriverAnswer {
+  driverId: string
+  driverName: string
+  /** The winner's own time behind the wheel, and everyone's on the road. */
+  driverMin: number
+  groupMin: number
+  runnerUp?: { id: string; name: string; driverMin: number; groupMin: number }
+  /** True when the runner-up's figures come from a full plan rather than the screen. */
+  exact: boolean
+  /** Every candidate the screen weighed, best first. */
+  screened: Screened[]
+}
+
+/**
+ * Work out who should drive, then plan their trip. The screen ranks every
+ * candidate off one matrix; the leader is planned in full, and the runner-up
+ * too when the screen can't separate them — then the two are compared on their
+ * real joint figures rather than the estimate.
+ *
+ * `canSpendMore` gates that second plan, since it costs as much as the first.
+ * Absent, or answering true, plans it; answering false leaves the runner-up as
+ * the estimate it already is.
+ */
+export async function planBestDriver(
+  provider: RoutingProvider,
+  a: BestDriverArgs,
+  onProgress?: (msg: string) => void,
+  canSpendMore?: () => Promise<boolean>,
+): Promise<{ planned: PlannedTrip; answer: DriverAnswer }> {
+  await provider.ready()
+  onProgress?.('Working out who should drive…')
+  const screened = await screenDrivers(provider, a.people, a.destination, a.settings, !!a.returnDepart)
+  const leader = screened[0]
+  if (!leader) throw new Error('Nobody here can drive — tick "can drive" on whoever has a car.')
+
+  const runFor = async (id: string) => {
+    const { origin, friends, seats } = planInput(a.people, id)
+    if (!origin) throw new Error('Whoever drives has to say where they start.')
+    const name = a.people.find((p) => p.id === id)?.name.trim()
+    const driverName = id === a.meId || !name ? undefined : name
+    return runPlan(
+      provider,
+      {
+        origin,
+        destination: a.destination,
+        riders: friends.filter((f) => f.place),
+        arrive: a.arrive,
+        returnDepart: a.returnDepart,
+        settings: a.settings,
+        seats,
+        ...(driverName ? { driverName } : {}),
+      },
+      onProgress,
+    )
+  }
+  const nameOf = (id: string) => a.people.find((p) => p.id === id)?.name.trim() || 'They'
+
+  let planned = await runFor(leader.id)
+  let best = { id: leader.id, ...groupScore(planned, a.settings) }
+  const next = screened[1]
+  let other: { id: string; driverMin: number; groupMin: number } | undefined = next
+    ? { id: next.id, driverMin: next.driverMin, groupMin: next.groupMin }
+    : undefined
+  let exact = false
+
+  if (worthPlanning(leader, next) && (!canSpendMore || (await canSpendMore()))) {
+    onProgress?.(`Close call — planning ${nameOf(next!.id)}'s trip too…`)
+    const alt = await runFor(next!.id)
+    const altScore = { id: next!.id, ...groupScore(alt, a.settings) }
+    exact = true
+    if (altScore.score < best.score) {
+      other = { id: best.id, driverMin: best.driverMin, groupMin: best.groupMin }
+      planned = alt
+      best = altScore
+    } else {
+      other = { id: altScore.id, driverMin: altScore.driverMin, groupMin: altScore.groupMin }
+    }
+  }
+
+  return {
+    planned,
+    answer: {
+      driverId: best.id,
+      driverName: nameOf(best.id),
+      driverMin: best.driverMin,
+      groupMin: best.groupMin,
+      ...(other ? { runnerUp: { ...other, name: nameOf(other.id) } } : {}),
+      exact,
+      screened,
+    },
+  }
 }
