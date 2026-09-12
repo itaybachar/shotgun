@@ -19,6 +19,7 @@
   --amber: #ffb020;
   --amber-dim: rgba(255, 176, 32, 0.13);
   --guide: #35d0a5;
+  --guide-dim: rgba(53, 208, 165, 0.1);
   --guide-ink: #06281e;
   --rose: #ff5c7a;
   --sky: #6fb2ef;
@@ -48,6 +49,7 @@
   --amber: #ffc247;
   --amber-dim: rgba(255, 194, 71, 0.16);
   --guide: #3ee0b2;
+  --guide-dim: rgba(62, 224, 178, 0.14);
   --f-mark: 'Bungee', 'Archivo', sans-serif;
   --mark-size: clamp(1.7rem, 5vw, 2.5rem);
   --mark-track: 0.01em;
@@ -1445,6 +1447,26 @@ input[type='range'] {
 .degraded-strip svg {
   flex: none;
   color: var(--amber);
+  margin-top: 2px;
+}
+
+/* Shotgun's answer to who should drive, above the plan it decided on. */
+.verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0 0 14px;
+  padding: 11px 14px;
+  border: 1px solid var(--guide);
+  background: var(--guide-dim);
+  color: var(--ink);
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+
+.verdict svg {
+  flex: none;
+  color: var(--guide);
   margin-top: 2px;
 }
 

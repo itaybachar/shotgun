@@ -34,6 +34,9 @@ interface Props {
   setPeople: (people: Person[]) => void
   driverId: string
   setDriverId: (id: string) => void
+  /** "Figure it out for us": the plan names the driver. */
+  autoDriver: boolean
+  setAutoDriver: (on: boolean) => void
   /** Destination timezone once resolved; null = falling back to the device zone. */
   tripTz: string | null
   deviceTz: string
@@ -197,8 +200,13 @@ export default function TripForm(p: Props) {
             people={p.people}
             driverId={p.driverId}
             onChange={p.setPeople}
-            onDriver={p.setDriverId}
+            onDriver={(id) => {
+              p.setAutoDriver(false)
+              p.setDriverId(id)
+            }}
             provider={p.provider}
+            auto={p.autoDriver}
+            onAuto={() => p.setAutoDriver(true)}
           />
         )}
       </section>

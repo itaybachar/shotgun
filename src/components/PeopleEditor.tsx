@@ -41,10 +41,17 @@ interface DriverPickProps {
   /** Whose card reads "Me" in the choice. */
   meId?: string
   onDriver: (id: string) => void
+  /** Let Shotgun decide, when there's more than one person who could. */
+  auto?: boolean
+  onAuto?: () => void
 }
 
-/** "Who's driving?" — asked outright, among whoever can drive. */
-export function DriverPick({ people, driverId, meId, onDriver }: DriverPickProps) {
+/**
+ * "Who's driving?" — asked outright, among whoever can drive. With two or more
+ * of them the question can be handed back: Shotgun weighs every candidate and
+ * names one when the plan runs. Picking a person pins them instead.
+ */
+export function DriverPick({ people, driverId, meId, onDriver, auto, onAuto }: DriverPickProps) {
   const drivers = people.filter((p) => p.canDrive)
   return (
     <div className="driver-pick">
@@ -56,13 +63,24 @@ export function DriverPick({ people, driverId, meId, onDriver }: DriverPickProps
               key={p.id}
               type="button"
               role="radio"
-              aria-checked={p.id === driverId}
-              className={p.id === driverId ? 'on' : ''}
+              aria-checked={!auto && p.id === driverId}
+              className={!auto && p.id === driverId ? 'on' : ''}
               onClick={() => onDriver(p.id)}
             >
               {p.id === meId ? 'Me' : p.name || 'them'}
             </button>
           ))}
+          {onAuto && drivers.length > 1 && (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!!auto}
+              className={auto ? 'on' : ''}
+              onClick={onAuto}
+            >
+              Figure it out for us
+            </button>
+          )}
         </div>
       ) : (
         <span className="driver-pick-none">nobody yet — tick “can drive” on whoever has a car</span>
@@ -77,6 +95,9 @@ interface Props {
   onChange: (people: Person[]) => void
   onDriver: (id: string) => void
   provider: RoutingProvider
+  /** "Figure it out for us" is on — the plan will name the driver. */
+  auto?: boolean
+  onAuto?: () => void
 }
 
 /**
@@ -84,7 +105,7 @@ interface Props {
  * form had a single "You start from" field that silently meant "you're
  * driving", and the first friends to use it couldn't tell who the driver was.
  */
-export default function PeopleEditor({ people, driverId, onChange, onDriver, provider }: Props) {
+export default function PeopleEditor({ people, driverId, onChange, onDriver, provider, auto, onAuto }: Props) {
   return (
     <div>
       {people.map((p, i) => (
@@ -111,7 +132,14 @@ export default function PeopleEditor({ people, driverId, onChange, onDriver, pro
         </button>
       )}
 
-      <DriverPick people={people} driverId={driverId} meId={people[0]?.id} onDriver={onDriver} />
+      <DriverPick
+        people={people}
+        driverId={driverId}
+        meId={people[0]?.id}
+        onDriver={onDriver}
+        auto={auto}
+        onAuto={onAuto}
+      />
     </div>
   )
 }

@@ -26,6 +26,7 @@ export type IconName =
   | 'warn'
   | 'chevron'
   | 'ticket'
+  | 'wheel'
 
 const S = {
   fill: 'none',
@@ -136,6 +137,14 @@ export function IconSprite() {
           <path d="M4 16.8l1.8-5h12.4l1.8 5" />
           <path d="M9 11.8V7.6h6v4.2" />
           <path d="M3.4 19.6c1.6 0 1.6 1.2 3.2 1.2s1.6-1.2 3.2-1.2 1.6 1.2 3.2 1.2 1.6-1.2 3.2-1.2 1.6 1.2 3.2 1.2" />
+        </symbol>
+        {/* a steering wheel: who's at it is the question this answers */}
+        <symbol id="ic-wheel" viewBox="0 0 24 24" {...S}>
+          <circle cx="12" cy="12" r="8.6" />
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 15v5.6" />
+          <path d="M9.4 10.5L4.6 7.7" />
+          <path d="M14.6 10.5l4.8-2.8" />
         </symbol>
         <symbol id="ic-warn" viewBox="0 0 24 24" {...S}>
           <path d="M12 4.6L21 19.4H3z" />

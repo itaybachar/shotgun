@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { CombinedPlan, Direction, TravelOption } from '../types'
 import type { DirectionInput, DirectionResult } from '../engine/optimizer'
 import type { PlanBundle, Selections } from '../planBundle'
+import type { DriverAnswer } from '../planTrip'
 import { fmtDayTime, fmtDur, fmtMiles, fmtTime, fmtUSD, tzAbbrev } from '../engine/schedule'
 import { friendShareText, fullPlanText, stubFromPlan } from '../engine/shareText'
 import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
@@ -27,6 +28,29 @@ const EVENT_ICON: Record<string, IconName> = {
   arrive: 'flag',
 }
 
+/**
+ * Shotgun's answer to who should drive, and what it weighed. The runner-up is
+ * named with their figures either way — "roughly" when the screen was enough to
+ * rule them out, exact when both trips were planned in full and compared.
+ */
+function DriverVerdict({ answer: a, youDrive }: { answer: DriverAnswer; youDrive: boolean }) {
+  const who = youDrive ? 'you' : a.driverName
+  const runnerUp = a.runnerUp
+  return (
+    <div className="verdict">
+      <Icon name="wheel" size={17} />
+      <span>
+        <b>Shotgun says {who} drive{youDrive ? '' : 's'}.</b>{' '}
+        {youDrive ? 'You drive' : `${a.driverName} drives`} {fmtDur(a.driverMin)} and the group
+        spends {fmtDur(a.groupMin)} on the road
+        {runnerUp
+          ? ` — if ${runnerUp.name} drove, ${a.exact ? '' : 'roughly '}${fmtDur(runnerUp.driverMin)} and ${fmtDur(runnerUp.groupMin)}.`
+          : '.'}
+      </span>
+    </div>
+  )
+}
+
 interface Props {
   bundle: PlanBundle
   sel: Selections
@@ -40,6 +64,8 @@ interface Props {
   computedAt?: Date | null
   buildTripLink: () => string
   tripTz: string | null
+  /** Set when Shotgun was asked who should drive — see whoDrives.ts. */
+  answer?: DriverAnswer | null
 }
 
 /**
@@ -96,6 +122,7 @@ export default function ResultsView({
   computedAt,
   buildTripLink,
   tripTz,
+  answer,
 }: Props) {
   // Keyed by direction and rider: expanding one rider's tail shouldn't expand
   // everyone's, and the outbound and return lists are separate questions.
@@ -121,6 +148,8 @@ export default function ResultsView({
 
   return (
     <section className="section">
+      {answer && <DriverVerdict answer={answer} youDrive={d.self} />}
+
       {/* the meter */}
       <div className="meter">
         <div className="blind">

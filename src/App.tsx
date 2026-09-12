@@ -15,7 +15,7 @@ import { resolveTripTimeZone } from './engine/timezone'
 import ClosedSign from './components/ClosedSign'
 import { MockProvider } from './providers/mock'
 import { deviceTimeZone, todayStr } from './engine/schedule'
-import { combinedFor, nextSelections, runPlan, tripTimes } from './planTrip'
+import { combinedFor, nextSelections, planBestDriver, runPlan, tripTimes, type DriverAnswer } from './planTrip'
 import { COSTS_STORAGE, loadSettings } from './settings'
 import type { PlanBundle, Selections } from './planBundle'
 import { readTripHash, tripLink } from './engine/shareLink'
@@ -87,6 +87,9 @@ function Planner() {
   // the first box" — see people.ts.
   const [people, setPeopleState] = useState<Person[]>(() => [makePerson(''), makePerson('Friend 1')])
   const [driverId, setDriverId] = useState(() => people[0].id)
+  // "Figure it out for us": who drives is left to the plan, and re-decided every
+  // time it runs. Picking a person by hand turns it off and pins them.
+  const [autoDriver, setAutoDriver] = useState(false)
   const [destination, setDestination] = useState<Place | null>(null)
   const [eventDate, setEventDate] = useState(todayStr())
   const [arriveBy, setArriveBy] = useState('19:00')
@@ -155,6 +158,8 @@ function Planner() {
   const [linkLoaded, setLinkLoaded] = useState(false)
   const [linkDamaged, setLinkDamaged] = useState(false)
   const [computedAt, setComputedAt] = useState<Date | null>(null)
+  /** Shotgun's answer to who should drive, when it was asked. */
+  const [answer, setAnswer] = useState<DriverAnswer | null>(null)
   /** The last trip this session drew from the shared budget. A re-plan of the
    *  same trip is answered from the session cache, so it spends nothing. */
   const claimedTripRef = useRef<string | null>(null)
@@ -267,31 +272,49 @@ function Planner() {
       setError("Pick where everyone's headed.")
       return
     }
+    // "Figure it out for us" only means something with more than one candidate.
+    // With one, that's the driver and there's nothing to weigh.
+    const auto = autoDriver && people.filter((p) => p.canDrive && p.start).length > 1
     const driver = people.find((p) => p.id === driverId && p.canDrive)
-    if (!driver) {
+    if (!auto && !driver) {
       setError("Pick who's driving — tick “can drive” on whoever has a car.")
       return
     }
-    const you = driver.id === people[0].id
+    const you = !auto && driver?.id === people[0].id
     // Riding rather than driving, you're written about like any rider — and
     // "You cabs over to Sloop Tavern" is what a rider called "You" gets.
     const myName = people[0].name.trim()
     if (!you && people[0].start && (!myName || /^(you|me)$/i.test(myName))) {
-      setError(`Add your name — you're riding with ${driver.name || 'the driver'}, so the plan needs something to call you.`)
+      setError(
+        auto
+          ? "Add your name — Shotgun may put you in someone else's car, so the plan needs something to call you."
+          : `Add your name — you're riding with ${driver?.name || 'the driver'}, so the plan needs something to call you.`,
+      )
       return
     }
-    const { origin, friends, seats } = planInput(people, driver.id)
-    if (!origin) {
-      setError(you ? "Add where you're leaving from." : `Add where ${driver.name || 'the driver'} is leaving from.`)
-      return
-    }
+    const going = people.filter((p) => p.start)
+    const { origin, friends, seats } = planInput(people, driver?.id ?? '')
     const active = friends.filter((f) => f.place)
-    if (!active.length) {
-      setError('Add at least one more person with a starting point.')
-      return
+    if (auto) {
+      if (going.length < 2) {
+        setError('Add at least one more person with a starting point.')
+        return
+      }
+    } else {
+      if (!origin) {
+        setError(you ? "Add where you're leaving from." : `Add where ${driver?.name || 'the driver'} is leaving from.`)
+        return
+      }
+      if (!active.length) {
+        setError('Add at least one more person with a starting point.')
+        return
+      }
     }
     // The plan talks to the driver as "you" only when that's who is reading it.
-    const driverName = you ? undefined : driver.name.trim() || 'Your driver'
+    // Left to Shotgun, that's decided with the driver.
+    const driverName = you ? undefined : driver?.name.trim() || 'Your driver'
+    // Everyone but whoever ends up driving: what this plan costs the budget.
+    const riderCount = auto ? going.length - 1 : active.length
     // Resolve the destination's zone before building any Date — entered times
     // are destination wall-clock, not device-local.
     let tz = tripTz
@@ -331,15 +354,15 @@ function Planner() {
       // developer's own quota, so neither asks.
       if (provider.id === 'google' && !usingOwnKey()) {
         const tripKey = JSON.stringify([
-          origin.location,
+          auto ? 'auto' : driverId,
           destination.location,
           eventDate,
           arriveBy,
           roundTrip && [returnDate, returnAt],
-          active.map((f) => [f.place?.location, f.modes]),
+          going.map((p) => [p.id, p.start?.location, p.canDrive, p.seats, p.modes]),
         ])
         if (tripKey !== claimedTripRef.current) {
-          const claim = await claimPlan(active.length)
+          const claim = await claimPlan(riderCount)
           if (claim && !claim.ok) {
             markExhausted(claim.resetAt, claim.scope)
             setExhausted(currentClosure())
@@ -348,22 +371,54 @@ function Planner() {
           if (claim) claimedTripRef.current = tripKey
         }
       }
-      const { out, ret: retRes, outInput, retInput, selOut, selRet, outCombined, retCombined } = await runPlan(
-        provider,
-        {
-          origin,
-          destination,
-          riders: active,
-          arrive: times.arrive,
-          returnDepart: times.returnDepart,
-          settings,
-          seats,
-          ...(driverName ? { driverName } : {}),
-        },
-        setBusy,
-      )
+      // Deciding who drives can want a second full plan, when the screen can't
+      // separate the top two. That's a second share of the budget, asked for
+      // only if it's actually needed.
+      const spendMore =
+        provider.id === 'google' && !usingOwnKey()
+          ? async () => {
+              const claim = await claimPlan(riderCount)
+              return !claim || claim.ok
+            }
+          : undefined
+      const decided = auto
+        ? await planBestDriver(
+            provider,
+            {
+              people,
+              destination,
+              arrive: times.arrive,
+              returnDepart: times.returnDepart,
+              settings,
+              meId: people[0].id,
+            },
+            setBusy,
+            spendMore,
+          )
+        : null
+      const planned =
+        decided?.planned ??
+        (await runPlan(
+          provider,
+          {
+            origin: origin as Place,
+            destination,
+            riders: active,
+            arrive: times.arrive,
+            returnDepart: times.returnDepart,
+            settings,
+            seats,
+            ...(driverName ? { driverName } : {}),
+          },
+          setBusy,
+        ))
+      const { out, ret: retRes, outInput, retInput, selOut, selRet, outCombined, retCombined } = planned
+      // Shotgun's choice becomes the trip's driver, so everything downstream —
+      // the voice, the tickets, the map — is about a person again.
+      if (decided) setDriverId(decided.answer.driverId)
+      setAnswer(decided?.answer ?? null)
 
-      setBundle({ out, ret: retRes, outInput, retInput, friends: active })
+      setBundle({ out, ret: retRes, outInput, retInput, friends: outInput.friends })
       setSel({ out: selOut, ret: selRet })
       setCombined({ out: outCombined, ret: retCombined })
       setTab('outbound')
@@ -546,6 +601,8 @@ function Planner() {
         setPeople={setPeople}
         driverId={driverId}
         setDriverId={setDriverId}
+        autoDriver={autoDriver}
+        setAutoDriver={setAutoDriver}
         tripTz={tripTz}
         deviceTz={deviceTimeZone()}
         busy={busy != null}
@@ -580,6 +637,7 @@ function Planner() {
           buildTripLink={buildTripLink}
           tripTz={tripTz}
           computedAt={computedAt}
+          answer={answer}
         />
         </ErrorBoundary>
         </div>
