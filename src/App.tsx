@@ -352,7 +352,11 @@ function Planner() {
       // The deployment's key draws on one shared budget; ask for a share before
       // spending anything. Demo data costs nothing and a pasted key is the
       // developer's own quota, so neither asks.
-      if (provider.id === 'google' && !usingOwnKey()) {
+      const spends = provider.id === 'google' && !usingOwnKey()
+      // Did this press actually take a share? A re-plan of the same trip is
+      // answered from the session cache and pays nothing.
+      let paid = false
+      if (spends) {
         const tripKey = JSON.stringify([
           auto ? 'auto' : driverId,
           destination.location,
@@ -369,13 +373,14 @@ function Planner() {
             return
           }
           if (claim) claimedTripRef.current = tripKey
+          paid = true
         }
       }
       // Deciding who drives can want a second full plan, when the screen can't
-      // separate the top two. That's a second share of the budget, asked for
-      // only if it's actually needed.
+      // separate the top two. That's a second share of the budget — asked for
+      // only when it's needed, and only when this press is paying at all.
       const spendMore =
-        provider.id === 'google' && !usingOwnKey()
+        spends && paid
           ? async () => {
               const claim = await claimPlan(riderCount)
               return !claim || claim.ok
