@@ -108,12 +108,38 @@ and it bills on overage rather than failing. Check which SKU a call lands on bef
 4. If driving themselves wins by less than 15% of the rider's journey (five-minute floor), and
    collecting them costs the driver no more than that and no more than the rider's whole
    journey, the shared option is promoted instead: one less car when it's close.
-5. The combined itinerary routes the car through every pickup with the waypoint order optimized,
+5. Fit the picks to the car. The ranking works out each rider's best way in without knowing who
+   else wants a seat, so whoever loses least by going their own way moves out of a full car —
+   measured in the same score. A rider with no way of their own can't be moved, and if too many
+   of those remain the plan names who doesn't fit. While the car is full, the ways in are shown
+   disabled with the reason, and they come back the moment a seat frees up.
+6. The combined itinerary routes the car through every pickup with the waypoint order optimized,
    prices tolls per leg on that same route, and works departure times back from the arrival.
-6. The ride home is generated for every outbound option and re-gated against the one you pick.
+7. The ride home is generated for every outbound option and re-gated against the one you pick.
    Impossible options (a car that isn't there) stay visible but disabled, with the reason;
    options that leave a car behind are allowed but never the default; the default mirrors the
    way out.
+
+## Who should drive
+
+"Who's driving?" takes a third answer when more than one person can: **figure it out for us**.
+
+Planning once per candidate would answer it exactly and multiply the Google bill by the size of
+the group, so every candidate is screened first off **one untimed driving matrix** over everyone's
+starts and the destination — four people is 20 elements. Each one gets an estimated group score in
+the same terms the ranking uses: their own driving weighted by K, plus what each rider spends
+getting there, taking the cheaper of a door pickup and their own way. Whoever can't seat the
+people with no other way ranks last, however short their own drive.
+
+The leader is then planned in full, and the runner-up too when the screen can't separate them
+(within 10%, which is inside its own error) — then the two are compared on their finished plans'
+real joint figures rather than the estimate. The results say what was weighed:
+
+> **Shotgun says you drive.** You drive 3 hr 04 min and the group spends 12 hr 53 min on the road
+> — if Theo drove, 2 hr 58 min and 13 hr 04 min.
+
+The runner-up's figures are marked "roughly" when the screen was enough to rule them out. A
+carpool can leave the choice to Shotgun the same way; the organizer's plan decides and saves it.
 
 **Times are destination-local.** Type "arrive by 12:30" for a Tel Aviv trip and it means 12:30 in
 Tel Aviv, wherever you plan from, and every time shown or shared is labeled with that zone.
