@@ -38,6 +38,13 @@ export interface CarpoolTrip {
   /** Empty = the same day as the event. */
   returnDate: string
   returnAt: string
+  /**
+   * The organizer left who drives to Shotgun. Only ever true — planning names
+   * a driver, and the answer's own figures are never stored (see the storage
+   * boundary above): a plan's durations belong to whoever's browser worked
+   * them out.
+   */
+  autoDriver?: boolean
 }
 
 interface Member {
@@ -170,7 +177,17 @@ export function readPerson(x: unknown, id: string, now: number): StoredPerson | 
 }
 
 export function readTrip(x: unknown, now: number): CarpoolTrip | null {
-  const keys = ['organizerName', 'title', 'destination', 'eventDate', 'arriveBy', 'roundTrip', 'returnDate', 'returnAt']
+  const keys = [
+    'organizerName',
+    'title',
+    'destination',
+    'eventDate',
+    'arriveBy',
+    'roundTrip',
+    'returnDate',
+    'returnAt',
+    'autoDriver',
+  ]
   if (!isObj(x) || !onlyKeys(x, keys)) return null
   const organizerName = text(x.organizerName, NAME_MAX)
   const destination = readPlace(x.destination, now)
@@ -186,6 +203,10 @@ export function readTrip(x: unknown, now: number): CarpoolTrip | null {
     const title = text(x.title, TITLE_MAX)
     if (!title) return null
     trip.title = title
+  }
+  if (x.autoDriver !== undefined) {
+    if (typeof x.autoDriver !== 'boolean') return null
+    if (x.autoDriver) trip.autoDriver = true
   }
   return trip
 }

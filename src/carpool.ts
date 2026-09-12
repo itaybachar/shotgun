@@ -18,6 +18,8 @@ export interface CarpoolTrip {
   roundTrip: boolean
   returnDate: string
   returnAt: string
+  /** The organizer left who drives to Shotgun; planning names one. */
+  autoDriver?: boolean
 }
 
 /** One rider's part of a stored plan: how they link up, and where. */

@@ -99,6 +99,13 @@ describe('readTrip', () => {
     expect(readTrip({ ...tripIn, eventDate: 'Saturday' }, NOW)).toBeNull()
     expect(readTrip({ ...tripIn, title: 'x'.repeat(61) }, NOW)).toBeNull()
   })
+
+  it('keeps "Shotgun picks the driver" as a flag, and only when it is one', () => {
+    expect(readTrip({ ...tripIn, autoDriver: true }, NOW)).toMatchObject({ autoDriver: true })
+    // Off is the absence of it: nothing stored says nothing about who drives.
+    expect(readTrip({ ...tripIn, autoDriver: false }, NOW)).not.toHaveProperty('autoDriver')
+    expect(readTrip({ ...tripIn, autoDriver: 'yes' }, NOW)).toBeNull()
+  })
 })
 
 describe('ids and tokens', () => {

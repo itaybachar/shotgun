@@ -230,7 +230,18 @@ export default function CarpoolPage({ id }: { id: string }) {
   }
 
   const chooseDriver = (driverId: string) =>
-    carpool && keys.admin ? void act(() => saveTrip(id, carpool.trip, driverId, keys.admin as string)) : undefined
+    carpool && keys.admin
+      ? void act(() =>
+          saveTrip(id, { ...carpool.trip, autoDriver: undefined }, driverId, keys.admin as string),
+        )
+      : undefined
+
+  // Handing the question to Shotgun un-names whoever was down to drive: the
+  // plan decides, and until it runs the carpool genuinely has no driver.
+  const chooseAuto = () =>
+    carpool && keys.admin
+      ? void act(() => saveTrip(id, { ...carpool.trip, autoDriver: true }, undefined, keys.admin as string))
+      : undefined
 
   const destinationName = carpool ? (names[labelKey(carpool.trip.destination)] ?? 'the destination') : ''
   const driver = carpool?.people.find((p) => p.id === carpool.driverId)
@@ -363,12 +374,18 @@ export default function CarpoolPage({ id }: { id: string }) {
                 driverId={carpool.driverId}
                 meId={keys.me}
                 onDriver={chooseDriver}
+                auto={!!carpool.trip.autoDriver}
+                onAuto={chooseAuto}
               />
             ) : (
               <p className="person-line driver-line">
                 {driver
-                  ? `${driver.name} is driving.`
-                  : `Nobody's driving yet — ${carpool.trip.organizerName} will pick.`}
+                  ? carpool.trip.autoDriver
+                    ? `Shotgun picked ${driver.name} to drive.`
+                    : `${driver.name} is driving.`
+                  : carpool.trip.autoDriver
+                    ? `Shotgun picks the driver when ${carpool.trip.organizerName} plans.`
+                    : `Nobody's driving yet — ${carpool.trip.organizerName} will pick.`}
               </p>
             )}
 

@@ -16,7 +16,15 @@ import {
 } from '../carpool'
 import { usingOwnKey } from '../devMode'
 import { loadSettings } from '../settings'
-import { combinedFor, nextSelections, picked, runPlan, tripTimes } from '../planTrip'
+import {
+  combinedFor,
+  nextSelections,
+  picked,
+  planBestDriver,
+  runPlan,
+  tripTimes,
+  type DriverAnswer,
+} from '../planTrip'
 import { decisionOf, rebuildDirection, type Decision, type Rebuilt } from '../engine/rebuild'
 import { resolveTripTimeZone } from '../engine/timezone'
 import { deviceTimeZone, fmtTime } from '../engine/schedule'
@@ -62,6 +70,12 @@ interface Results {
   computedAt: Date
   venue: Place
   driverId: string
+  /**
+   * Why this driver, when Shotgun chose. It stays in the organizer's session:
+   * the carpool keeps decisions, never the durations behind them. Everyone else
+   * sees that Shotgun picked them, which the page already says.
+   */
+  answer?: DriverAnswer
 }
 
 /** How a rider links up, in a few words, for anyone looking at the plan. */
@@ -275,21 +289,35 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
   async function planIt() {
     if (!keys.admin) return
     setError(null)
-    const driver = carpool.driverId ? personOf(carpool.driverId) : undefined
-    if (!driver?.canDrive) {
+    // Left to Shotgun, every plan re-decides: people join and change their
+    // minds between one press and the next.
+    const auto = !!carpool.trip.autoDriver
+    const people = carpool.people.map((sp) => personOf(sp.id) as Person)
+    const driver = carpool.driverId && !auto ? personOf(carpool.driverId) : undefined
+    if (!auto && !driver?.canDrive) {
       setError("Pick who's driving first — someone who can drive.")
       return
     }
-    const people = carpool.people.map((sp) => personOf(sp.id) as Person)
-    const { origin, friends, seats } = planInput(people, driver.id)
-    if (!origin) {
-      setError(`${driver.name} hasn't said where they're leaving from yet.`)
-      return
-    }
+    const { origin, friends, seats } = planInput(people, driver?.id ?? '')
     const riders = friends.filter((f) => f.place)
-    if (!riders.length) {
-      setError("Nobody riding has said where they're leaving from yet.")
-      return
+    if (auto) {
+      if (!people.some((p) => p.canDrive && p.start)) {
+        setError('Nobody in the carpool can drive yet — somebody has to say they can.')
+        return
+      }
+      if (people.filter((p) => p.start).length < 2) {
+        setError("Nobody riding has said where they're leaving from yet.")
+        return
+      }
+    } else {
+      if (!origin) {
+        setError(`${driver?.name} hasn't said where they're leaving from yet.`)
+        return
+      }
+      if (!riders.length) {
+        setError("Nobody riding has said where they're leaving from yet.")
+        return
+      }
     }
     const dest = destination()
     setBusy('Firing up…')
@@ -302,53 +330,75 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
       }
       // Within this carpool's daily cap, and from the same shared budget as the
       // planner: a carpool's plan is a plan. Demo data and a developer's own
-      // key spend nothing of the deployment's.
-      if (provider.id === 'google' && !usingOwnKey()) {
-        const claim = await claimCarpool(id, 'plan', keys.admin)
-        if (!claim.ok) {
-          setError(claim.error)
-          return
-        }
-        if (!claim.value.ok) {
-          const back = claim.value.resetAt ? new Date(claim.value.resetAt) : null
-          setError(
-            `Today's plans are used up across Shotgun${
-              back ? ` — they're back ${back.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''
-            }.`,
-          )
-          return
-        }
+      // key spend nothing of the deployment's. Returns what to tell the
+      // organizer, or null when the plan may go ahead.
+      const spends = provider.id === 'google' && !usingOwnKey()
+      const takeAPlan = async (): Promise<string | null> => {
+        if (!spends) return null
+        const claim = await claimCarpool(id, 'plan', keys.admin as string)
+        if (!claim.ok) return claim.error
+        if (claim.value.ok) return null
+        const back = claim.value.resetAt ? new Date(claim.value.resetAt) : null
+        return `Today's plans are used up across Shotgun${
+          back ? ` — they're back ${back.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''
+        }.`
+      }
+      const refused = await takeAPlan()
+      if (refused) {
+        setError(refused)
+        return
       }
       // The results talk to the driver as "you" only when that's who planned.
-      const driverName = driver.id === keys.me ? undefined : driver.name
-      const planned = await runPlan(
-        provider,
-        {
-          origin,
-          destination: dest,
-          riders,
-          arrive: times.arrive,
-          returnDepart: times.returnDepart,
-          settings: loadSettings(),
-          seats,
-          ...(driverName ? { driverName } : {}),
-        },
-        setBusy,
-      )
+      const driverName = driver && driver.id !== keys.me ? driver.name : undefined
+      const settings = loadSettings()
+      // A close call is two full plans, which is two plans' worth of calls — so
+      // it takes a second share of the day rather than riding on the first.
+      const decided = auto
+        ? await planBestDriver(
+            provider,
+            {
+              people,
+              destination: dest,
+              arrive: times.arrive,
+              returnDepart: times.returnDepart,
+              settings,
+              ...(keys.me ? { meId: keys.me } : {}),
+            },
+            setBusy,
+            async () => !(await takeAPlan()),
+          )
+        : null
+      const planned =
+        decided?.planned ??
+        (await runPlan(
+          provider,
+          {
+            origin: origin as Place,
+            destination: dest,
+            riders,
+            arrive: times.arrive,
+            returnDepart: times.returnDepart,
+            settings,
+            seats,
+            ...(driverName ? { driverName } : {}),
+          },
+          setBusy,
+        ))
       const next: Results = {
         bundle: {
           out: planned.out,
           ret: planned.ret,
           outInput: planned.outInput,
           retInput: planned.retInput,
-          friends: riders,
+          friends: planned.outInput.friends,
         },
         sel: { out: planned.selOut, ret: planned.selRet },
         combined: { out: planned.outCombined, ret: planned.retCombined },
         tz,
         computedAt: new Date(),
         venue: planned.venue,
-        driverId: driver.id,
+        driverId: decided?.answer.driverId ?? (driver as Person).id,
+        ...(decided ? { answer: decided.answer } : {}),
       }
       setTab('outbound')
       setResults(next)
@@ -505,6 +555,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
             buildTripLink={() => carpoolUrl(id)}
             tripTz={results.tz}
             computedAt={results.computedAt}
+            answer={results.answer}
           />
         </div>
       )}
