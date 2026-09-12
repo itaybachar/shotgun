@@ -4,8 +4,8 @@
 # Geocoding (destinations) calls. Restrict it to Time Zone API + Geocoding API.
 GMAPS_SERVER_KEY=
 
-# Carpools stay dark in production (wrangler.jsonc sets "off") until they
-# launch. Turn them on locally to build and test them.
+# Carpools are on in production (wrangler.jsonc), and on locally with this.
+# Set it to "off" to see the site exactly as it is with them dark.
 CARPOOLS=on
 
 # Starting a carpool takes a Turnstile check. Locally, Cloudflare's published
