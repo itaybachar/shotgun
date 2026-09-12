@@ -11,8 +11,12 @@ import type { OptionKind } from '../../src/types'
  * refused; names, titles and labels are what people typed.
  */
 
-/** The driver plus the rider cap, which stays at three until seats are enforced. */
-export const MAX_PEOPLE = 4
+/**
+ * The driver plus seven — the most any car's seat count allows. Who actually
+ * rides is the driver's seats, worked out when the plan runs; this only bounds
+ * how big a carpool's stored state can get.
+ */
+export const MAX_PEOPLE = 8
 
 const NAME_MAX = 40
 const TITLE_MAX = 60

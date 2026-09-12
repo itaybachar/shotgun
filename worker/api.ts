@@ -20,17 +20,21 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   if (pathname === '/api/tz' || pathname === '/api/arrival' || pathname === '/api/plan') {
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
     if (crossSite(request)) return json({ error: 'Forbidden' }, 403)
-    if (pathname === '/api/plan') return planBudget(env)
     const body = await request.json().catch(() => null)
+    if (pathname === '/api/plan') return planBudget(env, body)
     return pathname === '/api/tz' ? timeZone(body, env) : arrival(body, env)
   }
 
   return json({ error: 'Not found' }, 404)
 }
 
-async function planBudget(env: Env): Promise<Response> {
+async function planBudget(env: Env, body: unknown): Promise<Response> {
+  // How many riders the plan is for, which is what it costs. Nonsense counts as
+  // none: the claim is never smaller than one plan, and the page it comes from
+  // is same-origin, so there is nothing here to defend against but a typo.
+  const riders = Number((body as { riders?: unknown } | null)?.riders)
   try {
-    return json(await claimFromBudget(env))
+    return json(await claimFromBudget(env, Number.isFinite(riders) ? riders : 0))
   } catch (e) {
     // The page plans anyway; Google's own quotas remain the brake.
     console.error('[api] plan budget unavailable:', (e as Error).message)

@@ -130,16 +130,18 @@ describe('/api/plan', () => {
   /** A stand-in for the Durable Object namespace that records what it was asked. */
   function budgetEnv(vars: Record<string, string>, claim: (limits: unknown) => Promise<unknown>) {
     const asked: unknown[] = []
+    const counts: number[] = []
     const namespace = {
       idFromName: (name: string) => name,
       get: () => ({
-        claim: (limits: unknown) => {
+        claim: (limits: unknown, count: number) => {
           asked.push(limits)
+          counts.push(count)
           return claim(limits)
         },
       }),
     }
-    return { env: { ...vars, PLAN_BUDGET: namespace } as unknown as Env, asked }
+    return { env: { ...vars, PLAN_BUDGET: namespace } as unknown as Env, asked, counts }
   }
 
   it('passes the configured caps to the counter and relays its verdict', async () => {
@@ -162,6 +164,19 @@ describe('/api/plan', () => {
     })
     const res = await handle(post('/api/plan', {}), e)
     expect(res.status).toBe(503)
+  })
+
+  it('charges a big group more of the day than a small one', async () => {
+    const { env: e, counts } = budgetEnv({}, async () => ({ ok: true }))
+    for (const riders of [2, 7]) await handle(post('/api/plan', { riders }), e)
+    // A carload makes roughly three small trips' worth of Google calls.
+    expect(counts).toEqual([1, 3])
+  })
+
+  it('charges one plan when the page says nothing about the group', async () => {
+    const { env: e, counts } = budgetEnv({}, async () => ({ ok: true }))
+    await handle(post('/api/plan', {}), e)
+    expect(counts).toEqual([1])
   })
 
   it('refuses cross-site claims like the other lookups', async () => {

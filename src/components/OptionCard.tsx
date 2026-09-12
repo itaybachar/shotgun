@@ -60,21 +60,23 @@ export default function OptionCard({
 }: Props) {
   const parking = parkingLabels(o.meetingPoint?.parking)
   const d = voice(driverName)
+  // Two different impossibilities, shown the same way: the car isn't where this
+  // would need it to be, or the car is full. Both stay on the list — seeing the
+  // option you can't have is how the reason lands.
+  const off = o.blockedReason ?? o.noSeatReason
   return (
     <button
       type="button"
-      className={`station station--${o.kind} ${selected ? 'selected' : ''} ${
-        o.blockedReason ? 'blocked' : ''
-      }`}
+      className={`station station--${o.kind} ${selected ? 'selected' : ''} ${off ? 'blocked' : ''}`}
       onClick={onSelect}
-      disabled={!!o.blockedReason}
+      disabled={!!off}
       aria-pressed={selected}
     >
       <span className="station-name">
         <Icon name={KIND_ICON[o.kind]} size={19} />
         {o.title}
         {selected && <span className="pick-tag">PICKED</span>}
-        {recommended && !selected && !o.blockedReason && <span className="best-tag">BEST</span>}
+        {recommended && !selected && !off && <span className="best-tag">BEST</span>}
       </span>
 
       {o.meetingPoint && o.kind !== 'direct' && (
@@ -151,10 +153,10 @@ export default function OptionCard({
         </span>
       )}
 
-      {o.blockedReason ? (
+      {off ? (
         <span className="station-blocked">
           <Icon name="warn" size={13} />
-          {o.blockedReason}
+          {off}
         </span>
       ) : (
         <>
@@ -169,7 +171,7 @@ export default function OptionCard({
       )}
 
       {/* on a blocked option the footnotes are noise — the reason it can't happen is the point */}
-      {!o.blockedReason &&
+      {!off &&
         o.warnings.map((w, i) => (
           <span className="station-warn" key={i}>
             <Icon name="warn" size={13} />

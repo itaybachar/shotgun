@@ -281,7 +281,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
       return
     }
     const people = carpool.people.map((sp) => personOf(sp.id) as Person)
-    const { origin, friends } = planInput(people, driver.id)
+    const { origin, friends, seats } = planInput(people, driver.id)
     if (!origin) {
       setError(`${driver.name} hasn't said where they're leaving from yet.`)
       return
@@ -330,6 +330,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
           arrive: times.arrive,
           returnDepart: times.returnDepart,
           settings: loadSettings(),
+          seats,
           ...(driverName ? { driverName } : {}),
         },
         setBusy,

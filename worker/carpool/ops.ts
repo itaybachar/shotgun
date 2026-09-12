@@ -60,13 +60,25 @@ export function carpoolOps(store: StateStore) {
       apply((s) => updateTrip(s, trip, driverId, tokenHash)),
     savePlan: (plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>, tokenHash: string | null) =>
       apply((s) => savePlan(s, plan, tokenHash, Date.now())),
-    async claim(kind: ClaimKind, tokenHash: string | null, day: string, caps: Caps): Promise<Result<null>> {
+    /**
+     * A share of this carpool's day. `riders` comes back with it — what the
+     * plan is about to cost the app's shared budget is a fact about the
+     * carpool, not something its organizer's browser should be trusted to say.
+     */
+    async claim(
+      kind: ClaimKind,
+      tokenHash: string | null,
+      day: string,
+      caps: Caps,
+    ): Promise<Result<{ riders: number }>> {
       const s = await store.get()
       if (!s) return { ok: false, status: 404, error: 'No such carpool.' }
       const r = claimUsage(s, await store.getUsage(), kind, tokenHash, day, caps)
       if (!r.ok) return r
       await store.putUsage(r.value)
-      return { ok: true, value: null }
+      // Everyone with a starting point, less whoever drives.
+      const going = s.members.filter((m) => m.person.start).length
+      return { ok: true, value: { riders: Math.max(0, going - 1) } }
     },
   }
 }

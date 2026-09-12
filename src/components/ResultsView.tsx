@@ -70,10 +70,8 @@ function tollAtStop(plan: CombinedPlan, ev: CombinedPlan['timeline'][number]): n
 }
 
 function recommendedId(options: TravelOption[]): string | undefined {
-  return (
-    options.find((o) => !o.blockedReason && !o.strandsReason)?.id ??
-    options.find((o) => !o.blockedReason)?.id
-  )
+  const open = (o: TravelOption) => !o.blockedReason && !o.noSeatReason
+  return options.find((o) => open(o) && !o.strandsReason)?.id ?? options.find(open)?.id
 }
 
 function selectedOption(
@@ -312,6 +310,20 @@ export default function ResultsView({
                       <b>{friend.name}'s options are incomplete.</b>{' '}
                       {fp.failures.join('. ')}. Re-run to try again — the rest of this
                       list is still sound, but it is not everything.
+                    </span>
+                  </div>
+                )}
+
+                {/* One car, and it filled up. Said plainly rather than left
+                    for the reader to work out from a list of disabled cards —
+                    nothing else on the page would account for the gap. */}
+                {input.seats != null && !selMap[fp.friendId] && fp.options.length > 0 && (
+                  <div className="degraded-strip">
+                    <Icon name="warn" size={15} />
+                    <span>
+                      <b>No seat for {friend.name}.</b> {d.Whose} car takes {input.seats}, and
+                      they have no way of their own from where they are — someone else would
+                      have to drive them.
                     </span>
                   </div>
                 )}

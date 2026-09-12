@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decide, nextDayReset, nextMonthReset, pacificKeys } from './budget'
+import { claimsFor, decide, nextDayReset, nextMonthReset, pacificKeys } from './budget'
 
 describe('the Pacific calendar', () => {
   it('counts a plan against the Pacific date, not the UTC one', () => {
@@ -54,5 +54,28 @@ describe('decide', () => {
 
   it('lets a zero cap close planning outright', () => {
     expect(decide({ day: 0, month: 0 }, { day: 0, month: 120 }, now)).toMatchObject({ ok: false, scope: 'day' })
+  })
+})
+
+describe('what a plan costs the budget', () => {
+  const limits = { day: 12, month: 120 }
+  const now = new Date('2026-09-10T20:00:00Z')
+
+  it('charges a plan by the size of the group, one claim per three riders', () => {
+    expect([0, 1, 2, 3, 4, 6, 7].map(claimsFor)).toEqual([1, 1, 1, 1, 2, 2, 3])
+  })
+
+  it('takes the whole claim out of both counters', () => {
+    expect(decide({ day: 3, month: 40 }, limits, now, 3)).toEqual({
+      ok: true,
+      leftToday: 6,
+      leftThisMonth: 77,
+    })
+  })
+
+  it("refuses a claim the day can't cover whole, rather than overspending on part of it", () => {
+    expect(decide({ day: 10, month: 40 }, limits, now, 3)).toMatchObject({ ok: false, scope: 'day' })
+    // The same day still has room for a plan that costs less.
+    expect(decide({ day: 10, month: 40 }, limits, now, 2)).toMatchObject({ ok: true, leftToday: 0 })
   })
 })

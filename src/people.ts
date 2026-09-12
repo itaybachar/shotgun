@@ -49,11 +49,15 @@ export function makePerson(name: string, patch: Partial<Person> = {}): Person {
  * everyone else is a rider. The engine plans exactly one car per call, so this
  * is the seam — Phase C chooses `driverId` and runs the same planner.
  */
-export function planInput(people: Person[], driverId: string): { origin: Place | null; friends: Friend[] } {
+export function planInput(
+  people: Person[],
+  driverId: string,
+): { origin: Place | null; friends: Friend[]; seats: number } {
   const driver = people.find((p) => p.id === driverId)
   return {
     origin: driver?.start ?? null,
     friends: people.filter((p) => p.id !== driverId).map(asRider),
+    seats: driver?.seats ?? DEFAULT_SEATS,
   }
 }
 

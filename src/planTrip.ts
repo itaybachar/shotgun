@@ -3,6 +3,7 @@ import type { PlanBundle, Selections } from './planBundle'
 import type { RoutingProvider } from './providers/RoutingProvider'
 import { buildCombined, planDirection, type DirectionInput, type DirectionResult } from './engine/optimizer'
 import { reconcileReturn } from './engine/returnLeg'
+import { fitSeats, type SeatFit } from './engine/seats'
 import { addMinutes, zonedDateTime } from './engine/schedule'
 
 /**
@@ -35,6 +36,8 @@ export interface PlanArgs {
   settings: CostSettings
   /** Who drives, when it isn't whoever is reading — see voice.ts. */
   driverName?: string
+  /** Passenger seats in the driver's car; absent means unlimited. */
+  seats?: number
 }
 
 export interface PlannedTrip {
@@ -47,6 +50,9 @@ export interface PlannedTrip {
   selRet: Record<string, string>
   outCombined: CombinedPlan
   retCombined?: CombinedPlan
+  /** Who the car couldn't take, per direction — see engine/seats.ts. */
+  fitOut: SeatFit
+  fitRet?: SeatFit
 }
 
 function chosen(dirRes: DirectionResult, picks: Record<string, string>): TravelOption[] {
@@ -73,6 +79,7 @@ export async function runPlan(
   // re-planning the same trip costs nothing.
   const venue = await provider.arrivalPoint(a.destination, 'dropoff')
   const voice = a.driverName ? { driverName: a.driverName } : {}
+  const car = a.seats != null ? { seats: a.seats } : {}
   const outInput: DirectionInput = {
     direction: 'outbound',
     driverFrom: a.origin,
@@ -82,6 +89,7 @@ export async function runPlan(
     settings: a.settings,
     roundTrip: !!a.returnDepart,
     ...voice,
+    ...car,
   }
   const out = await planDirection(provider, outInput, onProgress)
 
@@ -103,6 +111,7 @@ export async function runPlan(
       roundTrip: true,
       outboundOptions,
       ...voice,
+      ...car,
     }
     ret = await planDirection(provider, retInput, onProgress)
   }
@@ -111,11 +120,19 @@ export async function runPlan(
   out.friendPlans.forEach((fp) => {
     if (fp.options[0]) selOut[fp.friendId] = fp.options[0].id
   })
+  // The ranking recommends each rider's best way in without knowing who else
+  // wants a seat; the car decides that.
+  const fitOut = fitSeats(out.friendPlans, selOut, outInput.seats, a.driverName)
+
   const selRet: Record<string, string> = {}
   ret?.friendPlans.forEach((fp) => {
     if (fp.options[0]) selRet[fp.friendId] = fp.options[0].id
   })
-  if (ret && retInput) reconcileReturn(out, ret, selOut, selRet, outInput)
+  let fitRet: SeatFit | undefined
+  if (ret && retInput) {
+    reconcileReturn(out, ret, selOut, selRet, outInput)
+    fitRet = fitSeats(ret.friendPlans, selRet, retInput.seats, a.driverName)
+  }
 
   onProgress?.('Assembling the master plan…')
   const outCombined = await buildCombined(provider, outInput, out.base, chosen(out, selOut), a.riders, out.departApprox)
@@ -124,7 +141,7 @@ export async function runPlan(
       ? await buildCombined(provider, retInput, ret.base, chosen(ret, selRet), a.riders, ret.departApprox)
       : undefined
 
-  return { venue, out, ret, outInput, retInput, selOut, selRet, outCombined, retCombined }
+  return { venue, out, ret, outInput, retInput, selOut, selRet, outCombined, retCombined, fitOut, fitRet }
 }
 
 /** The picks, taken from a planned trip, in the order the engine offered them. */
@@ -145,11 +162,18 @@ export function nextSelections(
   const next: Selections = { out: { ...sel.out }, ret: { ...sel.ret } }
   next[dir === 'outbound' ? 'out' : 'ret'][friendId] = optionId
   const dirty = new Set<Direction>([dir])
+  const before = JSON.stringify(next.ret)
+  const driverName = bundle.outInput.driverName
+  // Seats are re-fitted both ways on every pick: leaving the car frees a seat
+  // for someone else, and taking one closes the rest off.
+  fitSeats(bundle.out.friendPlans, next.out, bundle.outInput.seats, driverName)
   if (dir === 'outbound' && bundle.ret && bundle.retInput) {
-    const before = JSON.stringify(next.ret)
     reconcileReturn(bundle.out, bundle.ret, next.out, next.ret, bundle.outInput)
-    if (before !== JSON.stringify(next.ret)) dirty.add('return')
   }
+  if (bundle.ret && bundle.retInput) {
+    fitSeats(bundle.ret.friendPlans, next.ret, bundle.retInput.seats, driverName)
+  }
+  if (before !== JSON.stringify(next.ret)) dirty.add('return')
   return { sel: next, dirty }
 }
 

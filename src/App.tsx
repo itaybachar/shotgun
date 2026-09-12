@@ -280,7 +280,7 @@ function Planner() {
       setError(`Add your name — you're riding with ${driver.name || 'the driver'}, so the plan needs something to call you.`)
       return
     }
-    const { origin, friends } = planInput(people, driver.id)
+    const { origin, friends, seats } = planInput(people, driver.id)
     if (!origin) {
       setError(you ? "Add where you're leaving from." : `Add where ${driver.name || 'the driver'} is leaving from.`)
       return
@@ -339,7 +339,7 @@ function Planner() {
           active.map((f) => [f.place?.location, f.modes]),
         ])
         if (tripKey !== claimedTripRef.current) {
-          const claim = await claimPlan()
+          const claim = await claimPlan(active.length)
           if (claim && !claim.ok) {
             markExhausted(claim.resetAt, claim.scope)
             setExhausted(currentClosure())
@@ -357,6 +357,7 @@ function Planner() {
           arrive: times.arrive,
           returnDepart: times.returnDepart,
           settings,
+          seats,
           ...(driverName ? { driverName } : {}),
         },
         setBusy,

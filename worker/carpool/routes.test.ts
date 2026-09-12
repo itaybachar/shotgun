@@ -12,7 +12,7 @@ beforeEach(() => {
   )
 })
 afterEach(() => vi.unstubAllGlobals())
-import type { CarpoolState, Usage } from './model'
+import { MAX_PEOPLE, type CarpoolState, type Usage } from './model'
 import { carpoolOps } from './ops'
 
 /** The real carpool operations over a Map, standing in for the Durable Objects. */
@@ -30,14 +30,20 @@ function carpoolEnv(flag = 'on', vars: Record<string, string> = {}) {
       }),
   }
   const budgetClaims: unknown[] = []
+  const budgetCounts: number[] = []
   const PLAN_BUDGET = {
     idFromName: (name: string) => name,
-    get: () => ({ claim: async (limits: unknown) => (budgetClaims.push(limits), { ok: true }) }),
+    get: () => ({
+      claim: async (limits: unknown, count: number) => (
+        budgetClaims.push(limits), budgetCounts.push(count), { ok: true }
+      ),
+    }),
   }
   return {
     env: { CARPOOLS: flag, CARPOOL, PLAN_BUDGET, TURNSTILE_SECRET: 'secret', ...vars } as unknown as Env,
     stores,
     budgetClaims,
+    budgetCounts,
   }
 }
 
@@ -129,12 +135,13 @@ describe('carpool routes', () => {
     expect((await handle(req('DELETE', `${people}/${priya.personId}`, undefined, priya.editToken), env)).status).toBe(200)
   })
 
-  it('turn away a fifth person', async () => {
+  it(`turn away person ${MAX_PEOPLE + 1}`, async () => {
     const { env } = carpoolEnv()
     const { body } = await start(env)
     const join = (name: string) => handle(req('POST', `/api/carpools/${body.id}/people`, card(name)), env)
-    for (const name of ['Priya', 'Noam', 'Theo']) expect((await join(name)).status).toBe(201)
-    expect((await join('Tyler')).status).toBe(409)
+    // The organizer is already in it, so it takes one fewer than the cap.
+    for (let i = 1; i < MAX_PEOPLE; i++) expect((await join(`Rider ${i}`)).status).toBe(201)
+    expect((await join('One too many')).status).toBe(409)
   })
 
   it("refuse a card that carries a place's name — the storage boundary holds at the door too", async () => {
@@ -194,6 +201,18 @@ describe('carpool routes', () => {
 
     expect((await claim('rebuild', priya.editToken)).status).toBe(200)
     expect((await claim('rebuild', body.adminToken)).status).toBe(429)
+  })
+
+  it("sizes the shared claim by the carpool's own roll, not by what the page says", async () => {
+    const { env, budgetCounts } = carpoolEnv()
+    const { body } = await start(env)
+    for (const name of ['Priya', 'Noam', 'Theo', 'Tyler']) {
+      await handle(req('POST', `/api/carpools/${body.id}/people`, card(name)), env)
+    }
+    // Five people with a start, so four riders — two claims, whatever the body says.
+    const res = await handle(req('POST', `/api/carpools/${body.id}/claim`, { kind: 'plan', riders: 1 }, body.adminToken), env)
+    expect(res.status).toBe(200)
+    expect(budgetCounts).toEqual([2])
   })
 
   it('open a live feed only as a WebSocket, and only for our own pages', async () => {

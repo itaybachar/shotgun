@@ -56,20 +56,40 @@ export function nextMonthReset(now: Date): Date {
 }
 
 /**
- * Grant one more plan, or say which cap is spent and when it reopens. The month
- * is checked first: when both are spent, it is the longer wait and the one
- * worth telling.
+ * What one plan costs the budget. A plan's Google calls scale with the riders —
+ * a matrix per rider per leg, plus their own routes — so a full car is worth
+ * about three of the small trips the cap was set against, and is counted as
+ * three. One is the floor: even a single rider is a plan.
  */
-export function decide(used: BudgetLimits, limits: BudgetLimits, now: Date): BudgetVerdict {
-  if (used.month >= limits.month) {
+export function claimsFor(riders: number): number {
+  const n = Math.ceil((Number.isFinite(riders) ? Math.max(0, riders) : 0) / 3)
+  return Math.max(1, n)
+}
+
+/**
+ * Grant `count` more plans' worth, or say which cap is spent and when it
+ * reopens. The month is checked first: when both are spent, it is the longer
+ * wait and the one worth telling.
+ *
+ * A claim that doesn't fit whole is refused rather than trimmed — the plan is
+ * about to make all of those calls, so letting it through on a part-payment
+ * would spend past the cap, which is the one thing this counter exists to stop.
+ */
+export function decide(
+  used: BudgetLimits,
+  limits: BudgetLimits,
+  now: Date,
+  count = 1,
+): BudgetVerdict {
+  if (used.month + count > limits.month) {
     return { ok: false, scope: 'month', resetAt: nextMonthReset(now).toISOString() }
   }
-  if (used.day >= limits.day) {
+  if (used.day + count > limits.day) {
     return { ok: false, scope: 'day', resetAt: nextDayReset(now).toISOString() }
   }
   return {
     ok: true,
-    leftToday: limits.day - used.day - 1,
-    leftThisMonth: limits.month - used.month - 1,
+    leftToday: limits.day - used.day - count,
+    leftThisMonth: limits.month - used.month - count,
   }
 }

@@ -31,6 +31,13 @@ export interface DirectionInput {
   settings: CostSettings
   roundTrip: boolean
   /**
+   * Passenger seats in the driver's car. Absent means unlimited, which is what
+   * a trip link made before seats were enforced is. Nothing in here reads it —
+   * options are built per rider, and engine/seats.ts fits the picks to the car
+   * afterwards.
+   */
+  seats?: number
+  /**
    * Who drives, when it isn't whoever is reading the plan. Only the copy uses
    * it: absent, the plan talks to the driver as "you".
    */
@@ -313,8 +320,8 @@ export async function planDirection(
   // Riders are planned concurrently. Each one's options depend only on the
   // shared base route, never on another rider — so running them in sequence was
   // costing roughly the number of riders in wall-clock time for nothing. Bounded
-  // at three: the cap on riders today, and low enough not to trip the
-  // per-minute limit that the retry path exists to absorb.
+  // at three, which is low enough not to trip the per-minute limit that the
+  // retry path exists to absorb; a seven-seat car just takes three passes.
   onProgress?.(
     input.friends.length > 1
       ? `Working out options for ${input.friends.length} riders…`

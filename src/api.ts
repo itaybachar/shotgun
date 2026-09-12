@@ -43,9 +43,12 @@ export type PlanClaim = { ok: true } | { ok: false; scope: 'day' | 'month'; rese
  * One plan's worth of the shared budget, asked for before any Google call.
  * null means the budget couldn't be reached, and the caller plans anyway:
  * Google's own quotas remain the hard brake.
+ *
+ * `riders` is how many people the plan is for — a big group's plan makes more
+ * Google calls and takes a proportionate share of the day.
  */
-export async function claimPlan(): Promise<PlanClaim | null> {
-  const res = await post<{ ok?: unknown; scope?: unknown; resetAt?: unknown }>('/api/plan', {})
+export async function claimPlan(riders: number): Promise<PlanClaim | null> {
+  const res = await post<{ ok?: unknown; scope?: unknown; resetAt?: unknown }>('/api/plan', { riders })
   if (res?.ok === true) return { ok: true }
   const resetAt = typeof res?.resetAt === 'string' ? new Date(res.resetAt) : null
   if (res?.ok === false && (res.scope === 'day' || res.scope === 'month') && resetAt && !Number.isNaN(resetAt.getTime())) {

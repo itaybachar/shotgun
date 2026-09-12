@@ -66,8 +66,9 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
       const caps = { plans: limit(env.CARPOOL_PLANS_DAY, 5), rebuilds: limit(env.CARPOOL_REBUILDS_DAY, 40) }
       const r = await carpool.claim(kind, await bearer(request), pacificKeys(new Date()).day, caps)
       if (!r.ok) return reply(r)
-      // A carpool's plan is a plan: it draws on the app's shared budget too.
-      return kind === 'plan' ? json(await claimFromBudget(env)) : json({ ok: true })
+      // A carpool's plan is a plan: it draws on the app's shared budget too, and
+      // a carload draws more of it than a pair do.
+      return kind === 'plan' ? json(await claimFromBudget(env, r.value.riders)) : json({ ok: true })
     }
     if (sub === 'plan') {
       if (pid) return notFound()

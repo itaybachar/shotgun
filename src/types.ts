@@ -156,6 +156,12 @@ export interface TravelOption {
    * default.
    */
   strandsReason?: string
+  /**
+   * Set when the car is full and this rider isn't in it. Shown and not
+   * selectable, like `blockedReason` — and it clears the moment a seat frees
+   * up. See engine/seats.ts.
+   */
+  noSeatReason?: string
   /** How the rider reaches the meetup — drives the travel mode of their Maps link. */
   riderMode?: 'transit' | 'driving'
   /**

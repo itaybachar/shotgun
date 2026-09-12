@@ -8,7 +8,7 @@ import { decide, pacificKeys, type BudgetLimits, type BudgetVerdict } from './bu
  * transaction.
  */
 export class PlanBudget extends DurableObject<Env> {
-  async claim(limits: BudgetLimits): Promise<BudgetVerdict> {
+  async claim(limits: BudgetLimits, count = 1): Promise<BudgetVerdict> {
     const now = new Date()
     const { day, month } = pacificKeys(now)
     const dayKey = `day:${day}`
@@ -17,7 +17,7 @@ export class PlanBudget extends DurableObject<Env> {
       day: (await this.ctx.storage.get<number>(dayKey)) ?? 0,
       month: (await this.ctx.storage.get<number>(monthKey)) ?? 0,
     }
-    const verdict = decide(used, limits, now)
+    const verdict = decide(used, limits, now, count)
     if (!verdict.ok) return verdict
 
     // Past days and months are never read again; the first claim of each day
@@ -28,7 +28,7 @@ export class PlanBudget extends DurableObject<Env> {
       )
       if (stale.length) await this.ctx.storage.delete(stale)
     }
-    await this.ctx.storage.put({ [dayKey]: used.day + 1, [monthKey]: used.month + 1 })
+    await this.ctx.storage.put({ [dayKey]: used.day + count, [monthKey]: used.month + count })
     return verdict
   }
 }
