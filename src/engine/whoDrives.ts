@@ -1,5 +1,6 @@
 import type { CostSettings, Place } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
+import { SHARE_TOLERANCE_FLOOR_MIN, SHARE_TOLERANCE_FRACTION } from './optimizer'
 
 /*
  * Who should drive.
@@ -12,8 +13,17 @@ import type { RoutingProvider } from '../providers/RoutingProvider'
  * destination — five people is 30 elements on the Essentials tier, against
  * roughly forty calls for a single full plan. From it every candidate gets an
  * estimated group score in the app's own terms: their own driving weighted by
- * `driverWeight`, plus what each rider spends getting there, taking the cheaper
- * of a door pickup and going their own way.
+ * `driverWeight`, plus what each rider spends getting there by the best of the
+ * three ways in — their own way, coming to the driver, or a door pickup.
+ *
+ * All three have to be here, and so does the ranking's preference for sharing.
+ * Without them the screen quietly collapses: where everyone owns a car, a door
+ * pickup always costs the driver a detour while the rider's own drive is the
+ * same whoever drives, so nobody is ever collected, the rider term is a
+ * constant, and the ranking reduces to "whose own drive is shortest". That is
+ * not what the planner then decides — it fills a car at whoever's place the
+ * others converge on — and a screen that disagrees with the planner is worth
+ * less than no screen at all.
  */
 
 /** Everyone the screen considers — `Person` fits this shape. */
@@ -51,6 +61,12 @@ export interface Screened {
 const TRANSIT_FACTOR = 2
 /** A cab drives the same roads; the extra is waiting for it to turn up. */
 const CAB_FACTOR = 1.15
+
+/** One way a rider gets there: what it adds to the driver, and their own minutes. */
+interface Way {
+  driver: number
+  rider: number
+}
 
 /** A rider who can't drive, bus or cab has to be collected by somebody. */
 function mustRide(p: Traveller): boolean {
@@ -119,13 +135,27 @@ export async function screenDrivers(
       // only stop. Several riders' detours overlap, so this overstates a full
       // car — equally for every candidate, which is what matters here.
       const detour = Math.max(0, at(ci, ri) + toDest - alone)
-      const collected = detour * settings.driverWeight + toDest
-      if (collected <= owned[ri]) {
-        driverMin += detour
-        riderMin += toDest
-      } else {
-        riderMin += owned[ri]
+      const own = owned[ri]
+      const ways: Way[] = [
+        { driver: 0, rider: own },
+        // They come to the driver and ride from there: the driver doesn't move
+        // for it, and this is the shape a carload of car owners actually takes.
+        { driver: 0, rider: at(ri, ci) * ownWayFactor(going[ri]) + alone },
+        { driver: detour, rider: toDest },
+      ]
+      const cost = (w: Way) => w.driver * settings.driverWeight + w.rider
+      let best = ways.reduce((a, b) => (cost(a) <= cost(b) ? a : b))
+      // The ranking promotes sharing when going alone wins by little
+      // (preferSharingWhenItsClose), on the same tolerance. The screen has to
+      // agree with it, or it ranks a group of car owners on nothing at all.
+      if (best === ways[0] && Number.isFinite(own)) {
+        const tolerance = Math.max(SHARE_TOLERANCE_FLOOR_MIN, SHARE_TOLERANCE_FRACTION * own)
+        const ceiling = Math.min(tolerance, own)
+        const shared = ways.slice(1).filter((w) => w.rider - own <= tolerance && w.driver <= ceiling)
+        if (shared.length) best = shared.reduce((a, b) => (cost(a) <= cost(b) ? a : b))
       }
+      driverMin += best.driver
+      riderMin += best.rider
     }
     const riders = going.filter((p) => p.id !== c.id)
     return {

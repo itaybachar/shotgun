@@ -3,7 +3,7 @@ import type { CostSettings } from '../types'
 import { DEMO_TRIPS, type DemoTrip } from '../demo'
 import { MockProvider } from '../providers/mock'
 import { countingProvider } from '../providers/counting'
-import { makePerson, peopleFromTrip, type Person } from '../people'
+import { makePerson, peopleFromTrip, planInput, type Person } from '../people'
 import { groupScore, picked, planBestDriver, runPlan } from '../planTrip'
 import { screenDrivers, worthPlanning } from './whoDrives'
 
@@ -69,6 +69,38 @@ describe('screening every candidate off one matrix', () => {
       [crew[3].id, true],
       [crew[0].id, false],
     ])
+  })
+
+  it('agrees with the planner about the top two, in a group where everyone owns a car', async () => {
+    // The case that used to collapse the screen. A door pickup always costs the
+    // driver a detour while a car owner's own drive is the same whoever drives,
+    // so nobody was ever collected, the rider term was a constant, and the
+    // ranking came down to the candidate's own drive — while the planner was
+    // filling one car at whoever's place the others converge on.
+    const { trip, people, settings } = preset('Seattle → Stevens Pass')
+    const screened = await screenDrivers(new MockProvider(), people, trip.destination, settings, true)
+
+    const planned: { name: string; score: number }[] = []
+    for (const who of people.filter((p) => p.canDrive && p.start)) {
+      const { origin, friends, seats } = planInput(people, who.id)
+      const trip2 = await runPlan(new MockProvider(), {
+        origin: origin!,
+        destination: trip.destination,
+        riders: friends.filter((f) => f.place),
+        arrive: ARRIVE,
+        returnDepart: HOME,
+        settings,
+        seats,
+      })
+      planned.push({ name: who.name, score: groupScore(trip2, settings).score })
+    }
+    planned.sort((a, b) => a.score - b.score)
+
+    expect(new Set(screened.slice(0, 2).map((s) => s.name))).toEqual(
+      new Set(planned.slice(0, 2).map((p) => p.name)),
+    )
+    // And its figures for the leader are the leader's own, not a different trip.
+    expect(screened[0].score).toBeCloseTo(planned[0].score, 0)
   })
 
   it('says nothing when nobody can drive', async () => {

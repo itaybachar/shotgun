@@ -183,8 +183,8 @@ export function rankOptions(options: TravelOption[], s: CostSettings): void {
  * makes sense if someone is genuinely on the way. Ten minutes is nothing across
  * the Cascades and most of the trip across town.
  */
-const SHARE_TOLERANCE_FRACTION = 0.15
-const SHARE_TOLERANCE_FLOOR_MIN = 5
+export const SHARE_TOLERANCE_FRACTION = 0.15
+export const SHARE_TOLERANCE_FLOOR_MIN = 5
 
 /**
  * Ranking on pure minutes hands almost every rider with a car the same answer:

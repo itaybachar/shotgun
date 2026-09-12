@@ -29,23 +29,34 @@ const EVENT_ICON: Record<string, IconName> = {
 }
 
 /**
- * Shotgun's answer to who should drive, and what it weighed. The runner-up is
- * named with their figures either way — "roughly" when the screen was enough to
- * rule them out, exact when both trips were planned in full and compared.
+ * Shotgun's answer to who should drive, and who it was between.
+ *
+ * No figures of its own. Everything below already tells the trip's time the way
+ * the app tells it — per direction, the driver's drive in the meter and each
+ * rider's own total on their card — and the first version of this line invented
+ * a vocabulary nothing else used: both legs added together, then added up again
+ * across four people. A day trip came out as "the group spends 15 hr 05 min on
+ * the road", which is true person-hours and reads as a fortnight in a car.
+ * Itay, seeing it live: "that's just a scary number that is confusing", and
+ * then: the times we already show are perfect, don't add to them.
+ *
+ * So this says who, and whether it was a close-run thing — which is exactly
+ * what `exact` means, since the runner-up is only planned in full when the
+ * screen can't separate the two.
  */
 function DriverVerdict({ answer: a, youDrive }: { answer: DriverAnswer; youDrive: boolean }) {
-  const who = youDrive ? 'you' : a.driverName
   const runnerUp = a.runnerUp
   return (
     <div className="verdict">
       <Icon name="wheel" size={17} />
       <span>
-        <b>Shotgun says {who} drive{youDrive ? '' : 's'}.</b>{' '}
-        {youDrive ? 'You drive' : `${a.driverName} drives`} {fmtDur(a.driverMin)} and the group
-        spends {fmtDur(a.groupMin)} on the road
-        {runnerUp
-          ? ` — if ${runnerUp.name} drove, ${a.exact ? '' : 'roughly '}${fmtDur(runnerUp.driverMin)} and ${fmtDur(runnerUp.groupMin)}.`
-          : '.'}
+        <b>
+          Shotgun says {youDrive ? 'you' : a.driverName} drive{youDrive ? '' : 's'}.
+        </b>
+        {runnerUp &&
+          (a.exact
+            ? ` It was close: ${runnerUp.name}'s plan came out just behind.`
+            : ` ${runnerUp.name} was the next best.`)}
       </span>
     </div>
   )
