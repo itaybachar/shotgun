@@ -228,6 +228,29 @@ describe('carpool routes', () => {
     expect(budgetCounts).toEqual([2])
   })
 
+  it("save the organizer's edits and their plan in one go, landing current for everyone", async () => {
+    const { env } = carpoolEnv()
+    const { body } = await start(env)
+    const priya = (await (await handle(req('POST', `/api/carpools/${body.id}/people`, card('Priya')), env)).json()) as {
+      personId: string
+      editToken: string
+    }
+    const change = {
+      trip: { ...trip, arriveBy: '10:00' },
+      people: [{ ...card('Priya'), id: priya.personId, seats: 2 }],
+      plan: { driverId: body.carpool.driverId, venue: trip.destination, out: { [priya.personId]: { kind: 'direct' } } },
+    }
+    const replan = (token?: string) => handle(req('PUT', `/api/carpools/${body.id}/replan`, change, token), env)
+    expect((await replan(priya.editToken)).status).toBe(403)
+    const res = await replan(body.adminToken)
+    expect(res.status).toBe(200)
+    const view = (await res.json()) as { stale?: boolean; trip: { arriveBy: string }; people: { seats: number }[] }
+    expect(view.stale).toBeUndefined()
+    expect(view.trip.arriveBy).toBe('10:00')
+    expect(view.people[1].seats).toBe(2)
+    expect((await handle(req('PUT', `/api/carpools/${body.id}/replan`, { plan: 'no' }, body.adminToken), env)).status).toBe(400)
+  })
+
   it("let a member vote for how they'd rather travel, and take it back", async () => {
     const { env } = carpoolEnv()
     const { body } = await start(env)

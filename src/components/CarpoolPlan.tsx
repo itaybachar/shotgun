@@ -9,7 +9,10 @@ import {
   castVote,
   claimCarpool,
   planOnArrivalPending,
+  replanCarpool,
   takePlanOnArrival,
+  draftIsEmpty,
+  type Draft,
   placeKey,
   savePlan,
   tokenFor,
@@ -54,6 +57,15 @@ interface Props {
   names: Record<string, string>
   /** Options passed between pages over the carpool's socket, for voting. */
   relay: Relay
+  /**
+   * The carpool with the organizer's unsaved edits laid over it. Planning reads
+   * this; everything that shows the saved plan reads `carpool`.
+   */
+  drafted: CarpoolView
+  /** The organizer's unsaved edits, which a replan saves along with the plan. */
+  draft: Draft | null
+  onDraftSaved: () => void
+  onDiscardDraft: () => void
   onCarpool: (carpool: CarpoolView) => void
 }
 
@@ -182,7 +194,19 @@ function howPhrase(d: StoredDecision, driver: string, spot: string, isReturn: bo
  * it's kept as decisions only; everyone else sees its outline, and a member
  * sees their own times, worked out again in their browser (rebuild.ts).
  */
-export default function CarpoolPlan({ id, carpool, keys, provider, names, relay, onCarpool }: Props) {
+export default function CarpoolPlan({
+  id,
+  carpool,
+  keys,
+  provider,
+  names,
+  relay,
+  drafted,
+  draft,
+  onDraftSaved,
+  onDiscardDraft,
+  onCarpool,
+}: Props) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [spots, setSpots] = useState<Record<string, string>>({})
@@ -213,11 +237,11 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
   const live = useRef({ plan, results, stale: !!carpool.stale, options: current })
   live.current = { plan, results, stale: !!carpool.stale, options: current }
 
-  // A change from anyone overtakes the organizer's results along with the plan.
-  useEffect(() => {
-    if (carpool.stale) setResults(null)
-  }, [carpool.stale])
+  // Results stay on screen when a change overtakes them; they're only frozen
+  // (see below), so nothing the organizer was looking at disappears.
   const peopleById = new Map(carpool.people.map((p) => [p.id, p]))
+  const draftedById = new Map(drafted.people.map((p) => [p.id, p]))
+  const hasDraft = !draftIsEmpty(draft)
   const votes = choicesOf(carpool.votes)
   const destinationName = names[placeKey(carpool.trip.destination)] ?? 'the destination'
 
@@ -284,13 +308,14 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
     [relay, keys.me, keys.admin],
   )
 
+  /** A person as they'll be planned: the organizer's draft of their card, if there is one. */
   const personOf = (id: string): Person | undefined => {
-    const sp = peopleById.get(id)
+    const sp = draftedById.get(id)
     return sp ? fromStored(sp, sp.start ? names[placeKey(sp.start)] : undefined) : undefined
   }
 
   const destination = (): Place =>
-    fromStoredPlace(carpool.trip.destination, 'the destination', names[placeKey(carpool.trip.destination)])
+    fromStoredPlace(drafted.trip.destination, 'the destination', names[placeKey(drafted.trip.destination)])
 
   async function zone(place: Place): Promise<string | null> {
     try {
@@ -407,8 +432,8 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
   }, [basedOn, carpool.stale, keys.me, provider, showingResults])
 
   /** The picks as decisions — all the carpool keeps of them — saved for everyone. */
-  async function saveDecisions(r: Results): Promise<CarpoolView | null> {
-    if (!keys.admin) return null
+  /** Results as the carpool keeps them: who drives, and each rider's pick as a decision. */
+  function planOf(r: Results): NewPlan {
     const now = Date.now()
     const keep = (options: TravelOption[]) => Object.fromEntries(options.map((o) => [o.friendId, storedOf(o, now)]))
     const next: NewPlan = {
@@ -417,7 +442,12 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
       out: keep(picked(r.bundle.out, r.sel.out)),
     }
     if (r.bundle.ret) next.ret = keep(picked(r.bundle.ret, r.sel.ret))
-    const saved = await savePlan(id, next, keys.admin)
+    return next
+  }
+
+  async function saveDecisions(r: Results): Promise<CarpoolView | null> {
+    if (!keys.admin) return null
+    const saved = await savePlan(id, planOf(r), keys.admin)
     if (!saved.ok) {
       setError(saved.error)
       return null
@@ -513,9 +543,29 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
     else setError(r.error)
   }
 
+  async function saveReplan(d: Draft, r: Results): Promise<CarpoolView | null> {
+    if (!keys.admin) return null
+    const change = {
+      ...(d.trip ? { trip: d.trip } : {}),
+      ...(d.driverId !== undefined ? { driverId: d.driverId } : {}),
+      ...(Object.keys(d.people).length ? { people: Object.values(d.people) } : {}),
+      ...(d.removed.length ? { removed: d.removed } : {}),
+      plan: planOf(r),
+    }
+    const saved = await replanCarpool(id, change, keys.admin)
+    if (!saved.ok) {
+      setError(saved.error)
+      return null
+    }
+    onCarpool(saved.value)
+    onDraftSaved()
+    return saved.value
+  }
+
   /** The organizer changed a pick: the car's plan again, then the carpool's copy. */
   async function onPick(dir: Direction, friendId: string, optionId: string) {
-    if (!results) return
+    // Frozen results: a pick would save a plan that ignores what changed.
+    if (!results || carpool.stale || hasDraft) return
     const { sel, dirty } = nextSelections(results.bundle, results.sel, dir, friendId, optionId)
     setResults({ ...results, sel })
     const seq = ++pickSeq.current
@@ -538,9 +588,9 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
     setError(null)
     // Left to Shotgun, every plan re-decides: people join and change their
     // minds between one press and the next.
-    const auto = !!carpool.trip.autoDriver
-    const people = carpool.people.map((sp) => personOf(sp.id) as Person)
-    const driver = carpool.driverId && !auto ? personOf(carpool.driverId) : undefined
+    const auto = !!drafted.trip.autoDriver
+    const people = drafted.people.map((sp) => personOf(sp.id) as Person)
+    const driver = drafted.driverId && !auto ? personOf(drafted.driverId) : undefined
     if (!auto && !driver?.canDrive) {
       setError("Pick who's driving first — someone who can drive.")
       return
@@ -570,7 +620,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
     setBusy('Firing up…')
     try {
       const tz = await zone(dest)
-      const times = tripTimes(carpool.trip, tz)
+      const times = tripTimes(drafted.trip, tz)
       if (!times.ok) {
         setError(times.error)
         return
@@ -590,10 +640,10 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
           back ? ` — they're back ${back.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''
         }.`
       }
-      // Results on screen mean nothing has changed since this session planned
-      // (a change clears them): every lookup is still in the provider's cache,
-      // so planning again spends nothing and takes nothing from the day.
-      const cached = !!results
+      // Current results with nothing changed since this session planned: every
+      // lookup is still in the provider's cache, so planning again spends
+      // nothing and takes nothing from the day.
+      const cached = !!results && !carpool.stale && !hasDraft
       const refused = cached ? null : await takeAPlan()
       if (refused) {
         setError(refused)
@@ -614,8 +664,8 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
               returnDepart: times.returnDepart,
               settings,
               ...(keys.me ? { meId: keys.me } : {}),
-              // Votes were cast around the current driver, so they count only
-              // if Shotgun lands on the same one.
+              // Votes were cast around the saved driver, so they count only if
+              // Shotgun lands on the same one.
               ...(votes && carpool.driverId ? { votes, votesDriverId: carpool.driverId } : {}),
             },
             setBusy,
@@ -635,7 +685,8 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
             settings,
             seats,
             ...(driverName ? { driverName } : {}),
-            ...(votes ? { votes } : {}),
+            // A draft that changes the driver makes the votes about another car.
+            ...(votes && driver?.id === carpool.driverId ? { votes } : {}),
           },
           setBusy,
         ))
@@ -657,7 +708,9 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
       }
       setTab('outbound')
       setResults(next)
-      const saved = await saveDecisions(next)
+      // With a draft, its edits and this plan go to the server together, so
+      // members see the new plan and never the taps before it.
+      const saved = hasDraft && draft ? await saveReplan(draft, next) : await saveDecisions(next)
       if (saved?.plan) sendOptions(next, saved.plan.basedOn)
     } catch (e) {
       setError((e as Error).message)
@@ -857,10 +910,27 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
           </div>
         ))}
 
+      {keys.admin && hasDraft && (
+        <div className="notice draft-bar" role="status">
+          <Icon name="warn" size={17} />
+          <span>
+            <b>Your changes aren't live yet.</b> Nobody else sees them until you replan.
+          </span>
+          <span className="flex-spacer" />
+          <button type="button" className="link-btn" disabled={!!busy} onClick={onDiscardDraft}>
+            discard
+          </button>
+        </div>
+      )}
+
       {results?.combined.out && (
-        <div className="carpool-results">
+        <div className={`carpool-results ${carpool.stale || hasDraft ? 'frozen' : ''}`}>
           <p className="person-line">
-            Change anyone's pick below and it's saved for the whole carpool as you go.
+            {hasDraft
+              ? 'These options are from the current plan. Replan to see them with your changes.'
+              : carpool.stale
+                ? `${carpool.staleBecause ?? 'Something changed'} — these options are from before. Replan to update them.`
+                : "Change anyone's pick below and it's saved for the whole carpool as you go."}
           </p>
           <ResultsView
             bundle={results.bundle}
@@ -882,7 +952,15 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
 
       {keys.admin && (
         <button type="button" className="btn-primary" disabled={!!busy} onClick={() => void planIt()}>
-          {busy ? busy.toUpperCase() : !plan ? 'PLAN THE CARPOOL' : carpool.stale ? 'PLAN AGAIN' : 'PLAN IT AGAIN'}
+          {busy
+            ? busy.toUpperCase()
+            : hasDraft
+              ? 'REPLAN WITH YOUR CHANGES'
+              : !plan
+                ? 'PLAN THE CARPOOL'
+                : carpool.stale
+                  ? 'PLAN AGAIN'
+                  : 'PLAN IT AGAIN'}
         </button>
       )}
       {error && <div className="error-strip">{error}</div>}

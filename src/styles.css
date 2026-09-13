@@ -938,6 +938,23 @@ input[type='range'] {
   padding-top: 14px;
 }
 
+/* Options a change has overtaken, or that a draft is about to: still on screen, not pickable. */
+.carpool-results.frozen .station {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* The organizer's unsaved changes: in amber, since they aren't true for anyone else yet. */
+.draft-bar {
+  align-items: center;
+  border-color: var(--amber);
+  color: var(--ink);
+}
+
+.draft-bar svg {
+  color: var(--amber);
+}
+
 .add-friend,
 .link-btn {
   background: none;

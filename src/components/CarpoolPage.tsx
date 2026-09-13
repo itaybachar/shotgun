@@ -22,9 +22,13 @@ import {
   savePerson,
   saveTrip,
   tokenFor,
+  draftIsEmpty,
+  emptyDraft,
+  withDraft,
   type CarpoolKeys,
   type CarpoolTrip,
   type CarpoolView,
+  type Draft,
   type Relay,
   type RelayMessage,
 } from '../carpool'
@@ -45,7 +49,7 @@ type Load =
   | { kind: 'ok'; carpool: CarpoolView }
 
 /** The organizer's edit of where & when, while it's open. */
-interface TripDraft {
+interface TripEdit {
   destination: Place | null
   eventDate: string
   arriveBy: string
@@ -71,8 +75,10 @@ export default function CarpoolPage({ id }: { id: string }) {
   const [keys, setKeysState] = useState<CarpoolKeys>(() => keysFor(id))
   const [names, setNames] = useState<Record<string, string>>({})
   const [editing, setEditing] = useState<Person | null>(null)
-  const [tripDraft, setTripDraft] = useState<TripDraft | null>(null)
-  const draftTz = useTripTimeZone(tripDraft?.destination ?? null, provider)
+  const [tripEdit, setTripEdit] = useState<TripEdit | null>(null)
+  // The organizer's changes that nobody else sees until they replan.
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const draftTz = useTripTimeZone(tripEdit?.destination ?? null, provider)
   const [joining, setJoining] = useState<Person | null>(null)
   const [remember, setRemember] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -97,6 +103,9 @@ export default function CarpoolPage({ id }: { id: string }) {
 
   const carpool = load.kind === 'ok' ? load.carpool : null
   const found = carpool !== null
+  // What the page shows: the saved carpool with the organizer's draft over it.
+  // For anyone without a draft it's simply the carpool.
+  const shown = carpool && withDraft(carpool, draft)
 
   // The same socket carries options between pages for voting (see
   // CarpoolPlan): a stable channel onto whichever connection is current.
@@ -169,19 +178,23 @@ export default function CarpoolPage({ id }: { id: string }) {
     }
   }, [id, found, refresh])
 
+  const draftPlaces = shown
+    ? [shown.trip.destination, ...shown.people.flatMap((p) => (p.start ? [p.start] : []))].map(labelKey).join('|')
+    : ''
   // The carpool keeps place IDs and coordinates, never names, so names are
   // looked up again each visit: the destination's own name, and people's
   // starts by their cheaper short address.
   useEffect(() => {
     if (!carpool) return
-    const wanted: [PlaceRef, 'name' | 'address'][] = [[carpool.trip.destination, 'name']]
-    for (const p of carpool.people) if (p.start) wanted.push([p.start, 'address'])
+    const all = shown ?? carpool
+    const wanted: [PlaceRef, 'name' | 'address'][] = [[all.trip.destination, 'name']]
+    for (const p of all.people) if (p.start) wanted.push([p.start, 'address'])
     for (const [place, detail] of wanted) {
       void provider.placeLabel(place, detail).then((label) =>
         setNames((n) => (n[labelKey(place)] === label ? n : { ...n, [labelKey(place)]: label })),
       )
     }
-  }, [carpool, provider])
+  }, [carpool, draftPlaces, provider])
 
   useEffect(() => {
     if (carpool) document.title = `${carpool.trip.title ?? `${carpool.trip.organizerName}'s carpool`} · Shotgun`
@@ -209,12 +222,27 @@ export default function CarpoolPage({ id }: { id: string }) {
 
   async function saveEdit() {
     if (!editing) return
+    if (keys.admin) {
+      const card = toStored(editing)
+      editDraft((d) => ({ ...d, people: { ...d.people, [card.id]: card } }))
+      setEditing(null)
+      return
+    }
     const token = tokenFor(keys, editing.id)
     if (!token) return
     if (await act(() => savePerson(id, toStored(editing), token))) setEditing(null)
   }
 
   async function leave(personId: string) {
+    // Removing someone else is part of the organizer's draft; leaving is always live.
+    if (keys.admin && personId !== keys.me) {
+      editDraft((d) => {
+        const { [personId]: _, ...people } = d.people
+        return { ...d, people, removed: [...d.removed, personId] }
+      })
+      setEditing(null)
+      return
+    }
     const token = tokenFor(keys, personId)
     if (!token) return
     if (!(await act(() => removePerson(id, personId, token)))) return
@@ -265,11 +293,49 @@ export default function CarpoolPage({ id }: { id: string }) {
     setLoad({ kind: 'ok', carpool: r.value.carpool })
   }
 
-  /** Where & when, edited in place: same link, same people, and the plan goes stale like any change. */
-  const editTrip = () => {
+  /** Order-blind comparison, so a card re-read in another key order isn't "changed". */
+  const stable = (x: unknown) =>
+    JSON.stringify(x, (_k, v: unknown) =>
+      v && typeof v === 'object' && !Array.isArray(v)
+        ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+        : v,
+    )
+
+  /**
+   * Change the draft, keeping only what really differs from the saved carpool —
+   * tapping back to the saved driver, or undoing an edit, leaves no draft behind.
+   */
+  function editDraft(change: (d: Draft) => Draft) {
     if (!carpool) return
-    const t = carpool.trip
-    setTripDraft({
+    setDraft((prev) => {
+      const d = change(prev ?? emptyDraft())
+      const next: Draft = { people: {}, removed: d.removed.filter((pid) => carpool.people.some((p) => p.id === pid)) }
+      if (d.trip && stable(d.trip) !== stable(carpool.trip)) next.trip = d.trip
+      if (d.driverId !== undefined && (d.driverId ?? undefined) !== carpool.driverId) next.driverId = d.driverId
+      for (const [pid, card] of Object.entries(d.people)) {
+        const saved = carpool.people.find((p) => p.id === pid)
+        if (saved && !next.removed.includes(pid) && stable(card) !== stable(saved)) next.people[pid] = card
+      }
+      return draftIsEmpty(next) ? null : next
+    })
+  }
+
+  // Leaving with changes nobody has seen asks first.
+  useEffect(() => {
+    if (draftIsEmpty(draft)) return
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [draft])
+
+  /** Where & when, edited in place: same link, same people. For the organizer it's part of the draft. */
+  const editTrip = () => {
+    if (!shown) return
+    const t = shown.trip
+    setTripEdit({
       destination: fromStoredPlace(t.destination, 'the destination', names[labelKey(t.destination)]),
       eventDate: t.eventDate,
       arriveBy: t.arriveBy,
@@ -280,9 +346,9 @@ export default function CarpoolPage({ id }: { id: string }) {
     })
   }
 
-  async function saveTripDraft() {
-    if (!carpool || !tripDraft || !keys.admin) return
-    const d = tripDraft
+  async function saveTripEdit() {
+    if (!carpool || !tripEdit || !keys.admin) return
+    const d = tripEdit
     if (!d.destination) {
       setError("Pick where everyone's headed.")
       return
@@ -293,40 +359,57 @@ export default function CarpoolPage({ id }: { id: string }) {
       return
     }
     // An unchanged destination keeps its coordinates' age; a new one starts its 30 days now.
-    const was = carpool.trip.destination
+    const base = shown ? shown.trip : carpool.trip
+    const was = base.destination
     const same = d.destination.placeId
       ? d.destination.placeId === was.placeId
       : d.destination.location.lat === was.lat && d.destination.location.lng === was.lng
-    const trip: CarpoolTrip = {
-      organizerName: carpool.trip.organizerName,
+    const title = d.title.trim()
+    const retitled = <T extends CarpoolTrip>(t: T): CarpoolTrip => {
+      const { title: _, ...rest } = t
+      return title ? { ...rest, title } : rest
+    }
+    const trip: CarpoolTrip = retitled({
+      organizerName: base.organizerName,
       destination: same ? was : toStoredPlace(d.destination, Date.now()),
       eventDate: d.eventDate,
       arriveBy: d.arriveBy,
       roundTrip: d.roundTrip,
       returnDate: d.returnDate,
       returnAt: d.returnAt,
-      ...(d.title.trim() ? { title: d.title.trim() } : {}),
-      ...(carpool.trip.autoDriver ? { autoDriver: true } : {}),
+      ...(base.autoDriver ? { autoDriver: true } : {}),
+    })
+    // A new name alone isn't a new route: it goes out now, and the plan stays
+    // current. Any other change waits in the draft for a replan.
+    if (stable(retitled(base)) === stable(trip) && stable(base) !== stable(trip)) {
+      if (await act(() => saveTrip(id, retitled(carpool.trip), carpool.driverId, keys.admin as string))) {
+        editDraft((dr) => (dr.trip ? { ...dr, trip: retitled(dr.trip) } : dr))
+        setTripEdit(null)
+      }
+      return
     }
-    if (await act(() => saveTrip(id, trip, carpool.driverId, keys.admin as string))) setTripDraft(null)
+    editDraft((dr) => ({ ...dr, trip }))
+    setTripEdit(null)
   }
 
-  const chooseDriver = (driverId: string) =>
-    carpool && keys.admin
-      ? void act(() =>
-          saveTrip(id, { ...carpool.trip, autoDriver: undefined }, driverId, keys.admin as string),
-        )
-      : undefined
+  // Who drives is the organizer's to try out: it waits in the draft.
+  const chooseDriver = (driverId: string) => {
+    if (!carpool || !keys.admin) return
+    editDraft((d) => {
+      const trip = d.trip ?? carpool.trip
+      return { ...d, driverId, ...(trip.autoDriver ? { trip: { ...trip, autoDriver: undefined } } : {}) }
+    })
+  }
 
   // Handing the question to Shotgun un-names whoever was down to drive: the
   // plan decides, and until it runs the carpool genuinely has no driver.
-  const chooseAuto = () =>
-    carpool && keys.admin
-      ? void act(() => saveTrip(id, { ...carpool.trip, autoDriver: true }, undefined, keys.admin as string))
-      : undefined
+  const chooseAuto = () => {
+    if (!carpool || !keys.admin) return
+    editDraft((d) => ({ ...d, driverId: null, trip: { ...(d.trip ?? carpool.trip), autoDriver: true } }))
+  }
 
-  const destinationName = carpool ? (names[labelKey(carpool.trip.destination)] ?? 'the destination') : ''
-  const driver = carpool?.people.find((p) => p.id === carpool.driverId)
+  const destinationName = shown ? (names[labelKey(shown.trip.destination)] ?? 'the destination') : ''
+  const driver = shown?.people.find((p) => p.id === shown.driverId)
 
   return (
     <div className="shell">
@@ -357,48 +440,48 @@ export default function CarpoolPage({ id }: { id: string }) {
 
       {load.kind === 'failed' && <div className="error-strip">{load.error}</div>}
 
-      {carpool && (
+      {carpool && shown && (
         <>
           <section className="section carpool-head">
             <p className="carpool-kicker">
-              {carpool.trip.organizerName} started a carpool{carpool.trip.title ? ':' : ''}
+              {shown.trip.organizerName} started a carpool{shown.trip.title ? ':' : ''}
             </p>
-            {carpool.trip.title && <h2 className="carpool-title">{carpool.trip.title}</h2>}
+            {shown.trip.title && <h2 className="carpool-title">{shown.trip.title}</h2>}
             <p className="carpool-meta">
               <Icon name="flag" size={15} />
               <span>
-                <b>{destinationName}</b> · {dayLabel(carpool.trip.eventDate)} · arrive by{' '}
-                {clockLabel(carpool.trip.arriveBy)}
-                {carpool.trip.roundTrip
-                  ? ` · home at ${clockLabel(carpool.trip.returnAt)}${
-                      carpool.trip.returnDate && carpool.trip.returnDate !== carpool.trip.eventDate
-                        ? ` on ${dayLabel(carpool.trip.returnDate)}`
+                <b>{destinationName}</b> · {dayLabel(shown.trip.eventDate)} · arrive by{' '}
+                {clockLabel(shown.trip.arriveBy)}
+                {shown.trip.roundTrip
+                  ? ` · home at ${clockLabel(shown.trip.returnAt)}${
+                      shown.trip.returnDate && shown.trip.returnDate !== shown.trip.eventDate
+                        ? ` on ${dayLabel(shown.trip.returnDate)}`
                         : ''
                     }`
                   : ' · one way'}
               </span>
             </p>
-            {keys.admin && !tripDraft && (
+            {keys.admin && !tripEdit && (
               <button type="button" className="link-btn" onClick={editTrip}>
                 change where or when
               </button>
             )}
-            {tripDraft && (
+            {tripEdit && (
               <div className="carpool-edit trip-edit">
                 <WhereWhen
                   provider={provider}
-                  destination={tripDraft.destination}
-                  setDestination={(destination) => setTripDraft({ ...tripDraft, destination })}
-                  eventDate={tripDraft.eventDate}
-                  setEventDate={(eventDate) => setTripDraft({ ...tripDraft, eventDate })}
-                  arriveBy={tripDraft.arriveBy}
-                  setArriveBy={(arriveBy) => setTripDraft({ ...tripDraft, arriveBy })}
-                  roundTrip={tripDraft.roundTrip}
-                  setRoundTrip={(roundTrip) => setTripDraft({ ...tripDraft, roundTrip })}
-                  returnDate={tripDraft.returnDate}
-                  setReturnDate={(returnDate) => setTripDraft({ ...tripDraft, returnDate })}
-                  returnAt={tripDraft.returnAt}
-                  setReturnAt={(returnAt) => setTripDraft({ ...tripDraft, returnAt })}
+                  destination={tripEdit.destination}
+                  setDestination={(destination) => setTripEdit({ ...tripEdit, destination })}
+                  eventDate={tripEdit.eventDate}
+                  setEventDate={(eventDate) => setTripEdit({ ...tripEdit, eventDate })}
+                  arriveBy={tripEdit.arriveBy}
+                  setArriveBy={(arriveBy) => setTripEdit({ ...tripEdit, arriveBy })}
+                  roundTrip={tripEdit.roundTrip}
+                  setRoundTrip={(roundTrip) => setTripEdit({ ...tripEdit, roundTrip })}
+                  returnDate={tripEdit.returnDate}
+                  setReturnDate={(returnDate) => setTripEdit({ ...tripEdit, returnDate })}
+                  returnAt={tripEdit.returnAt}
+                  setReturnAt={(returnAt) => setTripEdit({ ...tripEdit, returnAt })}
                   tripTz={draftTz}
                   deviceTz={deviceTimeZone()}
                 />
@@ -409,15 +492,15 @@ export default function CarpoolPage({ id }: { id: string }) {
                     type="text"
                     maxLength={60}
                     placeholder="Ski day, the Seahawks game…"
-                    value={tripDraft.title}
-                    onChange={(e) => setTripDraft({ ...tripDraft, title: e.target.value })}
+                    value={tripEdit.title}
+                    onChange={(e) => setTripEdit({ ...tripEdit, title: e.target.value })}
                   />
                 </div>
                 <div className="carpool-actions">
-                  <button type="button" className="btn-secondary" disabled={busy} onClick={() => void saveTripDraft()}>
+                  <button type="button" className="btn-secondary" disabled={busy} onClick={() => void saveTripEdit()}>
                     Save
                   </button>
-                  <button type="button" className="link-btn" onClick={() => setTripDraft(null)}>
+                  <button type="button" className="link-btn" onClick={() => setTripEdit(null)}>
                     cancel
                   </button>
                 </div>
@@ -444,19 +527,19 @@ export default function CarpoolPage({ id }: { id: string }) {
             <div className="section-head">
               <h2>Who's in</h2>
               <span className="hint">
-                {carpool.people.length} of {MAX_PEOPLE}
+                {shown.people.length} of {MAX_PEOPLE}
               </span>
             </div>
 
-            {carpool.people.map((sp) => {
+            {shown.people.map((sp) => {
               if (editing?.id === sp.id) {
                 return (
                   <div className="carpool-edit" key={sp.id}>
                     <PersonCard
                       person={editing}
                       you={sp.id === keys.me}
-                      driving={sp.id === carpool.driverId}
-                      color={cardColor(carpool.people, sp.id, carpool.driverId)}
+                      driving={sp.id === shown.driverId}
+                      color={cardColor(shown.people, sp.id, shown.driverId)}
                       onChange={(patch) => setEditing({ ...editing, ...patch })}
                       provider={provider}
                     />
@@ -479,10 +562,10 @@ export default function CarpoolPage({ id }: { id: string }) {
               return (
                 <div className="friend-block person-row" key={sp.id}>
                   <div className="friend-head">
-                    <span className="friend-bar" style={{ background: cardColor(carpool.people, sp.id, carpool.driverId) }} />
+                    <span className="friend-bar" style={{ background: cardColor(shown.people, sp.id, shown.driverId) }} />
                     <span className="person-name">{sp.name}</span>
                     {sp.id === keys.me && <span className="you-tag">YOU</span>}
-                    {sp.id === carpool.driverId && <span className="driving-tag">DRIVING</span>}
+                    {sp.id === shown.driverId && <span className="driving-tag">DRIVING</span>}
                     <span className="flex-spacer" />
                     {tokenFor(keys, sp.id) && !editing && (
                       <button type="button" className="link-btn" onClick={() => setEditing(personOf(sp))}>
@@ -500,22 +583,22 @@ export default function CarpoolPage({ id }: { id: string }) {
 
             {keys.admin ? (
               <DriverPick
-                people={carpool.people.map((sp) => fromStored(sp))}
-                driverId={carpool.driverId}
+                people={shown.people.map((sp) => fromStored(sp))}
+                driverId={shown.driverId}
                 meId={keys.me}
                 onDriver={chooseDriver}
-                auto={!!carpool.trip.autoDriver}
+                auto={!!shown.trip.autoDriver}
                 onAuto={chooseAuto}
               />
             ) : (
               <p className="person-line driver-line">
                 {driver
-                  ? carpool.trip.autoDriver
+                  ? shown.trip.autoDriver
                     ? `Shotgun picked ${driver.name} to drive.`
                     : `${driver.name} is driving.`
-                  : carpool.trip.autoDriver
-                    ? `Shotgun picks the driver when ${carpool.trip.organizerName} plans.`
-                    : `Nobody's driving yet — ${carpool.trip.organizerName} will pick.`}
+                  : shown.trip.autoDriver
+                    ? `Shotgun picks the driver when ${shown.trip.organizerName} plans.`
+                    : `Nobody's driving yet — ${shown.trip.organizerName} will pick.`}
               </p>
             )}
 
@@ -565,6 +648,10 @@ export default function CarpoolPage({ id }: { id: string }) {
             provider={provider}
             names={names}
             relay={relay}
+            drafted={shown}
+            draft={draft}
+            onDraftSaved={() => setDraft(null)}
+            onDiscardDraft={() => setDraft(null)}
             onCarpool={(next) => setLoad({ kind: 'ok', carpool: next })}
           />
         </>

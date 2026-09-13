@@ -287,6 +287,41 @@ export function readVote(x: unknown, now: number): Omit<StoredVote, 'at'> | null
   return vote
 }
 
+/** A replan as the organizer's browser sends it: every part read as strictly as on its own. */
+export function readReplan(x: unknown, now: number): Replan | null {
+  if (!isObj(x) || !onlyKeys(x, ['trip', 'driverId', 'people', 'removed', 'plan'])) return null
+  const plan = readPlan(x.plan, now)
+  if (!plan) return null
+  const change: Replan = { plan }
+  if (x.trip !== undefined) {
+    const trip = readTrip(x.trip, now)
+    if (!trip) return null
+    change.trip = trip
+  }
+  if (x.driverId !== undefined) {
+    if (x.driverId !== null && (typeof x.driverId !== 'string' || !PERSON_ID.test(x.driverId))) return null
+    change.driverId = x.driverId
+  }
+  if (x.people !== undefined) {
+    if (!Array.isArray(x.people) || x.people.length > MAX_PEOPLE) return null
+    const people: StoredPerson[] = []
+    for (const raw of x.people) {
+      const id = isObj(raw) && typeof raw.id === 'string' && PERSON_ID.test(raw.id) ? raw.id : null
+      const person = id ? readPerson(raw, id, now) : null
+      if (!person) return null
+      people.push(person)
+    }
+    change.people = people
+  }
+  if (x.removed !== undefined) {
+    const removed = x.removed
+    if (!Array.isArray(removed) || removed.length > MAX_PEOPLE) return null
+    if (!removed.every((id): id is string => typeof id === 'string' && PERSON_ID.test(id))) return null
+    change.removed = removed
+  }
+  return change
+}
+
 /** A plan as the organizer's browser sends it: decisions only, in the storage-safe shape. */
 export function readPlan(x: unknown, now: number): Omit<CarpoolPlan, 'basedOn' | 'plannedAt'> | null {
   if (!isObj(x) || !onlyKeys(x, ['driverId', 'venue', 'out', 'ret'])) return null
@@ -459,12 +494,60 @@ export function updateTrip(
   if (driverId !== undefined && !s.members.some((m) => m.person.id === driverId)) {
     return fail(400, "The driver has to be one of the carpool's people.")
   }
+  // A new name isn't a new route: same version, and the plan stays current.
+  if (driverId === s.driverId && sameButTitle(s.trip, trip)) return { ok: true, value: { ...s, trip } }
   const next = bumped(s, { trip }, driverId === s.driverId ? 'The trip changed' : 'The driver changed')
   if (driverId === undefined) delete next.driverId
   else next.driverId = driverId
   // Every vote was for a way of meeting that driver's car.
   if (driverId !== s.driverId) delete next.votes
   return { ok: true, value: next }
+}
+
+/** Whether two trips differ in nothing but their title. Both come through readTrip, so keys line up. */
+function sameButTitle(a: CarpoolTrip, b: CarpoolTrip): boolean {
+  const { title: _a, ...restA } = a
+  const { title: _b, ...restB } = b
+  return JSON.stringify(restA) === JSON.stringify(restB)
+}
+
+/**
+ * The organizer's edits and the plan made from them, saved together. Changes
+ * the organizer made on the trip page stay in their browser until they replan,
+ * so members see one update — the new plan — rather than every tap along the
+ * way, each marking the plan out of date. Applied through the same functions
+ * as one edit at a time, with their checks, so nothing is possible here that
+ * isn't possible there.
+ */
+export interface Replan {
+  trip?: CarpoolTrip
+  /** null leaves the driver to Shotgun; absent leaves the driver as it is. */
+  driverId?: string | null
+  people?: StoredPerson[]
+  removed?: string[]
+  plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>
+}
+
+export function applyReplan(s: CarpoolState, change: Replan, tokenHash: string | null, now: number): Result<CarpoolState> {
+  if (tokenHash !== s.adminHash) return fail(403, 'Only whoever started the carpool can plan it.')
+  let next = s
+  if (change.trip || change.driverId !== undefined) {
+    const driverId = change.driverId === undefined ? next.driverId : (change.driverId ?? undefined)
+    const r = updateTrip(next, change.trip ?? next.trip, driverId, tokenHash)
+    if (!r.ok) return r
+    next = r.value
+  }
+  for (const person of change.people ?? []) {
+    const r = updatePerson(next, person, tokenHash)
+    if (!r.ok) return r
+    next = r.value
+  }
+  for (const id of change.removed ?? []) {
+    const r = removePerson(next, id, tokenHash)
+    if (!r.ok) return r
+    next = r.value
+  }
+  return savePlan(next, change.plan, tokenHash, now)
 }
 
 /**

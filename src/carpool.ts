@@ -134,6 +134,16 @@ export const savePlan = (id: string, plan: NewPlan, token: string) =>
  * carpool's daily caps. A plan also draws on the app's shared budget, which
  * may say it's spent until `resetAt`.
  */
+/**
+ * The organizer's edits and the plan made from them, saved as one change so
+ * members see the new plan rather than every tap before it.
+ */
+export const replanCarpool = (
+  id: string,
+  change: { trip?: CarpoolTrip; driverId?: string | null; people?: StoredPerson[]; removed?: string[]; plan: NewPlan },
+  token: string,
+) => call<CarpoolView>('PUT', `/api/carpools/${id}/replan`, change, token)
+
 /** A rider's vote for their own way there (and home), or null to take it back. */
 export const castVote = (id: string, personId: string, vote: Omit<StoredVote, 'at'> | null, token: string) =>
   vote
@@ -415,4 +425,42 @@ export function tripsFrom(
   return rows.sort((a, b) =>
     a.past !== b.past ? (a.past ? 1 : -1) : a.past ? when(b).localeCompare(when(a)) : when(a).localeCompare(when(b)),
   )
+}
+
+// --------------------------------------------------- the organizer's draft
+
+/**
+ * What the organizer has changed on the trip page and not yet replanned. It
+ * lives in their browser only: nobody else sees a tap on a driver, a card
+ * edit or a new time until the replan saves it all with the plan it made.
+ */
+export interface Draft {
+  trip?: CarpoolTrip
+  /** null leaves the driver to Shotgun; absent leaves the driver as it is. */
+  driverId?: string | null
+  /** Cards the organizer changed, by person id. */
+  people: Record<string, StoredPerson>
+  removed: string[]
+}
+
+export const emptyDraft = (): Draft => ({ people: {}, removed: [] })
+
+export function draftIsEmpty(d: Draft | null): boolean {
+  return !d || (d.trip === undefined && d.driverId === undefined && !Object.keys(d.people).length && !d.removed.length)
+}
+
+/**
+ * The carpool as the organizer is about to make it: their draft laid over the
+ * latest version from the server, so anything a member changes meanwhile still
+ * shows underneath. A card someone has since left drops out with them.
+ */
+export function withDraft(view: CarpoolView, draft: Draft | null): CarpoolView {
+  if (draftIsEmpty(draft) || !draft) return view
+  const removed = new Set(draft.removed)
+  const people = view.people.filter((p) => !removed.has(p.id)).map((p) => draft.people[p.id] ?? p)
+  const next: CarpoolView = { ...view, people, trip: draft.trip ?? view.trip }
+  const driverId = draft.driverId === undefined ? view.driverId : (draft.driverId ?? undefined)
+  if (driverId && !removed.has(driverId)) next.driverId = driverId
+  else delete next.driverId
+  return next
 }

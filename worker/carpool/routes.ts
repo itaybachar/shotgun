@@ -16,6 +16,7 @@ import {
   newToken,
   readPerson,
   readPlan,
+  readReplan,
   readTrip,
   readVote,
   view,
@@ -33,6 +34,7 @@ const BODY_MAX = 16_384
  *   PUT    /api/carpools/:id                 trip details and driver (admin)
  *   POST   /api/carpools/:id/claim           a plan (admin), or a rebuild or options (member), within today's caps
  *   PUT    /api/carpools/:id/plan            the plan, as decisions (admin)
+ *   PUT    /api/carpools/:id/replan          the organizer's edits and their plan, together (admin)
  *   POST   /api/carpools/:id/people          join → person id + edit token
  *   PUT    /api/carpools/:id/people/:pid     edit a card (its owner, or admin)
  *   DELETE /api/carpools/:id/people/:pid     remove one (its owner, or admin)
@@ -86,6 +88,17 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
       const b = (await body(request)) as Record<string, unknown> | undefined
       const plan = readPlan(b?.plan, Date.now())
       return plan ? reply(await carpool.savePlan(plan, await bearer(request))) : badRequest()
+    }
+    if (sub === 'replan') {
+      if (pid) return notFound()
+      if (method !== 'PUT') return notAllowed()
+      const now = Date.now()
+      const change = readReplan(await body(request), now)
+      if (!change) return badRequest()
+      if (change.trip && expiresAt(change.trip) <= now) {
+        return json({ error: 'That trip is already over — check the date.' }, 400)
+      }
+      return reply(await carpool.replan(change, await bearer(request)))
     }
     if (sub === 'ws') {
       if (pid) return notFound()

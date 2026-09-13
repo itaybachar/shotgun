@@ -13,6 +13,8 @@ import {
   readTrip,
   readVote,
   castVote,
+  applyReplan,
+  readReplan,
   removePerson,
   savePlan,
   updatePerson,
@@ -212,6 +214,80 @@ describe('changes', () => {
       expect(readPlan({ ...plan, out: { pPriya000: { kind: 'teleport' } } }, NOW)).toBeNull()
       // As a request body parses it: a real "__proto__" key, not a prototype.
       expect(readPlan({ ...plan, out: JSON.parse('{"__proto__":{"kind":"direct"}}') }, NOW)).toBeNull()
+    })
+  })
+
+  describe('replanning with the organizer\'s edits', () => {
+    const crew = () => {
+      let s = ok(join(fresh(), person('pPriya000', 'Priya'), 'priya'))
+      s = ok(join(s, person('pNoam0000', 'Noam'), 'noam'))
+      return ok(
+        savePlan(
+          s,
+          { driverId: 'pItay0000', venue: place, out: { pPriya000: { kind: 'direct' }, pNoam0000: { kind: 'direct' } } },
+          'admin',
+          NOW,
+        ),
+      )
+    }
+
+    it('renames the trip without making the plan out of date', () => {
+      const s = crew()
+      const renamed = ok(updateTrip(s, { ...s.trip, title: 'Powder day' }, s.driverId, 'admin'))
+      expect(renamed.version).toBe(s.version)
+      expect(renamed.trip.title).toBe('Powder day')
+      expect(view(renamed)).not.toHaveProperty('stale')
+      // Anything more than a name is a new route, as before.
+      expect(view(ok(updateTrip(s, { ...s.trip, arriveBy: '10:00' }, s.driverId, 'admin'))).stale).toBe(true)
+    })
+
+    it('lands the trip, the cards, a removal and the new plan as one current state', () => {
+      const s = crew()
+      const next = ok(
+        applyReplan(
+          s,
+          {
+            trip: { ...s.trip, arriveBy: '10:00' },
+            driverId: 'pPriya000',
+            people: [{ ...person('pPriya000', 'Priya'), seats: 3 }],
+            removed: ['pNoam0000'],
+            plan: { driverId: 'pPriya000', venue: place, out: { pItay0000: { kind: 'direct' } } },
+          },
+          'admin',
+          NOW,
+        ),
+      )
+      expect(next.trip.arriveBy).toBe('10:00')
+      expect(next.driverId).toBe('pPriya000')
+      expect(next.members.map((m) => [m.person.name, m.person.seats])).toEqual([
+        ['Itay', 4],
+        ['Priya', 3],
+      ])
+      expect(view(next)).not.toHaveProperty('stale')
+      expect(next.plan?.basedOn).toBe(next.version)
+    })
+
+    it("clears votes cast around the old driver, and is the organizer's alone", () => {
+      const s = ok(castVote(crew(), 'pNoam0000', { out: { kind: 'direct' } }, 'noam', NOW))
+      const plan = { driverId: 'pPriya000', venue: place, out: { pNoam0000: { kind: 'direct' as const } } }
+      expect(applyReplan(s, { driverId: 'pPriya000', plan }, 'priya', NOW)).toMatchObject({ ok: false, status: 403 })
+      expect(ok(applyReplan(s, { driverId: 'pPriya000', plan }, 'admin', NOW))).not.toHaveProperty('votes')
+    })
+
+    it('refuses a plan that still names someone the same change removed', () => {
+      const s = crew()
+      const plan = { driverId: 'pItay0000', venue: place, out: { pNoam0000: { kind: 'direct' as const } } }
+      expect(applyReplan(s, { removed: ['pNoam0000'], plan }, 'admin', NOW)).toMatchObject({ ok: false, status: 400 })
+    })
+
+    it('arrives read as strictly as each part on its own', () => {
+      const plan = { driverId: 'pItay0000', venue: place, out: { pPriya000: { kind: 'direct' } } }
+      expect(readReplan({ plan, driverId: null }, NOW)).toMatchObject({ driverId: null })
+      expect(readReplan({ plan, extra: true }, NOW)).toBeNull()
+      expect(readReplan({ plan, driverId: 'Itay' }, NOW)).toBeNull()
+      const named = { ...card('Priya'), id: 'pPriya000', start: { ...place, name: 'Proctor District' } }
+      expect(readReplan({ plan, people: [named] }, NOW)).toBeNull()
+      expect(readReplan({ plan, removed: ['../../x'] }, NOW)).toBeNull()
     })
   })
 

@@ -1,5 +1,6 @@
 import type { StoredPerson } from '../../src/people'
 import {
+  applyReplan,
   castVote,
   claimUsage,
   join,
@@ -14,6 +15,7 @@ import {
   type CarpoolTrip,
   type CarpoolView,
   type ClaimKind,
+  type Replan,
   type Result,
   type StoredVote,
   type Usage,
@@ -62,6 +64,8 @@ export function carpoolOps(store: StateStore) {
       apply((s) => updateTrip(s, trip, driverId, tokenHash)),
     savePlan: (plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>, tokenHash: string | null) =>
       apply((s) => savePlan(s, plan, tokenHash, Date.now())),
+    replan: (change: Replan, tokenHash: string | null) =>
+      apply((s) => applyReplan(s, change, tokenHash, Date.now())),
     vote: (personId: string, vote: Omit<StoredVote, 'at'> | null, tokenHash: string | null) =>
       apply((s) => castVote(s, personId, vote, tokenHash, Date.now())),
     /**

@@ -13,6 +13,9 @@ import {
   forgetTrip,
   tripIds,
   tripsFrom,
+  withDraft,
+  draftIsEmpty,
+  emptyDraft,
   type CarpoolView,
   type FormTrip,
   type KeyValue,
@@ -231,5 +234,64 @@ describe('your trips', () => {
     forgetTrip('AAAAAAAAAAA', store)
     expect(tripIds(store)).toEqual(['BBBBBBBBBBB'])
     expect(keysFor('BBBBBBBBBBB', store).me).toBe('p2')
+  })
+})
+
+describe("the organizer's draft", () => {
+  const card = (id: string, name: string, seats = 4) => ({
+    id,
+    name,
+    start: { lat: 47.6, lng: -122.3, fetchedAt: 0 },
+    canDrive: true,
+    seats,
+    modes: { transit: true, taxi: true },
+  })
+  const view = (): CarpoolView => ({
+    id: 'AAAAAAAAAAA',
+    version: 3,
+    trip: {
+      organizerName: 'Itay',
+      destination: { lat: 47.74, lng: -121.09, fetchedAt: 0 },
+      eventDate: '2026-09-19',
+      arriveBy: '11:30',
+      roundTrip: true,
+      returnDate: '',
+      returnAt: '16:00',
+    },
+    driverId: 'pItay0000',
+    people: [card('pItay0000', 'Itay'), card('pPriya000', 'Priya'), card('pNoam0000', 'Noam')],
+  })
+
+  it('changes nothing while it holds nothing', () => {
+    expect(draftIsEmpty(emptyDraft())).toBe(true)
+    expect(withDraft(view(), emptyDraft())).toEqual(view())
+  })
+
+  it('lays its trip, driver and cards over the latest carpool, and drops who it removed', () => {
+    const v = view()
+    const shown = withDraft(v, {
+      trip: { ...v.trip, arriveBy: '10:00' },
+      driverId: 'pPriya000',
+      people: { pPriya000: card('pPriya000', 'Priya', 2) },
+      removed: ['pNoam0000'],
+    })
+    expect(shown.trip.arriveBy).toBe('10:00')
+    expect(shown.driverId).toBe('pPriya000')
+    expect(shown.people.map((p) => [p.name, p.seats])).toEqual([
+      ['Itay', 4],
+      ['Priya', 2],
+    ])
+  })
+
+  it('un-names a driver it removed, and leaves the driver to Shotgun when told to', () => {
+    expect(withDraft(view(), { people: {}, removed: ['pItay0000'] })).not.toHaveProperty('driverId')
+    expect(withDraft(view(), { driverId: null, people: {}, removed: [] })).not.toHaveProperty('driverId')
+  })
+
+  it("keeps what members changed underneath, and forgets a card for someone who has since left", () => {
+    const v = view()
+    const later = { ...v, version: 4, people: [...v.people.slice(0, 2), card('pTheo0000', 'Theo')] }
+    const shown = withDraft(later, { people: { pNoam0000: card('pNoam0000', 'Noam', 1) }, removed: [] })
+    expect(shown.people.map((p) => p.name)).toEqual(['Itay', 'Priya', 'Theo'])
   })
 })
