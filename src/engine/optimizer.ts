@@ -6,6 +6,7 @@ import type {
   Friend,
   FriendPlan,
   LatLng,
+  OptionKind,
   Place,
   RiderOutcome,
   RouteResult,
@@ -48,6 +49,40 @@ export interface DirectionInput {
    * is pure client-side re-gating rather than a re-plan.
    */
   outboundOptions?: Record<string, TravelOption[]>
+}
+
+/**
+ * What an option is called on its card. One place for the words, because a
+ * trip's page rebuilds options from stored decisions (engine/rebuild.ts) and
+ * must call them exactly what the planner did.
+ */
+export function optionTitle(
+  kind: OptionKind,
+  o: { isReturn: boolean; driverName?: string; drives?: boolean },
+): string {
+  const d = voice(o.driverName)
+  switch (kind) {
+    case 'direct':
+      return o.isReturn ? 'Door drop-off' : 'Door pickup'
+    case 'own-car':
+      return o.isReturn ? 'Drive themselves home' : `Drive themselves, meet ${d.who} there`
+    case 'meet-drive':
+      return o.isReturn ? 'Drop at their car' : `Drive & park on ${d.whose} route`
+    case 'meet-driver':
+      return o.drives
+        ? o.isReturn
+          ? 'They drive their own car home from yours'
+          : `They drive to ${d.who}, car stays`
+        : o.isReturn
+          ? 'They head home from yours'
+          : `They come to ${d.who}`
+    case 'meet-taxi':
+      return o.isReturn ? 'Cab home from drop point' : `Cab to ${d.whose} route`
+    case 'full-transit':
+      return 'Full transit, no pickup'
+    case 'meet-transit':
+      return o.isReturn ? 'Drop at transit home' : `Transit to ${d.whose} route`
+  }
 }
 
 /** The two fixed ends of the round trip, whichever leg you're looking at. */
@@ -513,7 +548,7 @@ async function planFriend(
         id: `${friend.id}:direct`,
         kind: 'direct',
         friendId: friend.id,
-        title: isReturn ? 'Door drop-off' : 'Door pickup',
+        title: optionTitle('direct', { isReturn, driverName: input.driverName }),
         meetingPoint: friend.place as Place,
         driverAddedMin: round1(driverAdded),
         friendMin: 0,
@@ -572,7 +607,7 @@ async function planFriend(
       id: `${friend.id}:own-car`,
       kind: 'own-car',
       friendId: friend.id,
-      title: isReturn ? 'Drive themselves home' : `Drive themselves, meet ${d.who} there`,
+      title: optionTitle('own-car', { isReturn, driverName: input.driverName }),
       driverAddedMin: 0,
       friendMin: round1(selfDrive.durationMin),
       waitMin: 0,
@@ -620,7 +655,7 @@ async function planFriend(
           id: `${friend.id}:meet-drive`,
           kind: 'meet-drive',
           friendId: friend.id,
-          title: `Drive & park on ${d.whose} route`,
+          title: optionTitle('meet-drive', { isReturn: false, driverName: input.driverName }),
           meetingPoint: spot,
           driverAddedMin: round1(driverAdded),
           friendMin: round1(best),
@@ -656,7 +691,7 @@ async function planFriend(
         id: `${friend.id}:meet-drive:${i}`,
         kind: 'meet-drive',
         friendId: friend.id,
-        title: 'Drop at their car',
+        title: optionTitle('meet-drive', { isReturn: true, driverName: input.driverName }),
         meetingPoint: park,
         driverAddedMin: round1(driverAdded),
         friendMin: round1(friendMin),
@@ -788,13 +823,7 @@ async function planFriend(
         id: `${friend.id}:meet-driver${drives ? ':car' : ''}`,
         kind: 'meet-driver',
         friendId: friend.id,
-        title: drives
-          ? isReturn
-            ? 'They drive their own car home from yours'
-            : `They drive to ${d.who}, car stays`
-          : isReturn
-            ? 'They head home from yours'
-            : `They come to ${d.who}`,
+        title: optionTitle('meet-driver', { isReturn, driverName: input.driverName, drives }),
         meetingPoint: driverPlace,
         driverAddedMin: 0,
         friendMin: round1(sub.riderMin),
@@ -847,7 +876,7 @@ async function planFriend(
           id: `${friend.id}:meet-taxi`,
           kind: 'meet-taxi',
           friendId: friend.id,
-          title: isReturn ? 'Cab home from drop point' : `Cab to ${d.whose} route`,
+          title: optionTitle('meet-taxi', { isReturn, driverName: input.driverName }),
           meetingPoint: spot,
           driverAddedMin: round1(driverAdded),
           friendMin: round1(m.durationMin),
@@ -893,7 +922,7 @@ async function planFriend(
           id: `${friend.id}:full-transit`,
           kind: 'full-transit',
           friendId: friend.id,
-          title: 'Full transit, no pickup',
+          title: optionTitle('full-transit', { isReturn, driverName: input.driverName }),
           driverAddedMin: 0,
           friendMin: round1(r.durationMin),
           waitMin: 0,
@@ -941,7 +970,7 @@ async function planFriend(
         id: `${friend.id}:meet-transit`,
         kind: 'meet-transit',
         friendId: friend.id,
-        title: isReturn ? 'Drop at transit home' : `Transit to ${d.whose} route`,
+        title: optionTitle('meet-transit', { isReturn, driverName: input.driverName }),
         meetingPoint: meetup.meetingPoint,
         driverAddedMin: round1(meetup.hostAddedMin),
         friendMin: round1(meetup.friendMin),

@@ -944,6 +944,22 @@ input[type='range'] {
   pointer-events: none;
 }
 
+/* The saved plan, worked out again after a reload: each rider's one way is theirs, not a choice. */
+.carpool-results.rebuilt .station {
+  cursor: default;
+}
+
+.rebuilt-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.rebuilt-bar .person-line {
+  flex: 1 1 16rem;
+}
+
 /* The organizer's unsaved changes: in amber, since they aren't true for anyone else yet. */
 .draft-bar {
   align-items: center;

@@ -34,9 +34,17 @@ import {
   tripTimes,
   type DriverAnswer,
 } from '../planTrip'
-import { decisionOf, rebuildDirection, type Decision, type Rebuilt, type VoteChoice } from '../engine/rebuild'
+import {
+  decisionOf,
+  rebuildDirection,
+  rebuildEveryone,
+  sameDecisions,
+  type Decision,
+  type Rebuilt,
+  type VoteChoice,
+} from '../engine/rebuild'
 import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
-import { planDirection, type DirectionInput } from '../engine/optimizer'
+import { planDirection, type DirectionInput, type DirectionResult } from '../engine/optimizer'
 import { resolveTripTimeZone } from '../engine/timezone'
 import { deviceTimeZone, fmtTime } from '../engine/schedule'
 import { stubFromPlan } from '../engine/shareText'
@@ -86,8 +94,8 @@ interface Mine {
 /**
  * The organizer's full plan, straight after planning: every option, so picks
  * can change. It lives only in the organizer's browser (Google's answers may
- * not be kept); after a reload they see what everyone else sees, until they
- * plan again.
+ * not be kept). After a reload the same shape holds the saved plan worked out
+ * again — one option per rider — until they plan again.
  */
 interface Results {
   bundle: PlanBundle
@@ -157,6 +165,33 @@ function choicesOf(votes: Record<string, StoredVote> | undefined): Record<string
     Object.entries(votes).map(([pid, v]) => [pid, v.ret ? { out: choiceOf(v.out), ret: choiceOf(v.ret) } : { out: choiceOf(v.out) }]),
   )
 }
+
+/** A saved plan's picks, by rider, in the terms a vote uses — so planning again can keep them. */
+function picksOf(p: NewPlan): Record<string, VoteChoice> {
+  const picks: Record<string, VoteChoice> = {}
+  for (const [pid, d] of Object.entries(p.out)) picks[pid] = { out: choiceOf(d) }
+  for (const [pid, d] of Object.entries(p.ret ?? {})) picks[pid] = { ...picks[pid], ret: choiceOf(d) }
+  return picks
+}
+
+/**
+ * Whether a new plan says what the saved one already does: the same driver and
+ * everyone the same way. Saving it would tell nobody anything, and would still
+ * make every member's page work its times out again.
+ */
+function samePlan(next: NewPlan, saved: NewPlan): boolean {
+  const engine = (rec: Record<string, StoredDecision> = {}) =>
+    Object.fromEntries(Object.entries(rec).map(([pid, d]) => [pid, choiceOf(d)]))
+  return (
+    next.driverId === saved.driverId &&
+    sameDecisions(engine(next.out), engine(saved.out)) &&
+    sameDecisions(engine(next.ret), engine(saved.ret))
+  )
+}
+
+/** Each rider's one option, as the picks. */
+const onlyOptions = (r: DirectionResult): Record<string, string> =>
+  Object.fromEntries(r.friendPlans.flatMap((fp) => (fp.options[0] ? [[fp.friendId, fp.options[0].id]] : [])))
 
 /** A Google Maps link, styled like every other share button. Keyless, so it costs nothing. */
 function MapsButton({ href, label }: { href: string; label: string }) {
@@ -325,14 +360,84 @@ export default function CarpoolPlan({
     }
   }
 
+  /**
+   * A saved plan, ready to work out again: everyone's places named, both
+   * directions framed as planning framed them, and each rider's decision. Null
+   * when the trip doesn't add up any more — no driver's start, a date that
+   * won't parse.
+   */
+  async function savedTrip(p: NonNullable<CarpoolView['plan']>, readerId: string | undefined) {
+    // Names go into the times (and the ticket), so wait for them. The page
+    // has usually asked already, and the provider answers repeats itself.
+    const people = await Promise.all(
+      carpool.people.map(async (sp) =>
+        fromStored(sp, sp.start ? await provider.placeLabel(sp.start, 'address') : undefined),
+      ),
+    )
+    const driver = people.find((x) => x.id === p.driverId)
+    const { origin, friends } = planInput(people, p.driverId)
+    if (!driver || !origin) return null
+    const dest = fromStoredPlace(
+      carpool.trip.destination,
+      'the destination',
+      await provider.placeLabel(carpool.trip.destination, 'name'),
+    )
+    const venue = fromStoredPlace(p.venue, dest.name, dest.name)
+    const tz = await zone(dest)
+    const times = tripTimes(carpool.trip, tz)
+    if (!times.ok) return null
+    const decisions = async (rec: Record<string, StoredDecision>) => {
+      const out: Record<string, Decision> = {}
+      for (const [pid, d] of Object.entries(rec)) {
+        const decision = choiceOf(d)
+        if (d.spot) decision.spot = fromStoredPlace(d.spot, 'the meeting spot', await provider.placeLabel(d.spot, 'name'))
+        out[pid] = decision
+      }
+      return out
+    }
+    // Times talk to the driver as "you" only when that's who is reading.
+    const driverName = readerId === p.driverId ? undefined : driver.name
+    const riders = friends.filter((f) => f.place)
+    const common = {
+      friends: riders,
+      settings: loadSettings(),
+      roundTrip: !!times.returnDepart,
+      ...(driverName ? { driverName } : {}),
+    }
+    const outInput: DirectionInput = {
+      ...common,
+      direction: 'outbound',
+      driverFrom: origin,
+      driverTo: venue,
+      arriveBy: times.arrive,
+    }
+    const retInput: DirectionInput | undefined =
+      p.ret && times.returnDepart
+        ? { ...common, direction: 'return', driverFrom: venue, driverTo: origin, departAt: times.returnDepart }
+        : undefined
+    return {
+      outInput,
+      retInput,
+      out: await decisions(p.out),
+      ret: p.ret && retInput ? await decisions(p.ret) : undefined,
+      tz,
+      dest,
+      venue,
+      origin,
+      riders,
+      driverName,
+    }
+  }
+
   // A member's own view: the car's route through the planned stops and their
   // own leg, looked up again now — never kept.
   const basedOn = plan?.basedOn
   const showingResults = !!results
   useEffect(() => {
     setMine(null)
-    // The organizer looking at their full results already has every time.
-    if (!plan || carpool.stale || !keys.me || showingResults) return
+    // The organizer gets the whole plan back instead (below), and anyone
+    // looking at full results already has every time.
+    if (!plan || carpool.stale || !keys.me || keys.admin || showingResults) return
     const reader = keys.me
     let cancelled = false
     setBusy('Working out your times…')
@@ -347,73 +452,24 @@ export default function CarpoolPlan({
           return
         }
       }
-      // Names go into the times (and the ticket), so wait for them. The page
-      // has usually asked already, and the provider answers repeats itself.
-      const people = await Promise.all(
-        carpool.people.map(async (sp) =>
-          fromStored(sp, sp.start ? await provider.placeLabel(sp.start, 'address') : undefined),
-        ),
-      )
-      const driver = people.find((p) => p.id === plan.driverId)
-      const { origin, friends } = planInput(people, plan.driverId)
-      if (!driver || !origin) return
-      const dest = fromStoredPlace(
-        carpool.trip.destination,
-        'the destination',
-        await provider.placeLabel(carpool.trip.destination, 'name'),
-      )
-      const venue = fromStoredPlace(plan.venue, dest.name, dest.name)
-      const tz = await zone(dest)
-      const times = tripTimes(carpool.trip, tz)
-      if (!times.ok) return
-      const spotName = async (s: NonNullable<StoredDecision['spot']>) => provider.placeLabel(s, 'name')
-      const decisions = async (rec: Record<string, StoredDecision>) => {
-        const out: Record<string, Decision> = {}
-        for (const [pid, d] of Object.entries(rec)) {
-          const decision: Decision = { kind: d.kind }
-          if (d.spot) decision.spot = fromStoredPlace(d.spot, 'the meeting spot', await spotName(d.spot))
-          if (d.riderMode) decision.riderMode = d.riderMode
-          if (d.bringsOwnCar) decision.bringsOwnCar = true
-          out[pid] = decision
-        }
-        return out
-      }
-      const driving = reader === plan.driverId
-      const driverName = driving ? undefined : driver.name
-      const riders = friends.filter((f) => f.place)
-      const common = {
-        friends: riders,
-        settings: loadSettings(),
-        roundTrip: !!times.returnDepart,
-        ...(driverName ? { driverName } : {}),
-      }
-      const who = driving ? null : reader
-      const outInput: DirectionInput = {
-        ...common,
-        direction: 'outbound',
-        driverFrom: origin,
-        driverTo: venue,
-        arriveBy: times.arrive,
-      }
-      const out = await rebuildDirection(provider, outInput, await decisions(plan.out), who)
+      const t = await savedTrip(plan, reader)
+      if (!t) return
+      const who = reader === plan.driverId ? null : reader
+      const out = await rebuildDirection(provider, t.outInput, t.out, who)
       let ret: Rebuilt | undefined
-      let retInput: DirectionInput | undefined
-      if (plan.ret && times.returnDepart) {
-        retInput = { ...common, direction: 'return', driverFrom: venue, driverTo: origin, departAt: times.returnDepart }
-        ret = await rebuildDirection(provider, retInput, await decisions(plan.ret), who)
-      }
+      if (t.retInput && t.ret) ret = await rebuildDirection(provider, t.retInput, t.ret, who)
       if (!cancelled) {
         setMine({
           out,
           ret,
-          outInput,
-          retInput,
-          tz,
-          friend: riders.find((f) => f.id === reader),
-          venue: dest,
-          origin,
-          riders,
-          driverName,
+          outInput: t.outInput,
+          retInput: t.retInput,
+          tz: t.tz,
+          friend: t.riders.find((f) => f.id === reader),
+          venue: t.dest,
+          origin: t.origin,
+          riders: t.riders,
+          driverName: t.driverName,
         })
       }
     })()
@@ -429,9 +485,61 @@ export default function CarpoolPlan({
       setBusy(null)
     }
     // The plan's version stands in for the plan; names only relabel it.
-  }, [basedOn, carpool.stale, keys.me, provider, showingResults])
+  }, [basedOn, carpool.stale, keys.me, keys.admin, provider, showingResults])
 
-  /** The picks as decisions — all the carpool keeps of them — saved for everyone. */
+  // The organizer's page after a reload: the saved plan with every rider's way
+  // and real times, worked out again as a member's own times are. Kept apart
+  // from `results` for two reasons: one option each isn't a choice, so it's
+  // never handed to members to vote on; and none of its lookups are the ones a
+  // plan makes, so planning again from here still takes a share of the day.
+  const [restored, setRestored] = useState<Results | null>(null)
+  useEffect(() => {
+    setRestored(null)
+    // Worked out against the plan as it was saved. A change after that
+    // doesn't take it away — it only freezes it, like fresh results.
+    if (!plan || carpool.stale || !keys.admin || showingResults) return
+    const admin = keys.admin
+    let cancelled = false
+    let settled = false
+    setBusy("Working out everyone's times…")
+    ;(async () => {
+      if (provider.id === 'google' && !usingOwnKey()) {
+        const claim = await claimCarpool(id, 'rebuild', admin)
+        if (!claim.ok) {
+          if (!cancelled) setError(claim.error)
+          return
+        }
+      }
+      const t = await savedTrip(plan, keys.me)
+      if (!t) return
+      const out = await rebuildEveryone(provider, t.outInput, t.out)
+      const ret = t.retInput && t.ret ? await rebuildEveryone(provider, t.retInput, t.ret) : undefined
+      if (cancelled) return
+      setRestored({
+        bundle: { out: out.result, ret: ret?.result, outInput: t.outInput, retInput: t.retInput, friends: t.riders },
+        sel: { out: onlyOptions(out.result), ret: ret ? onlyOptions(ret.result) : {} },
+        combined: { out: out.plan, ret: ret?.plan },
+        tz: t.tz,
+        computedAt: new Date(plan.plannedAt),
+        venue: t.venue,
+        driverId: plan.driverId,
+      })
+    })()
+      .catch((e) => {
+        if (!cancelled) setError(`Couldn't bring the plan back: ${(e as Error).message}`)
+      })
+      .finally(() => {
+        settled = true
+        if (!cancelled) setBusy(null)
+      })
+    return () => {
+      cancelled = true
+      // Only a run still going owns the overlay; a plan started since has its own.
+      if (!settled) setBusy(null)
+    }
+    // As above: the plan's version stands in for the plan.
+  }, [basedOn, keys.admin, provider, showingResults])
+
   /** Results as the carpool keeps them: who drives, and each rider's pick as a decision. */
   function planOf(r: Results): NewPlan {
     const now = Date.now()
@@ -583,14 +691,21 @@ export default function CarpoolPlan({
     }
   }
 
-  async function planIt() {
+  /**
+   * Plans the carpool. `keepSaved` is the saved plan's page asking for every
+   * option back: the same driver, and each rider's saved way stays their pick
+   * wherever it still exists.
+   */
+  async function planIt(keepSaved = false) {
     if (!keys.admin) return
     setError(null)
+    const kept = keepSaved && plan && !carpool.stale && !hasDraft ? plan : null
     // Left to Shotgun, every plan re-decides: people join and change their
-    // minds between one press and the next.
-    const auto = !!drafted.trip.autoDriver
+    // minds between one press and the next. Asking to see the options again
+    // isn't asking who should drive.
+    const auto = !kept && !!drafted.trip.autoDriver
     const people = drafted.people.map((sp) => personOf(sp.id) as Person)
-    const driver = drafted.driverId && !auto ? personOf(drafted.driverId) : undefined
+    const driver = kept ? personOf(kept.driverId) : drafted.driverId && !auto ? personOf(drafted.driverId) : undefined
     if (!auto && !driver?.canDrive) {
       setError("Pick who's driving first — someone who can drive.")
       return
@@ -687,6 +802,7 @@ export default function CarpoolPlan({
             ...(driverName ? { driverName } : {}),
             // A draft that changes the driver makes the votes about another car.
             ...(votes && driver?.id === carpool.driverId ? { votes } : {}),
+            ...(kept ? { picks: picksOf(kept) } : {}),
           },
           setBusy,
         ))
@@ -709,8 +825,11 @@ export default function CarpoolPlan({
       setTab('outbound')
       setResults(next)
       // With a draft, its edits and this plan go to the server together, so
-      // members see the new plan and never the taps before it.
-      const saved = hasDraft && draft ? await saveReplan(draft, next) : await saveDecisions(next)
+      // members see the new plan and never the taps before it. A plan that
+      // says what the saved one does isn't saved again: members' pages would
+      // only work out the same times twice. Its options still go round.
+      const unchanged = !hasDraft && !!plan && !carpool.stale && samePlan(planOf(next), plan)
+      const saved = hasDraft && draft ? await saveReplan(draft, next) : unchanged ? carpool : await saveDecisions(next)
       if (saved?.plan) sendOptions(next, saved.plan.basedOn)
     } catch (e) {
       setError((e as Error).message)
@@ -730,6 +849,26 @@ export default function CarpoolPlan({
         </li>
       )
     })
+
+  /** Everyone's votes in a few words — where the page has no option cards to tag them on. */
+  const voteList = () => {
+    if (!carpool.votes || !Object.keys(carpool.votes).length) return null
+    const driverWord = driverSp?.name ?? 'the driver'
+    const at = (d: StoredDecision) => (d.spot ? (spots[placeKey(d.spot)] ?? 'the meeting spot') : '')
+    return (
+      <>
+        <p className="person-line plan-home">What people voted for</p>
+        <ul>
+          {Object.entries(carpool.votes).map(([pid, v]) => (
+            <li key={`v${pid}`}>
+              <b>{peopleById.get(pid)?.name ?? 'Someone'}</b> — {howPhrase(v.out, driverWord, at(v.out), false)}
+              {v.ret ? `; home: ${howPhrase(v.ret, driverWord, at(v.ret), true)}` : ''}
+            </li>
+          ))}
+        </ul>
+      </>
+    )
+  }
 
   const timeline = (p: CombinedPlan, tz: string | null) => (
     <table className="timetable">
@@ -765,6 +904,21 @@ export default function CarpoolPlan({
       </div>
     )
   }
+
+  // What the organizer's results area shows: a plan made in this session, or
+  // the saved one worked out again after a reload.
+  const view = results ?? restored
+  const viewNote = !view
+    ? null
+    : hasDraft
+      ? results
+        ? 'These options are from the current plan. Replan to see them with your changes.'
+        : 'This is the current plan. Replan to see it with your changes.'
+      : carpool.stale
+        ? `${carpool.staleBecause ?? 'Something changed'} — ${results ? 'these options are' : 'this plan is'} from before. Replan to update ${results ? 'them' : 'it'}.`
+        : results
+          ? "Change anyone's pick below and it's saved for the whole carpool as you go."
+          : 'Showing the saved plan. Every other option comes back when you plan again.'
 
   const iAmDriving = !!plan && keys.me === plan.driverId
   // A rider's own leg, both ways. Null for a door pickup — there's nowhere to
@@ -817,7 +971,7 @@ export default function CarpoolPlan({
         </div>
       )}
 
-      {plan && !results && (
+      {plan && !view && (
         <div className={`plan-outline ${carpool.stale ? 'stale' : ''}`}>
           <p className="person-line">
             <b>{driverSp?.name ?? 'Someone'}</b> drives.
@@ -829,27 +983,11 @@ export default function CarpoolPlan({
               <ul>{outline(plan.ret, true)}</ul>
             </>
           )}
-          {carpool.votes && (
-            <>
-              <p className="person-line plan-home">What people voted for</p>
-              <ul>
-                {Object.entries(carpool.votes).map(([pid, v]) => {
-                  const driverWord = driverSp?.name ?? 'the driver'
-                  const at = (d: StoredDecision) => (d.spot ? (spots[placeKey(d.spot)] ?? 'the meeting spot') : '')
-                  return (
-                    <li key={`v${pid}`}>
-                      <b>{peopleById.get(pid)?.name ?? 'Someone'}</b> — {howPhrase(v.out, driverWord, at(v.out), false)}
-                      {v.ret ? `; home: ${howPhrase(v.ret, driverWord, at(v.ret), true)}` : ''}
-                    </li>
-                  )
-                })}
-              </ul>
-            </>
-          )}
+          {voteList()}
         </div>
       )}
 
-      {plan && !carpool.stale && !keys.me && (
+      {plan && !carpool.stale && !keys.me && !keys.admin && (
         <p className="person-line">Join the carpool to see your own times.</p>
       )}
 
@@ -923,29 +1061,38 @@ export default function CarpoolPlan({
         </div>
       )}
 
-      {results?.combined.out && (
-        <div className={`carpool-results ${carpool.stale || hasDraft ? 'frozen' : ''}`}>
-          <p className="person-line">
-            {hasDraft
-              ? 'These options are from the current plan. Replan to see them with your changes.'
-              : carpool.stale
-                ? `${carpool.staleBecause ?? 'Something changed'} — these options are from before. Replan to update them.`
-                : "Change anyone's pick below and it's saved for the whole carpool as you go."}
-          </p>
+      {view?.combined.out && (
+        <div
+          className={`carpool-results ${carpool.stale || hasDraft ? 'frozen' : ''} ${results ? '' : 'rebuilt'}`}
+        >
+          {!results && !carpool.stale && !hasDraft ? (
+            <div className="rebuilt-bar">
+              <p className="person-line">{viewNote}</p>
+              <button type="button" className="btn-secondary" disabled={!!busy} onClick={() => void planIt(true)}>
+                See every option
+              </button>
+            </div>
+          ) : (
+            <p className="person-line">{viewNote}</p>
+          )}
+          {/* Fresh results tag votes on the options; the saved plan has one
+              option each, so a vote for another way is only visible here. */}
+          {!results && Object.keys(carpool.votes ?? {}).length > 0 && <div className="plan-outline">{voteList()}</div>}
           <ResultsView
-            bundle={results.bundle}
-            sel={results.sel}
-            combined={results.combined}
+            bundle={view.bundle}
+            sel={view.sel}
+            combined={view.combined}
             tab={tab}
             onTab={setTab}
             onSelect={(d, f, o) => void onPick(d, f, o)}
             providerId={provider.id}
             combinedBusy={combinedBusy}
             buildTripLink={() => carpoolUrl(id)}
-            tripTz={results.tz}
-            computedAt={results.computedAt}
-            answer={results.answer}
+            tripTz={view.tz}
+            computedAt={view.computedAt}
+            answer={view.answer}
             votes={votes}
+            rebuilt={!results}
           />
         </div>
       )}

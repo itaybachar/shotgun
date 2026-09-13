@@ -80,6 +80,12 @@ interface Props {
   answer?: DriverAnswer | null
   /** A carpool's votes, by rider: each one goes to the top of that rider's list, tagged. */
   votes?: Record<string, VoteChoice>
+  /**
+   * A saved plan worked out again (engine/rebuild.ts), not a fresh one: each
+   * rider has only the way they were given, so there's no BEST to point at and
+   * nothing to pick between.
+   */
+  rebuilt?: boolean
 }
 
 /**
@@ -138,6 +144,7 @@ export default function ResultsView({
   tripTz,
   answer,
   votes,
+  rebuilt,
 }: Props) {
   // Keyed by direction and rider: expanding one rider's tail shouldn't expand
   // everyone's, and the outbound and return lists are separate questions.
@@ -358,6 +365,17 @@ export default function ResultsView({
                   </div>
                 )}
 
+                {/* The saved plan only keeps the ways it gave people, so it can't
+                    say why someone has none — only that planning again looks. */}
+                {rebuilt && fp.options.length === 0 && (
+                  <div className="degraded-strip">
+                    <Icon name="warn" size={15} />
+                    <span>
+                      <b>{friend.name} has no way in the saved plan.</b> See every option to look again.
+                    </span>
+                  </div>
+                )}
+
                 {/* One car, and it filled up. Said plainly rather than left
                     for the reader to work out from a list of disabled cards —
                     nothing else on the page would account for the gap. */}
@@ -402,7 +420,7 @@ export default function ResultsView({
                             driverName={bundle.outInput.driverName}
                             direction={dir}
                             selected={selMap[fp.friendId] === o.id}
-                            recommended={o.id === recId}
+                            recommended={!rebuilt && o.id === recId}
                             voted={o.id === votedId}
                             onSelect={() => onSelect(dir, fp.friendId, o.id)}
                           />

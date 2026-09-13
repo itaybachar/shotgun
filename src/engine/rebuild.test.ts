@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { DEMO_TRIPS } from '../demo'
 import { MockProvider } from '../providers/mock'
 import { countingProvider } from '../providers/counting'
-import type { RoutingProvider } from '../providers/RoutingProvider'
+import type { RouteRequest, RoutingProvider } from '../providers/RoutingProvider'
 import type { CombinedPlan, CostSettings, Friend, TravelOption } from '../types'
-import { buildCombined, planDirection, type DirectionInput, type DirectionResult } from './optimizer'
+import { buildCombined, optionTitle, planDirection, type DirectionInput, type DirectionResult } from './optimizer'
 import { reconcileReturn } from './returnLeg'
-import { decisionOf, rebuildDirection, type Decision } from './rebuild'
+import { decisionOf, rebuildDirection, rebuildEveryone, type Decision } from './rebuild'
 
 const SETTINGS: CostSettings = {
   mpg: 25,
@@ -137,3 +137,63 @@ async function organizerPlanOn(provider: RoutingProvider, p: Awaited<ReturnType<
   const chosenRet = ret.friendPlans.map((fp) => fp.options[0]).filter((o): o is TravelOption => !!o)
   await buildCombined(provider, retInput, ret.base, chosenRet, p.friends, ret.departApprox)
 }
+
+describe('the organizer\'s page after a refresh', () => {
+  it("rebuilds every rider as a card: the planner's title, and their journey door to door", async () => {
+    const p = await organizerPlan('Seattle → Stevens Pass')
+    const provider = countingProvider(new MockProvider())
+    const { result, plan } = await rebuildEveryone(provider, p.outInput, p.outDecisions)
+
+    expect(result.friendPlans.map((fp) => fp.friendId).sort()).toEqual(Object.keys(p.outDecisions).sort())
+    expect(stopsOf(plan)).toEqual(stopsOf(p.outPlan))
+    for (const fp of result.friendPlans) {
+      const [o] = fp.options
+      const planned = p.chosenOut.find((c) => c.friendId === fp.friendId)!
+      expect(fp.options).toHaveLength(1)
+      expect(o.rebuilt).toBe(true)
+      expect(o.title).toBe(planned.title)
+      // Their own leg and the wait, plus the ride — never less than the leg alone.
+      expect(o.riderTotalMin).toBeGreaterThanOrEqual(o.friendMin + o.waitMin)
+    }
+    // Riding with the driver from the driver's place is the whole run in the car.
+    const itay = result.friendPlans.find((fp) => fp.friendId === 'Itay')!.options[0]
+    expect(itay.riderTotalMin).toBeGreaterThan(itay.friendMin)
+    // The base route and its timed re-ask, the car, then Itay's and Tyler's drives
+    // over and Theo's own — the stops are the same, so the final car plan reuses
+    // its route.
+    expect(calls(provider.tally())).toBeLessThanOrEqual(6)
+  })
+
+  it('keeps a place for someone the saved plan left out, with nothing to show', async () => {
+    const p = await organizerPlan('Seattle → Stevens Pass')
+    const { Tyler: _, ...withoutTyler } = p.outDecisions
+    const { result } = await rebuildEveryone(new MockProvider(), p.outInput, withoutTyler)
+    expect(result.friendPlans.map((fp) => fp.friendId)).toEqual(p.friends.map((f) => f.id))
+    expect(result.friendPlans.find((fp) => fp.friendId === 'Tyler')!.options).toEqual([])
+  })
+
+  it("says so when a rider's own way can't be found, rather than timing it at nothing", async () => {
+    const p = await organizerPlan('Seattle → Stevens Pass')
+    const mock = new MockProvider()
+    const theo = p.friends.find((f) => f.id === 'Theo')!.place!.location
+    // Every route from Theo's door fails; the car's own routes don't start there.
+    const flaky: RoutingProvider = Object.assign(Object.create(mock) as MockProvider, {
+      route: (req: RouteRequest) =>
+        req.origin.lat === theo.lat && req.origin.lng === theo.lng ? Promise.resolve(null) : mock.route(req),
+    })
+    const { result } = await rebuildEveryone(flaky, p.outInput, p.outDecisions)
+    const o = result.friendPlans.find((fp) => fp.friendId === 'Theo')!.options[0]
+    expect(o.sketch).toBe(true)
+    expect(o.rebuilt).toBe(true)
+    expect(o.title).toBe(p.chosenOut.find((c) => c.friendId === 'Theo')!.title)
+    expect(o.riderTotalMin).toBe(0)
+    expect(o.warnings).toEqual([expect.stringMatching(/couldn't be worked out/)])
+  })
+
+  it('names every kind of option exactly as the planner does', async () => {
+    const p = await organizerPlan('Tenafly → Mountain Creek')
+    for (const o of p.chosenOut) {
+      expect(optionTitle(o.kind, { isReturn: false, driverName: p.outInput.driverName, drives: o.bringsOwnCar })).toBe(o.title)
+    }
+  })
+})

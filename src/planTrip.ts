@@ -47,6 +47,12 @@ export interface PlanArgs {
    * around — the carpool clears them when the driver changes.
    */
   votes?: Record<string, VoteChoice>
+  /**
+   * The saved plan's own picks, when the organizer plans again only to see every
+   * option: each one that can still happen stays the pick. They win over votes,
+   * since the organizer already had the last word on those.
+   */
+  picks?: Record<string, VoteChoice>
 }
 
 export interface PlannedTrip {
@@ -152,6 +158,7 @@ export async function runPlan(
   // The riders' own votes come first; then the car decides who fits, since
   // the ranking recommended each way in without knowing who else wants a seat.
   chooseVoted(out, selOut, a.votes, 'out')
+  chooseVoted(out, selOut, a.picks, 'out')
   const fitOut = fitSeats(out.friendPlans, selOut, outInput.seats, a.driverName)
 
   const selRet: Record<string, string> = {}
@@ -162,6 +169,7 @@ export async function runPlan(
   if (ret && retInput) {
     reconcileReturn(out, ret, selOut, selRet, outInput)
     chooseVoted(ret, selRet, a.votes, 'ret')
+    chooseVoted(ret, selRet, a.picks, 'ret')
     fitRet = fitSeats(ret.friendPlans, selRet, retInput.seats, a.driverName)
   }
 

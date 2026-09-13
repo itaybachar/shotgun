@@ -1,6 +1,14 @@
 import type { CombinedPlan, Friend, OptionKind, Place, TravelOption } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
-import { baseRoute, buildCombined, trimWalk, type DirectionInput } from './optimizer'
+import {
+  baseRoute,
+  buildCombined,
+  optionTitle,
+  travelsSeparately,
+  trimWalk,
+  type DirectionInput,
+  type DirectionResult,
+} from './optimizer'
 import { minutesBetween } from './schedule'
 import { gasCostUSD } from './gas'
 import { taxiFareUSD } from './taxi'
@@ -40,17 +48,31 @@ export interface VoteChoice {
 }
 
 /**
- * Whether an option is the one a decision describes. Same kind, the same way
- * of getting there, and — where it has one — the same spot, allowing the ~60 m
- * a geocode wanders. A vote is cast from one computation of the options and
- * applied to another, so exact ids would never match.
+ * Whether two decisions are the same way: same kind, the same way of getting
+ * there, and — where it has one — the same spot, allowing the ~60 m a geocode
+ * wanders.
+ */
+export function sameDecision(a: Decision, b: Decision): boolean {
+  if (a.kind !== b.kind) return false
+  if ((a.riderMode ?? null) !== (b.riderMode ?? null)) return false
+  if (!!a.bringsOwnCar !== !!b.bringsOwnCar) return false
+  if (!SPOT_KINDS.includes(a.kind)) return true
+  return !!a.spot && !!b.spot && haversineKm(a.spot.location, b.spot.location) < 0.06
+}
+
+/**
+ * Whether an option is the one a decision describes. A vote is cast from one
+ * computation of the options and applied to another, so exact ids would never
+ * match.
  */
 export function matchesDecision(o: TravelOption, d: Decision): boolean {
-  if (o.kind !== d.kind) return false
-  if ((o.riderMode ?? null) !== (d.riderMode ?? null)) return false
-  if (!!o.bringsOwnCar !== !!d.bringsOwnCar) return false
-  if (!SPOT_KINDS.includes(d.kind)) return true
-  return !!o.meetingPoint && !!d.spot && haversineKm(o.meetingPoint.location, d.spot.location) < 0.06
+  return sameDecision(decisionOf(o), d)
+}
+
+/** Whether two plans' decisions, by rider, send everyone the same way. */
+export function sameDecisions(a: Record<string, Decision>, b: Record<string, Decision>): boolean {
+  const ids = Object.keys(a)
+  return ids.length === Object.keys(b).length && ids.every((id) => !!b[id] && sameDecision(a[id], b[id]))
 }
 
 /** A rider as the car sees them: where it meets them is exact, their own times aren't known. */
@@ -227,4 +249,77 @@ export async function rebuildDirection(
   // Same stops, so the car's route is the one just fetched.
   const plan = await buildCombined(provider, input, base, chosen, input.friends, departApprox, car.driverRoute)
   return { plan, chosen, own }
+}
+
+/**
+ * One direction of a stored plan with every rider's side filled in: the
+ * organizer's page after a refresh, looking the way it did straight after
+ * planning. Each rider's one option is ready for a card — titled as the planner
+ * titles it, with their journey door to door (their own leg, plus their time
+ * in the car) — and marked `rebuilt`, since the detour it adds to the car alone
+ * was never measured. The other options aren't here: they were Google's answers
+ * and weren't kept. Everyone the plan was made for gets a place, in the
+ * planner's order; someone it left out (no seat, no way at all) has no options.
+ * Costs the base route, the car's plan, and one lookup per rider who travels to
+ * meet the car.
+ */
+export async function rebuildEveryone(
+  provider: RoutingProvider,
+  input: DirectionInput,
+  decisions: Record<string, Decision>,
+): Promise<{ result: DirectionResult; plan: CombinedPlan }> {
+  const { base, departApprox } = await baseRoute(provider, input)
+  const isReturn = input.direction === 'return'
+  const riders = input.friends.filter((f) => decisions[f.id])
+  const sketches = riders.map((f) => sketchOf(f, decisions[f.id], input))
+  const car = await buildCombined(provider, input, base, sketches, input.friends, departApprox)
+
+  const options = await Promise.all(
+    riders.map(async (f): Promise<TravelOption> => {
+      const d = decisions[f.id]
+      const own = await ownLeg(provider, f, d, input, car)
+      const title = optionTitle(d.kind, { isReturn, driverName: input.driverName, drives: !!d.bringsOwnCar })
+      // No route for their side just now: the car's side still shows, and the
+      // card says what's missing rather than showing a journey of nothing.
+      if (own.sketch) {
+        return {
+          ...own,
+          title,
+          rebuilt: true,
+          warnings: [`Their own way ${isReturn ? 'home' : 'there'} couldn't be worked out just now.`],
+        }
+      }
+      const stop = car.stops.find((st) => st.friendId === f.id)
+      // Collected somewhere along the way, or at the driver's own place for the whole run.
+      const inCar = travelsSeparately(own)
+        ? 0
+        : stop
+          ? isReturn
+            ? minutesBetween(car.depart, stop.time)
+            : minutesBetween(stop.time, car.arrive)
+          : minutesBetween(car.depart, car.arrive)
+      return {
+        ...own,
+        title,
+        riderTotalMin: round1(own.riderTotalMin + Math.max(0, inCar)),
+        rebuilt: true,
+      }
+    }),
+  )
+  // Same stops as the sketch run, so the car's route is the one already fetched.
+  const plan = await buildCombined(provider, input, base, options, input.friends, departApprox, car.driverRoute)
+  const byRider = new Map(options.map((o) => [o.friendId, o]))
+  return {
+    result: {
+      direction: input.direction,
+      base,
+      departApprox,
+      baseTollsUSD: base.tollsUSD ?? null,
+      friendPlans: input.friends.map((f) => {
+        const o = byRider.get(f.id)
+        return { friendId: f.id, options: o ? [o] : [] }
+      }),
+    },
+    plan,
+  }
 }

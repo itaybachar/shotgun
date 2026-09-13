@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { CostSettings, TravelOption } from '../types'
 import { DEMO_TRIPS } from '../demo'
 import { MockProvider } from '../providers/mock'
-import { picked, runPlan, type PlanArgs } from '../planTrip'
+import { picked, runPlan, type PlanArgs, type PlannedTrip } from '../planTrip'
 import { travelsSeparately } from './optimizer'
-import { decisionOf, matchesDecision, type VoteChoice } from './rebuild'
+import { decisionOf, matchesDecision, sameDecisions, type VoteChoice } from './rebuild'
 
 const SETTINGS: CostSettings = {
   mpg: 25,
@@ -83,5 +83,35 @@ describe('a plan with votes in it', () => {
     )
     const planned = await runPlan(new MockProvider(), args({ votes, seats: 1 }))
     expect(picked(planned.out, planned.selOut).filter((o) => !travelsSeparately(o))).toHaveLength(1)
+  })
+})
+
+describe('planning again to see every option', () => {
+  const decided = (p: PlannedTrip) =>
+    Object.fromEntries(picked(p.out, p.selOut).map((o) => [o.friendId, decisionOf(o)]))
+
+  it("keeps the saved plan's picks, over anyone's vote", async () => {
+    const before = await runPlan(new MockProvider(), args())
+    const [saved, voted] = before.out.friendPlans
+      .find((fp) => fp.friendId === 'Itay')!
+      .options.filter((o) => o.id !== before.selOut.Itay && !o.blockedReason)
+    const after = await runPlan(
+      new MockProvider(),
+      args({ votes: { Itay: { out: decisionOf(voted) } }, picks: { Itay: { out: decisionOf(saved) } } }),
+    )
+    const pick = picked(after.out, after.selOut).find((o) => o.friendId === 'Itay')!
+    expect(matchesDecision(pick, decisionOf(saved))).toBe(true)
+  })
+
+  it('tells a plan that sends everyone the same way from one that moves someone', async () => {
+    const a = await runPlan(new MockProvider(), args())
+    const b = await runPlan(new MockProvider(), args())
+    expect(sameDecisions(decided(a), decided(b))).toBe(true)
+
+    const itay = decided(a).Itay
+    const other = a.out.friendPlans.find((fp) => fp.friendId === 'Itay')!.options.find((o) => o.kind !== itay.kind)!
+    expect(sameDecisions(decided(a), { ...decided(a), Itay: decisionOf(other) })).toBe(false)
+    const { Itay: _, ...withoutItay } = decided(a)
+    expect(sameDecisions(decided(a), withoutItay)).toBe(false)
   })
 })

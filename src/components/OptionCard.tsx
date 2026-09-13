@@ -109,16 +109,22 @@ export default function OptionCard({
       )}
 
       <span className="figs">
-        <span
-          className={`fig ${o.driverAddedMin === 0 ? 'zero' : ''}`}
-          title={`What collecting ${friendName} this way costs ${d.who} if they were the only stop. With several riders these overlap, so they don't add up — the plan's own "${d.whose} detour" figure is the real total.`}
-        >
-          {d.who.toUpperCase()} +{fmtDur(o.driverAddedMin).toUpperCase()}
-        </span>
-        <span className="fig">
-          {friendName.toUpperCase()}{' '}
-          {o.friendMin === 0 ? 'NOTHING' : fmtDur(o.friendMin).toUpperCase()}
-        </span>
+        {/* A rebuilt card never measured its own detour; the plan's total is the real figure. */}
+        {!o.rebuilt && (
+          <span
+            className={`fig ${o.driverAddedMin === 0 ? 'zero' : ''}`}
+            title={`What collecting ${friendName} this way costs ${d.who} if they were the only stop. With several riders these overlap, so they don't add up — the plan's own "${d.whose} detour" figure is the real total.`}
+          >
+            {d.who.toUpperCase()} +{fmtDur(o.driverAddedMin).toUpperCase()}
+          </span>
+        )}
+        {/* A sketch's own leg wasn't found, so it has no time to show — not a time of nothing. */}
+        {!o.sketch && (
+          <span className="fig">
+            {friendName.toUpperCase()}{' '}
+            {o.friendMin === 0 ? 'NOTHING' : fmtDur(o.friendMin).toUpperCase()}
+          </span>
+        )}
         {o.waitMin >= 5 && <span className="fig wait">WAIT {fmtDur(o.waitMin).toUpperCase()}</span>}
         {o.costUSD != null && o.costUSD > 0 && (
           <span className="fig cost">

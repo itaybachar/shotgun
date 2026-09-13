@@ -175,6 +175,12 @@ export interface TravelOption {
    * travel times aren't known, so the timeline leaves their side out.
    */
   sketch?: boolean
+  /**
+   * Rebuilt from a stored plan with this rider's own side in full — a trip's
+   * page after a refresh. Everything on the card is real except the detour it
+   * adds to the car, which was never measured on its own; the plan's total is.
+   */
+  rebuilt?: boolean
 }
 
 export interface FriendPlan {
