@@ -50,8 +50,9 @@
   --amber-dim: rgba(255, 194, 71, 0.16);
   --guide: #3ee0b2;
   --guide-dim: rgba(62, 224, 178, 0.14);
+  /* Neon lettering for its button and the closed sign. The wordmark itself is
+     the plate one in both skins, and this glow is the marquee's, not the mark's. */
   --f-mark: 'Bungee', 'Archivo', sans-serif;
-  --mark-size: clamp(1.7rem, 5vw, 2.5rem);
   --mark-track: 0.01em;
   --mark-glow:
     0 0 6px rgba(255, 194, 71, 0.9), 0 0 18px rgba(255, 176, 32, 0.55),
@@ -123,57 +124,22 @@ input {
   border-bottom: 3px solid var(--amber);
 }
 
+/* The plate wordmark in every skin. Neon used to redraw it in Bungee with a
+   glow and a flicker on load; the plate one reads as a sign, the neon one as an
+   effect. Pinned to the plate values rather than the skin's mark tokens, which
+   neon still uses for its button. */
 .wordmark {
-  font-family: var(--f-mark);
+  font-family: var(--f-display);
   font-weight: 800;
   font-size: var(--mark-size);
   line-height: 0.9;
-  letter-spacing: var(--mark-track);
+  letter-spacing: -0.035em;
   color: var(--ink);
   user-select: none;
-  text-shadow: var(--mark-glow);
 }
 
 .wordmark span {
   color: var(--amber);
-}
-
-/* the tube warming up: three stutters, then steady */
-:root[data-skin='neon'] .wordmark span {
-  animation: tube-strike 900ms steps(1, end) 1;
-}
-
-@keyframes tube-strike {
-  0%,
-  9% {
-    opacity: 0.25;
-    text-shadow: none;
-  }
-  10%,
-  16% {
-    opacity: 1;
-    text-shadow: var(--mark-glow);
-  }
-  17%,
-  24% {
-    opacity: 0.3;
-    text-shadow: none;
-  }
-  25%,
-  38% {
-    opacity: 1;
-    text-shadow: var(--mark-glow);
-  }
-  39%,
-  44% {
-    opacity: 0.45;
-    text-shadow: none;
-  }
-  45%,
-  100% {
-    opacity: 1;
-    text-shadow: var(--mark-glow);
-  }
 }
 
 .wordmark small {
