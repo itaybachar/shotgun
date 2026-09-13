@@ -5,7 +5,10 @@ import { countingProvider } from '../providers/counting'
 import type { PlaceRef, RoutingProvider } from '../providers/RoutingProvider'
 import { resolveApiKey } from '../devMode'
 import { loadSkin } from '../skin'
-import { fromStored, makePerson, toStored, type Person, type StoredPerson } from '../people'
+import type { Place } from '../types'
+import { fromStored, fromStoredPlace, makePerson, toStored, toStoredPlace, type Person, type StoredPerson } from '../people'
+import { tripTimes } from '../planTrip'
+import { deviceTimeZone } from '../engine/schedule'
 import {
   carpoolUrl,
   getCarpool,
@@ -20,6 +23,7 @@ import {
   saveTrip,
   tokenFor,
   type CarpoolKeys,
+  type CarpoolTrip,
   type CarpoolView,
   type Relay,
   type RelayMessage,
@@ -31,12 +35,24 @@ import { DriverPick, MAX_PEOPLE, cardColor } from './PeopleEditor'
 import ShareButton from './ShareButton'
 import GoogleMapsCredit from './GoogleMapsCredit'
 import SiteFooter from './SiteFooter'
+import WhereWhen, { useTripTimeZone } from './WhereWhen'
 
 type Load =
   | { kind: 'loading' }
   | { kind: 'missing' }
   | { kind: 'failed'; error: string }
   | { kind: 'ok'; carpool: CarpoolView }
+
+/** The organizer's edit of where & when, while it's open. */
+interface TripDraft {
+  destination: Place | null
+  eventDate: string
+  arriveBy: string
+  roundTrip: boolean
+  returnDate: string
+  returnAt: string
+  title: string
+}
 
 function dayLabel(date: string): string {
   const [y, m, d] = date.split('-').map(Number)
@@ -63,6 +79,8 @@ export default function CarpoolPage({ id }: { id: string }) {
   const [keys, setKeysState] = useState<CarpoolKeys>(() => keysFor(id))
   const [names, setNames] = useState<Record<string, string>>({})
   const [editing, setEditing] = useState<Person | null>(null)
+  const [tripDraft, setTripDraft] = useState<TripDraft | null>(null)
+  const draftTz = useTripTimeZone(tripDraft?.destination ?? null, provider)
   const [joining, setJoining] = useState<Person | null>(null)
   const [remember, setRemember] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -255,6 +273,52 @@ export default function CarpoolPage({ id }: { id: string }) {
     setLoad({ kind: 'ok', carpool: r.value.carpool })
   }
 
+  /** Where & when, edited in place: same link, same people, and the plan goes stale like any change. */
+  const editTrip = () => {
+    if (!carpool) return
+    const t = carpool.trip
+    setTripDraft({
+      destination: fromStoredPlace(t.destination, 'the destination', names[labelKey(t.destination)]),
+      eventDate: t.eventDate,
+      arriveBy: t.arriveBy,
+      roundTrip: t.roundTrip,
+      returnDate: t.returnDate,
+      returnAt: t.returnAt,
+      title: t.title ?? '',
+    })
+  }
+
+  async function saveTripDraft() {
+    if (!carpool || !tripDraft || !keys.admin) return
+    const d = tripDraft
+    if (!d.destination) {
+      setError("Pick where everyone's headed.")
+      return
+    }
+    const times = tripTimes(d, draftTz)
+    if (!times.ok) {
+      setError(times.error)
+      return
+    }
+    // An unchanged destination keeps its coordinates' age; a new one starts its 30 days now.
+    const was = carpool.trip.destination
+    const same = d.destination.placeId
+      ? d.destination.placeId === was.placeId
+      : d.destination.location.lat === was.lat && d.destination.location.lng === was.lng
+    const trip: CarpoolTrip = {
+      organizerName: carpool.trip.organizerName,
+      destination: same ? was : toStoredPlace(d.destination, Date.now()),
+      eventDate: d.eventDate,
+      arriveBy: d.arriveBy,
+      roundTrip: d.roundTrip,
+      returnDate: d.returnDate,
+      returnAt: d.returnAt,
+      ...(d.title.trim() ? { title: d.title.trim() } : {}),
+      ...(carpool.trip.autoDriver ? { autoDriver: true } : {}),
+    }
+    if (await act(() => saveTrip(id, trip, carpool.driverId, keys.admin as string))) setTripDraft(null)
+  }
+
   const chooseDriver = (driverId: string) =>
     carpool && keys.admin
       ? void act(() =>
@@ -319,6 +383,51 @@ export default function CarpoolPage({ id }: { id: string }) {
                   : ' · one way'}
               </span>
             </p>
+            {keys.admin && !tripDraft && (
+              <button type="button" className="link-btn" onClick={editTrip}>
+                change where or when
+              </button>
+            )}
+            {tripDraft && (
+              <div className="carpool-edit trip-edit">
+                <WhereWhen
+                  provider={provider}
+                  destination={tripDraft.destination}
+                  setDestination={(destination) => setTripDraft({ ...tripDraft, destination })}
+                  eventDate={tripDraft.eventDate}
+                  setEventDate={(eventDate) => setTripDraft({ ...tripDraft, eventDate })}
+                  arriveBy={tripDraft.arriveBy}
+                  setArriveBy={(arriveBy) => setTripDraft({ ...tripDraft, arriveBy })}
+                  roundTrip={tripDraft.roundTrip}
+                  setRoundTrip={(roundTrip) => setTripDraft({ ...tripDraft, roundTrip })}
+                  returnDate={tripDraft.returnDate}
+                  setReturnDate={(returnDate) => setTripDraft({ ...tripDraft, returnDate })}
+                  returnAt={tripDraft.returnAt}
+                  setReturnAt={(returnAt) => setTripDraft({ ...tripDraft, returnAt })}
+                  tripTz={draftTz}
+                  deviceTz={deviceTimeZone()}
+                />
+                <div className="field title-field">
+                  <label htmlFor="trip-title">What's it for? (optional)</label>
+                  <input
+                    id="trip-title"
+                    type="text"
+                    maxLength={60}
+                    placeholder="Ski day, the Seahawks game…"
+                    value={tripDraft.title}
+                    onChange={(e) => setTripDraft({ ...tripDraft, title: e.target.value })}
+                  />
+                </div>
+                <div className="carpool-actions">
+                  <button type="button" className="btn-secondary" disabled={busy} onClick={() => void saveTripDraft()}>
+                    Save
+                  </button>
+                  <button type="button" className="link-btn" onClick={() => setTripDraft(null)}>
+                    cancel
+                  </button>
+                </div>
+              </div>
+            )}
             {provider.id === 'google' && (
               <p className="results-credit">
                 <GoogleMapsCredit />

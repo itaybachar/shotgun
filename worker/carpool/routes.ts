@@ -151,11 +151,15 @@ async function joinCarpool(request: Request, carpool: CarpoolOps): Promise<Respo
 
 async function changeTrip(request: Request, carpool: CarpoolOps): Promise<Response> {
   const b = (await body(request)) as Record<string, unknown> | undefined
-  const trip = readTrip(b?.trip, Date.now())
+  const now = Date.now()
+  const trip = readTrip(b?.trip, now)
   const driverId = b?.driverId
   if (!trip || (driverId !== undefined && (typeof driverId !== 'string' || !PERSON_ID.test(driverId)))) {
     return badRequest()
   }
+  // The same check a new carpool gets: moved into the past, the expiry alarm
+  // would delete it the next time it ran.
+  if (expiresAt(trip) <= now) return json({ error: 'That trip is already over — check the date.' }, 400)
   return reply(await carpool.updateTrip(trip, driverId as string | undefined, await bearer(request)))
 }
 

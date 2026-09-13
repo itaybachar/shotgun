@@ -3,9 +3,7 @@ import type { Place } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
 import type { DemoTrip } from '../demo'
 import type { Person } from '../people'
-import { tzAbbrev } from '../engine/schedule'
-import Icon from './Icons'
-import PlaceInput from './PlaceInput'
+import WhereWhen from './WhereWhen'
 import PeopleEditor from './PeopleEditor'
 import PersonCard from './PersonCard'
 import Turnstile from './Turnstile'
@@ -67,79 +65,23 @@ export default function TripForm(p: Props) {
           <h2>Where &amp; when</h2>
           <span className="hint">where everyone's headed, and when to be there</span>
         </div>
-        <PlaceInput
-          label="Everyone's headed to"
-          placeholder="The trailhead, the game, the airport…"
-          value={p.destination}
-          onChange={p.setDestination}
+        <WhereWhen
           provider={p.provider}
+          destination={p.destination}
+          setDestination={p.setDestination}
+          eventDate={p.eventDate}
+          setEventDate={p.setEventDate}
+          arriveBy={p.arriveBy}
+          setArriveBy={p.setArriveBy}
+          roundTrip={p.roundTrip}
+          setRoundTrip={p.setRoundTrip}
+          returnDate={p.returnDate}
+          setReturnDate={p.setReturnDate}
+          returnAt={p.returnAt}
+          setReturnAt={p.setReturnAt}
+          tripTz={p.tripTz}
+          deviceTz={p.deviceTz}
         />
-        <div className="grid-3" style={{ marginTop: 16 }}>
-          <div className="field">
-            <label>Date</label>
-            <input type="date" value={p.eventDate} onChange={(e) => p.setEventDate(e.target.value)} />
-          </div>
-          <div className="field">
-            <label>Arrive by</label>
-            <input type="time" value={p.arriveBy} onChange={(e) => p.setArriveBy(e.target.value)} />
-          </div>
-          <div className="field">
-            <label>Round trip</label>
-            <div className="toggle-row" style={{ paddingTop: 6 }}>
-              <span
-                role="switch"
-                aria-checked={p.roundTrip}
-                tabIndex={0}
-                className={`toggle ${p.roundTrip ? 'on' : ''}`}
-                onClick={() => p.setRoundTrip(!p.roundTrip)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    p.setRoundTrip(!p.roundTrip)
-                  }
-                }}
-              />
-              <span className="toggle-label" onClick={() => p.setRoundTrip(!p.roundTrip)}>
-                {p.roundTrip ? 'and back again' : 'one way'}
-              </span>
-            </div>
-          </div>
-        </div>
-        <p className={`tz-note ${p.tripTz ? '' : 'warn'}`}>
-          <Icon name={p.tripTz || !p.destination ? 'clock' : 'warn'} size={14} />
-          {p.tripTz ? (
-            <span>
-              times in <b>{p.tripTz.replace('_', ' ')}</b> ({tzAbbrev(p.tripTz, new Date())}) —
-              local time at the destination
-            </span>
-          ) : p.destination ? (
-            <span>
-              times in your device zone (<b>{p.deviceTz.replace('_', ' ')}</b>)
-              {p.provider.id === 'google'
-                ? ' — the destination’s clock couldn’t be looked up'
-                : ' — demo mode can’t look up the destination’s clock'}
-            </span>
-          ) : (
-            <span>pick a destination and times will follow its local clock</span>
-          )}
-        </p>
-        {p.roundTrip && (
-          <div className="grid-3" style={{ marginTop: 16 }}>
-            <div className="field">
-              <label>Return date</label>
-              <input
-                type="date"
-                value={p.returnDate || p.eventDate}
-                min={p.eventDate}
-                onChange={(e) => p.setReturnDate(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>Heading home at</label>
-              <input type="time" value={p.returnAt} onChange={(e) => p.setReturnAt(e.target.value)} />
-            </div>
-          </div>
-        )}
       </section>
 
       <section className="section">

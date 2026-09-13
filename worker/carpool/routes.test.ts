@@ -66,10 +66,14 @@ const card = (name: string) => ({
   seats: 4,
   modes: { transit: true, taxi: true },
 })
+// A month out from whenever the tests run: starting a carpool refuses a trip
+// that's already over, so a fixed date would fail the whole file once it passed.
+const DAY = 24 * 60 * 60 * 1000
+const inDays = (n: number) => new Date(Date.now() + n * DAY).toISOString().slice(0, 10)
 const trip = {
   organizerName: 'Itay',
   destination: { placeId: 'ChIJDaQL2StdkFQRZ5c7p9U5LQ8', ...place(47.74, -121.09) },
-  eventDate: '2026-09-19',
+  eventDate: inDays(30),
   arriveBy: '11:30',
   roundTrip: true,
   returnDate: '',
@@ -160,6 +164,15 @@ describe('carpool routes', () => {
     const res = await change(body.adminToken)
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ version: 2, trip: { arriveBy: '10:00' } })
+  })
+
+  it('refuse to move a trip into the past, where the expiry alarm would delete it', async () => {
+    const { env } = carpoolEnv()
+    const { body } = await start(env)
+    const moved = (eventDate: string) =>
+      handle(req('PUT', `/api/carpools/${body.id}`, { trip: { ...trip, eventDate } }, body.adminToken), env)
+    expect((await moved(inDays(-10))).status).toBe(400)
+    expect((await moved(inDays(45))).status).toBe(200)
   })
 
   it("keep the organizer's plan, and say when a change has overtaken it", async () => {
