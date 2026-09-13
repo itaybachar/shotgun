@@ -26,6 +26,8 @@ import {
   type DriverAnswer,
 } from '../planTrip'
 import { decisionOf, rebuildDirection, type Decision, type Rebuilt } from '../engine/rebuild'
+import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
+import type { DirectionInput } from '../engine/optimizer'
 import { resolveTripTimeZone } from '../engine/timezone'
 import { deviceTimeZone, fmtTime } from '../engine/schedule'
 import { stubFromPlan } from '../engine/shareText'
@@ -48,6 +50,9 @@ interface Props {
 interface Mine {
   out: Rebuilt
   ret?: Rebuilt
+  /** What each direction was rebuilt from — the Maps links are made from these. */
+  outInput: DirectionInput
+  retInput?: DirectionInput
   tz: string | null
   friend?: Friend
   venue: Place
@@ -76,6 +81,16 @@ interface Results {
    * sees that Shotgun picked them, which the page already says.
    */
   answer?: DriverAnswer
+}
+
+/** A Google Maps link, styled like every other share button. Keyless, so it costs nothing. */
+function MapsButton({ href, label }: { href: string; label: string }) {
+  return (
+    <a className="share-btn" href={href} target="_blank" rel="noopener noreferrer">
+      <Icon name="nav" size={15} />
+      {label}
+    </a>
+  )
 }
 
 /** How a rider links up, in a few words, for anyone looking at the plan. */
@@ -213,23 +228,33 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
         ...(driverName ? { driverName } : {}),
       }
       const who = driving ? null : reader
-      const out = await rebuildDirection(
-        provider,
-        { ...common, direction: 'outbound', driverFrom: origin, driverTo: venue, arriveBy: times.arrive },
-        await decisions(plan.out),
-        who,
-      )
-      const ret =
-        plan.ret && times.returnDepart
-          ? await rebuildDirection(
-              provider,
-              { ...common, direction: 'return', driverFrom: venue, driverTo: origin, departAt: times.returnDepart },
-              await decisions(plan.ret),
-              who,
-            )
-          : undefined
+      const outInput: DirectionInput = {
+        ...common,
+        direction: 'outbound',
+        driverFrom: origin,
+        driverTo: venue,
+        arriveBy: times.arrive,
+      }
+      const out = await rebuildDirection(provider, outInput, await decisions(plan.out), who)
+      let ret: Rebuilt | undefined
+      let retInput: DirectionInput | undefined
+      if (plan.ret && times.returnDepart) {
+        retInput = { ...common, direction: 'return', driverFrom: venue, driverTo: origin, departAt: times.returnDepart }
+        ret = await rebuildDirection(provider, retInput, await decisions(plan.ret), who)
+      }
       if (!cancelled) {
-        setMine({ out, ret, tz, friend: riders.find((f) => f.id === reader), venue: dest, origin, riders, driverName })
+        setMine({
+          out,
+          ret,
+          outInput,
+          retInput,
+          tz,
+          friend: riders.find((f) => f.id === reader),
+          venue: dest,
+          origin,
+          riders,
+          driverName,
+        })
       }
     })().catch((e) => {
       if (!cancelled) setError(`Couldn't work out your times: ${(e as Error).message}`)
@@ -458,6 +483,14 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
   }
 
   const iAmDriving = !!plan && keys.me === plan.driverId
+  // A rider's own leg, both ways. Null for a door pickup — there's nowhere to
+  // go but outside — which is also what keeps the button off their screen.
+  const riderOut =
+    mine?.friend && mine.out.own && !iAmDriving ? riderRouteUrl(mine.friend, mine.out.own, mine.outInput) : null
+  const riderRet =
+    mine?.friend && mine.ret?.own && mine.retInput && !iAmDriving
+      ? riderRouteUrl(mine.friend, mine.ret.own, mine.retInput)
+      : null
   const stub =
     mine?.friend && mine.out.own
       ? stubFromPlan({
@@ -467,6 +500,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
           outPlan: mine.out.plan,
           retOption: mine.ret?.own,
           retPlan: mine.ret?.plan,
+          riderUrl: riderOut,
           tz: mine.tz,
           demo: provider.id === 'mock',
           ...(mine.driverName ? { driverName: mine.driverName } : {}),
@@ -521,6 +555,12 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
 
       {mine && iAmDriving && (
         <div className="plan-mine">
+          <div className="share-row">
+            <MapsButton href={driverRouteUrl(mine.outInput, mine.out.plan)} label="my route in Maps" />
+            {mine.ret && mine.retInput && (
+              <MapsButton href={driverRouteUrl(mine.retInput, mine.ret.plan)} label="the way home in Maps" />
+            )}
+          </div>
           <div className="panel-title">Your drive</div>
           {timeline(mine.out.plan, mine.tz)}
           {mine.ret && (
@@ -534,6 +574,12 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
 
       {stub && (
         <div className="plan-mine">
+          {(riderOut || riderRet) && (
+            <div className="share-row">
+              {riderOut && <MapsButton href={riderOut} label="my route in Maps" />}
+              {riderRet && <MapsButton href={riderRet} label="my way home in Maps" />}
+            </div>
+          )}
           <RiderStub data={stub} />
         </div>
       )}
