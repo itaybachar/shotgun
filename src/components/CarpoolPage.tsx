@@ -22,7 +22,6 @@ import {
   savePerson,
   saveTrip,
   tokenFor,
-  tripIds,
   type CarpoolKeys,
   type CarpoolTrip,
   type CarpoolView,
@@ -36,6 +35,7 @@ import { DriverPick, MAX_PEOPLE, cardColor } from './PeopleEditor'
 import ShareButton from './ShareButton'
 import GoogleMapsCredit from './GoogleMapsCredit'
 import SiteFooter from './SiteFooter'
+import TripsButton from './TripsButton'
 import WhereWhen, { useTripTimeZone } from './WhereWhen'
 
 type Load =
@@ -338,14 +338,9 @@ export default function CarpoolPage({ id }: { id: string }) {
             <small>everyone rides smarter</small>
           </h1>
         </a>
-        {/* A visitor who hasn't joined anything yet has no trips to go back to. */}
-        {tripIds().length > 0 && (
-          <div className="masthead-side">
-            <a href="/trips" className="trips-link">
-              your trips
-            </a>
-          </div>
-        )}
+        <div className="masthead-side">
+          <TripsButton />
+        </div>
       </header>
 
       {load.kind === 'loading' && <p className="carpool-wait">Finding the carpool…</p>}

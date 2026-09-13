@@ -167,11 +167,6 @@ input {
   white-space: nowrap;
 }
 
-.provider-chip.live {
-  border-color: var(--guide);
-  color: var(--guide);
-}
-
 /* two-state finish switch, styled as instrumentation not a setting */
 .skin-switch {
   display: inline-flex;
@@ -212,6 +207,34 @@ input {
 .icon-btn:hover {
   color: var(--amber);
   border-color: var(--amber);
+}
+
+/* The way back to Your trips: the gear's button, with a word and a count. */
+.trips-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  /* The gear's height (19px icon, 9px padding, border), whether or not the gear is beside it. */
+  min-height: 39px;
+  padding: 0 9px;
+  color: var(--ink);
+  font-family: var(--f-display);
+  font-weight: 800;
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+}
+
+.trips-btn svg {
+  color: var(--amber);
+}
+
+.trips-count {
+  background: var(--amber);
+  color: var(--ground);
+  font-size: 0.68rem;
+  line-height: 1;
+  padding: 3px 6px;
 }
 
 /* ---------- notices ---------- */
@@ -726,13 +749,6 @@ input[type='range'] {
 }
 
 /* Your trips: each trip a row you tap to open. */
-.trips-link {
-  color: var(--amber);
-  font-weight: 600;
-  font-size: 0.9rem;
-  text-decoration: none;
-  border-bottom: 1px solid currentColor;
-}
 
 .trip-list {
   list-style: none;
@@ -1103,7 +1119,6 @@ input[type='range'] {
   }
 }
 
-:root[data-skin='neon'] .provider-chip.live,
 :root[data-skin='neon'] .b-led {
   box-shadow: var(--led-glow);
 }

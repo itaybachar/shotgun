@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { CombinedPlan, CostSettings, Direction, Place } from './types'
 import { makePerson, peopleFromTrip, planInput, type Person } from './people'
-import { carpoolFromForm, carpoolIdFromPath, createCarpool, markPlanOnArrival, saveKeys, tripIds } from './carpool'
+import { carpoolFromForm, carpoolIdFromPath, createCarpool, markPlanOnArrival, saveKeys } from './carpool'
 import {
   GoogleProvider,
   googleAuthFailed,
@@ -13,6 +13,7 @@ import { claimPlan } from './api'
 import { countingProvider, type CountingProvider } from './providers/counting'
 import { resolveTripTimeZone } from './engine/timezone'
 import ClosedSign from './components/ClosedSign'
+import TripsButton from './components/TripsButton'
 import LoadingOverlay from './components/LoadingOverlay'
 import { MockProvider } from './providers/mock'
 import { deviceTimeZone, todayStr } from './engine/schedule'
@@ -509,11 +510,6 @@ function Planner() {
           <small>everyone rides smarter</small>
         </h1>
         <div className="masthead-side">
-          {CARPOOLS_ON && tripIds().length > 0 && (
-            <a href="/trips" className="trips-link">
-              your trips
-            </a>
-          )}
           {import.meta.env.DEV && dev && (
           <div className="skin-switch" role="group" aria-label="Sign finish">
             <button
@@ -534,9 +530,9 @@ function Planner() {
             </button>
           </div>
           )}
-          <span className={`provider-chip ${provider.id === 'google' ? 'live' : ''}`}>
-            {provider.id === 'google' ? 'LIVE MAPS' : 'DEMO DATA'}
-          </span>
+          {/* Live maps are the normal case now; only demo data needs saying. */}
+          {provider.id !== 'google' && <span className="provider-chip">DEMO DATA</span>}
+          {CARPOOLS_ON && <TripsButton />}
           <button
             type="button"
             className="icon-btn"
