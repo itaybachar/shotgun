@@ -63,6 +63,18 @@ export function deviceTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone
 }
 
+/** A trip's YYYY-MM-DD as people say it: "Sat, Sep 19". */
+export function dayLabel(date: string): string {
+  const [y, m, d] = date.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+}
+
+/** A trip's HH:MM on a twelve-hour clock: "11:30 AM". */
+export function clockLabel(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number)
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+
 export function todayStr(): string {
   const d = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')

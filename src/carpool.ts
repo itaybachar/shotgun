@@ -207,6 +207,23 @@ export function keysFor(id: string, store = local()): CarpoolKeys {
   return readJson<Record<string, CarpoolKeys>>(store, KEYS)?.[id] ?? { tokens: {} }
 }
 
+/** Every trip this device started or joined, by id — what Your trips lists. */
+export function tripIds(store = local()): string[] {
+  return Object.keys(readJson<Record<string, CarpoolKeys>>(store, KEYS) ?? {})
+}
+
+/** A trip that's gone — expired and deleted by the server — is forgotten here too. */
+export function forgetTrip(id: string, store = local()): void {
+  const all = readJson<Record<string, CarpoolKeys>>(store, KEYS)
+  if (!all?.[id]) return
+  const { [id]: _, ...rest } = all
+  try {
+    store?.setItem(KEYS, JSON.stringify(rest))
+  } catch {
+    // storage full or blocked: it just stays listed until it can be removed
+  }
+}
+
 export function saveKeys(id: string, keys: CarpoolKeys, store = local()): void {
   const all = readJson<Record<string, CarpoolKeys>>(store, KEYS) ?? {}
   writeJson(store, KEYS, { ...all, [id]: keys })
@@ -363,4 +380,39 @@ export function takePlanOnArrival(id: string, store = session()): boolean {
     }
   }
   return pending
+}
+
+// ------------------------------------------------------------- Your trips
+
+export interface TripRow {
+  id: string
+  carpool: CarpoolView
+  /** What this device is to the trip: at the wheel, the one who started it, or along for the ride. */
+  role: 'driving' | 'started' | 'riding'
+  /** Its last day is behind us, though the server hasn't deleted it yet. */
+  past: boolean
+}
+
+/**
+ * The device's trips, as Your trips shows them: upcoming soonest first, then
+ * the ones already over, most recent first. A trip the server no longer has
+ * (null) isn't listed. `today` is this device's own date, YYYY-MM-DD.
+ */
+export function tripsFrom(
+  keys: Record<string, CarpoolKeys>,
+  views: Record<string, CarpoolView | null>,
+  today: string,
+): TripRow[] {
+  const rows: TripRow[] = []
+  for (const [id, k] of Object.entries(keys)) {
+    const carpool = views[id]
+    if (!carpool) continue
+    const t = carpool.trip
+    const role = k.me && k.me === carpool.driverId ? 'driving' : k.admin ? 'started' : 'riding'
+    rows.push({ id, carpool, role, past: (t.roundTrip && t.returnDate ? t.returnDate : t.eventDate) < today })
+  }
+  const when = (r: TripRow) => `${r.carpool.trip.eventDate}T${r.carpool.trip.arriveBy}`
+  return rows.sort((a, b) =>
+    a.past !== b.past ? (a.past ? 1 : -1) : a.past ? when(b).localeCompare(when(a)) : when(a).localeCompare(when(b)),
+  )
 }

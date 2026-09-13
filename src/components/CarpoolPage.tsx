@@ -8,7 +8,7 @@ import { loadSkin } from '../skin'
 import type { Place } from '../types'
 import { fromStored, fromStoredPlace, makePerson, toStored, toStoredPlace, type Person, type StoredPerson } from '../people'
 import { tripTimes } from '../planTrip'
-import { deviceTimeZone } from '../engine/schedule'
+import { clockLabel, dayLabel, deviceTimeZone } from '../engine/schedule'
 import {
   carpoolUrl,
   getCarpool,
@@ -22,6 +22,7 @@ import {
   savePerson,
   saveTrip,
   tokenFor,
+  tripIds,
   type CarpoolKeys,
   type CarpoolTrip,
   type CarpoolView,
@@ -54,15 +55,6 @@ interface TripDraft {
   title: string
 }
 
-function dayLabel(date: string): string {
-  const [y, m, d] = date.split('-').map(Number)
-  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
-}
-
-function clock(hhmm: string): string {
-  const [h, m] = hhmm.split(':').map(Number)
-  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
-}
 
 /**
  * A carpool, as anyone holding its link sees it. Opening the link joins
@@ -346,6 +338,14 @@ export default function CarpoolPage({ id }: { id: string }) {
             <small>everyone rides smarter</small>
           </h1>
         </a>
+        {/* A visitor who hasn't joined anything yet has no trips to go back to. */}
+        {tripIds().length > 0 && (
+          <div className="masthead-side">
+            <a href="/trips" className="trips-link">
+              your trips
+            </a>
+          </div>
+        )}
       </header>
 
       {load.kind === 'loading' && <p className="carpool-wait">Finding the carpool…</p>}
@@ -373,9 +373,9 @@ export default function CarpoolPage({ id }: { id: string }) {
               <Icon name="flag" size={15} />
               <span>
                 <b>{destinationName}</b> · {dayLabel(carpool.trip.eventDate)} · arrive by{' '}
-                {clock(carpool.trip.arriveBy)}
+                {clockLabel(carpool.trip.arriveBy)}
                 {carpool.trip.roundTrip
-                  ? ` · home at ${clock(carpool.trip.returnAt)}${
+                  ? ` · home at ${clockLabel(carpool.trip.returnAt)}${
                       carpool.trip.returnDate && carpool.trip.returnDate !== carpool.trip.eventDate
                         ? ` on ${dayLabel(carpool.trip.returnDate)}`
                         : ''

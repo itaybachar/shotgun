@@ -725,6 +725,65 @@ input[type='range'] {
   text-decoration: none;
 }
 
+/* Your trips: each trip a row you tap to open. */
+.trips-link {
+  color: var(--amber);
+  font-weight: 600;
+  font-size: 0.9rem;
+  text-decoration: none;
+  border-bottom: 1px solid currentColor;
+}
+
+.trip-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.trip-row {
+  display: grid;
+  gap: 4px;
+  padding: 13px 16px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.trip-row:hover {
+  border-color: var(--amber);
+}
+
+.trip-row.past {
+  opacity: 0.6;
+}
+
+.trip-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--f-display);
+  font-weight: 800;
+  font-size: 1.05rem;
+}
+
+.trip-name svg {
+  color: var(--amber);
+  flex: none;
+}
+
+.trip-when {
+  color: var(--ink);
+  font-size: 0.92rem;
+}
+
+.trip-meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
 .carpool-wait {
   color: var(--faint);
   padding: 34px 0;

@@ -10,6 +10,10 @@ import {
   saveMe,
   takePlanOnArrival,
   tokenFor,
+  forgetTrip,
+  tripIds,
+  tripsFrom,
+  type CarpoolView,
   type FormTrip,
   type KeyValue,
 } from './carpool'
@@ -172,5 +176,60 @@ describe('planning on arrival', () => {
     expect(planOnArrivalPending('XXXXXXXXXXX', store)).toBe(false)
     expect(takePlanOnArrival('H7rW2P9l4fV', store)).toBe(true)
     expect(takePlanOnArrival('H7rW2P9l4fV', store)).toBe(false)
+  })
+})
+
+describe('your trips', () => {
+  const view = (id: string, eventDate: string, arriveBy: string, driverId?: string): CarpoolView => ({
+    id,
+    version: 1,
+    trip: {
+      organizerName: 'Itay',
+      destination: { lat: 47.74, lng: -121.09, fetchedAt: 0 },
+      eventDate,
+      arriveBy,
+      roundTrip: false,
+      returnDate: '',
+      returnAt: '16:00',
+    },
+    people: [],
+    ...(driverId ? { driverId } : {}),
+  })
+
+  it('come soonest first, then the ones already over, and never a trip the server let go', () => {
+    const keys = {
+      soon: { admin: 'a', me: 'pMe', tokens: {} },
+      later: { me: 'pMe', tokens: { pMe: 't' } },
+      earlierToday: { me: 'pMe', tokens: { pMe: 't' } },
+      over: { admin: 'a', tokens: {} },
+      gone: { admin: 'a', tokens: {} },
+    }
+    const rows = tripsFrom(
+      keys,
+      {
+        soon: view('soon', '2026-09-19', '11:30', 'pMe'),
+        later: view('later', '2026-10-03', '09:00', 'pSomeoneElse'),
+        earlierToday: view('earlierToday', '2026-09-13', '08:00'),
+        over: view('over', '2026-09-01', '18:00'),
+        gone: null,
+      },
+      '2026-09-13',
+    )
+    expect(rows.map((r) => [r.id, r.role, r.past])).toEqual([
+      ['earlierToday', 'riding', false],
+      ['soon', 'driving', false],
+      ['later', 'riding', false],
+      ['over', 'started', true],
+    ])
+  })
+
+  it('are the carpools this device holds keys for, and forget one on request', () => {
+    const store = memory()
+    saveKeys('AAAAAAAAAAA', { admin: 'a', tokens: {} }, store)
+    saveKeys('BBBBBBBBBBB', { me: 'p2', tokens: { p2: 'b' } }, store)
+    expect(tripIds(store).sort()).toEqual(['AAAAAAAAAAA', 'BBBBBBBBBBB'])
+    forgetTrip('AAAAAAAAAAA', store)
+    expect(tripIds(store)).toEqual(['BBBBBBBBBBB'])
+    expect(keysFor('BBBBBBBBBBB', store).me).toBe('p2')
   })
 })

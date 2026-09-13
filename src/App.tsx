@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { CombinedPlan, CostSettings, Direction, Place } from './types'
 import { makePerson, peopleFromTrip, planInput, type Person } from './people'
-import { carpoolFromForm, carpoolIdFromPath, createCarpool, markPlanOnArrival, saveKeys } from './carpool'
+import { carpoolFromForm, carpoolIdFromPath, createCarpool, markPlanOnArrival, saveKeys, tripIds } from './carpool'
 import {
   GoogleProvider,
   googleAuthFailed,
@@ -51,6 +51,8 @@ const SHARED_STUB = readStubHash()
 const CARPOOLS_ON = import.meta.env.DEV || import.meta.env.VITE_CARPOOLS === '1'
 const CarpoolPage = CARPOOLS_ON ? lazy(() => import('./components/CarpoolPage')) : null
 const CARPOOL_ID = CARPOOLS_ON ? carpoolIdFromPath(window.location.pathname) : null
+const TripsPage = CARPOOLS_ON ? lazy(() => import('./components/TripsPage')) : null
+const ON_TRIPS = CARPOOLS_ON && /^\/trips\/?$/.test(window.location.pathname)
 
 export default function App() {
   if (SHARED_STUB.kind !== 'none') {
@@ -60,6 +62,13 @@ export default function App() {
     return (
       <Suspense fallback={null}>
         <CarpoolPage id={CARPOOL_ID} />
+      </Suspense>
+    )
+  }
+  if (TripsPage && ON_TRIPS) {
+    return (
+      <Suspense fallback={null}>
+        <TripsPage />
       </Suspense>
     )
   }
@@ -500,6 +509,11 @@ function Planner() {
           <small>everyone rides smarter</small>
         </h1>
         <div className="masthead-side">
+          {CARPOOLS_ON && tripIds().length > 0 && (
+            <a href="/trips" className="trips-link">
+              your trips
+            </a>
+          )}
           {import.meta.env.DEV && dev && (
           <div className="skin-switch" role="group" aria-label="Sign finish">
             <button
