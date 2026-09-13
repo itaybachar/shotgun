@@ -33,6 +33,26 @@ export function decisionOf(o: TravelOption): Decision {
   return d
 }
 
+/** A rider's vote, both ways — the client's side of a stored vote. */
+export interface VoteChoice {
+  out?: Decision
+  ret?: Decision
+}
+
+/**
+ * Whether an option is the one a decision describes. Same kind, the same way
+ * of getting there, and — where it has one — the same spot, allowing the ~60 m
+ * a geocode wanders. A vote is cast from one computation of the options and
+ * applied to another, so exact ids would never match.
+ */
+export function matchesDecision(o: TravelOption, d: Decision): boolean {
+  if (o.kind !== d.kind) return false
+  if ((o.riderMode ?? null) !== (d.riderMode ?? null)) return false
+  if (!!o.bringsOwnCar !== !!d.bringsOwnCar) return false
+  if (!SPOT_KINDS.includes(d.kind)) return true
+  return !!o.meetingPoint && !!d.spot && haversineKm(o.meetingPoint.location, d.spot.location) < 0.06
+}
+
 /** A rider as the car sees them: where it meets them is exact, their own times aren't known. */
 export function sketchOf(friend: Friend, d: Decision, input: DirectionInput): TravelOption {
   const driverHome = input.direction === 'return' ? input.driverTo : input.driverFrom

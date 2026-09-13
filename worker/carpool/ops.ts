@@ -1,5 +1,6 @@
 import type { StoredPerson } from '../../src/people'
 import {
+  castVote,
   claimUsage,
   join,
   removePerson,
@@ -14,6 +15,7 @@ import {
   type CarpoolView,
   type ClaimKind,
   type Result,
+  type StoredVote,
   type Usage,
 } from './model'
 
@@ -60,6 +62,8 @@ export function carpoolOps(store: StateStore) {
       apply((s) => updateTrip(s, trip, driverId, tokenHash)),
     savePlan: (plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>, tokenHash: string | null) =>
       apply((s) => savePlan(s, plan, tokenHash, Date.now())),
+    vote: (personId: string, vote: Omit<StoredVote, 'at'> | null, tokenHash: string | null) =>
+      apply((s) => castVote(s, personId, vote, tokenHash, Date.now())),
     /**
      * A share of this carpool's day. `riders` comes back with it — what the
      * plan is about to cost the app's shared budget is a fact about the

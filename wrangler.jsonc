@@ -38,8 +38,10 @@
     // links show the planner. Pair it with VITE_CARPOOLS in .env.production.
     "CARPOOLS": "on",
     // Per carpool, per Pacific day: organizer plans (each also claims from the
-    // budget above) and members working out their own times.
+    // budget above), members working out their own times, and members working
+    // out every way they could travel to vote on (also from the budget).
     "CARPOOL_PLANS_DAY": "5",
-    "CARPOOL_REBUILDS_DAY": "40"
+    "CARPOOL_REBUILDS_DAY": "40",
+    "CARPOOL_OPTIONS_DAY": "12"
   }
 }

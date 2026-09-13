@@ -41,6 +41,13 @@ export interface CarpoolPlan {
 
 export type NewPlan = Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>
 
+/** How a rider would rather travel, as decisions — see worker/carpool/model.ts. */
+export interface StoredVote {
+  out: StoredDecision
+  ret?: StoredDecision
+  at: number
+}
+
 export interface CarpoolView {
   id: string
   version: number
@@ -48,6 +55,8 @@ export interface CarpoolView {
   driverId?: string
   people: StoredPerson[]
   plan?: CarpoolPlan
+  /** By person id. Advice to the organizer; never makes the plan stale. */
+  votes?: Record<string, StoredVote>
   /** Something has changed since the plan was made. */
   stale?: boolean
   staleBecause?: string
@@ -105,7 +114,13 @@ export const savePlan = (id: string, plan: NewPlan, token: string) =>
  * carpool's daily caps. A plan also draws on the app's shared budget, which
  * may say it's spent until `resetAt`.
  */
-export const claimCarpool = (id: string, kind: 'plan' | 'rebuild', token: string) =>
+/** A rider's vote for their own way there (and home), or null to take it back. */
+export const castVote = (id: string, personId: string, vote: Omit<StoredVote, 'at'> | null, token: string) =>
+  vote
+    ? call<CarpoolView>('PUT', `/api/carpools/${id}/people/${personId}/vote`, vote, token)
+    : call<CarpoolView>('DELETE', `/api/carpools/${id}/people/${personId}/vote`, undefined, token)
+
+export const claimCarpool = (id: string, kind: 'plan' | 'rebuild' | 'options', token: string) =>
   call<{ ok: boolean; scope?: 'day' | 'month'; resetAt?: string }>('POST', `/api/carpools/${id}/claim`, { kind }, token)
 
 /** One key per stored place, for the labels looked up for it this session. */

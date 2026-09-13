@@ -3,6 +3,7 @@ import type { CombinedPlan, Direction, TravelOption } from '../types'
 import type { DirectionInput, DirectionResult } from '../engine/optimizer'
 import type { PlanBundle, Selections } from '../planBundle'
 import type { DriverAnswer } from '../planTrip'
+import { matchesDecision, type VoteChoice } from '../engine/rebuild'
 import { fmtDayTime, fmtDur, fmtMiles, fmtTime, fmtUSD, tzAbbrev } from '../engine/schedule'
 import { friendShareText, fullPlanText, stubFromPlan } from '../engine/shareText'
 import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
@@ -77,6 +78,8 @@ interface Props {
   tripTz: string | null
   /** Set when Shotgun was asked who should drive — see whoDrives.ts. */
   answer?: DriverAnswer | null
+  /** A carpool's votes, by rider: each one goes to the top of that rider's list, tagged. */
+  votes?: Record<string, VoteChoice>
 }
 
 /**
@@ -134,6 +137,7 @@ export default function ResultsView({
   buildTripLink,
   tripTz,
   answer,
+  votes,
 }: Props) {
   // Keyed by direction and rider: expanding one rider's tail shouldn't expand
   // everyone's, and the outbound and return lists are separate questions.
@@ -373,14 +377,21 @@ export default function ResultsView({
                     const key = `${dir}:${fp.friendId}`
                     const open = !!expanded[key]
                     const recId = recommendedId(fp.options)
-                    // The pick and the recommendation always stay on screen,
-                    // however far down the list they sit — collapsing the tail
-                    // must never hide the option someone actually chose.
-                    const pinned = new Set([selMap[fp.friendId], recId].filter(Boolean))
+                    // A rider's own vote leads their list; everything after it
+                    // keeps the ranking's order, BEST included.
+                    const vote = votes?.[fp.friendId]?.[isReturn ? 'ret' : 'out']
+                    const votedId = vote ? fp.options.find((o) => matchesDecision(o, vote))?.id : undefined
+                    const ordered = votedId
+                      ? [...fp.options.filter((o) => o.id === votedId), ...fp.options.filter((o) => o.id !== votedId)]
+                      : fp.options
+                    // The pick, the recommendation and the vote always stay on
+                    // screen, however far down the list they sit — collapsing the
+                    // tail must never hide the option someone actually chose.
+                    const pinned = new Set([selMap[fp.friendId], recId, votedId].filter(Boolean))
                     const shown = open
-                      ? fp.options
-                      : fp.options.filter((o, i) => i < VISIBLE_OPTIONS || pinned.has(o.id))
-                    const hidden = fp.options.length - shown.length
+                      ? ordered
+                      : ordered.filter((o, i) => i < VISIBLE_OPTIONS || pinned.has(o.id))
+                    const hidden = ordered.length - shown.length
                     return (
                       <>
                         {shown.map((o) => (
@@ -392,6 +403,7 @@ export default function ResultsView({
                             direction={dir}
                             selected={selMap[fp.friendId] === o.id}
                             recommended={o.id === recId}
+                            voted={o.id === votedId}
                             onSelect={() => onSelect(dir, fp.friendId, o.id)}
                           />
                         ))}

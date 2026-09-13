@@ -17,6 +17,7 @@ import {
   readPerson,
   readPlan,
   readTrip,
+  readVote,
   view,
   type Result,
 } from './model'
@@ -30,11 +31,13 @@ const BODY_MAX = 16_384
  *   POST   /api/carpools                     start one → id + admin token
  *   GET    /api/carpools/:id                 read it (anyone with the link)
  *   PUT    /api/carpools/:id                 trip details and driver (admin)
- *   POST   /api/carpools/:id/claim           a plan (admin) or a rebuild (member), within today's caps
+ *   POST   /api/carpools/:id/claim           a plan (admin), or a rebuild or options (member), within today's caps
  *   PUT    /api/carpools/:id/plan            the plan, as decisions (admin)
  *   POST   /api/carpools/:id/people          join → person id + edit token
  *   PUT    /api/carpools/:id/people/:pid     edit a card (its owner, or admin)
  *   DELETE /api/carpools/:id/people/:pid     remove one (its owner, or admin)
+ *   PUT    /api/carpools/:id/people/:pid/vote    how they'd rather travel (its owner, or admin)
+ *   DELETE /api/carpools/:id/people/:pid/vote    take the vote back
  *   GET    /api/carpools/:id/ws              live feed: the carpool, on every change
  */
 export async function carpoolRoute(request: Request, env: Env, pathname: string): Promise<Response> {
@@ -42,11 +45,11 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
   if (env.CARPOOLS !== 'on') return json({ error: 'Not found' }, 404)
   if (crossSite(request)) return json({ error: 'Forbidden' }, 403)
 
-  const [id, sub, pid, ...rest] = pathname.split('/').slice(3).filter(Boolean)
+  const [id, sub, pid, leaf, ...rest] = pathname.split('/').slice(3).filter(Boolean)
   const method = request.method
   try {
     if (!id) return method === 'POST' ? await create(request, env) : notAllowed()
-    if (!CARPOOL_ID.test(id) || rest.length) return notFound()
+    if (!CARPOOL_ID.test(id) || rest.length || (leaf && (sub !== 'people' || leaf !== 'vote'))) return notFound()
     const carpool = env.CARPOOL.get(env.CARPOOL.idFromName(id)) as unknown as CarpoolOps
 
     if (!sub) {
@@ -62,13 +65,20 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
       if (method !== 'POST') return notAllowed()
       const b = (await body(request)) as Record<string, unknown> | undefined
       const kind = b?.kind
-      if (kind !== 'plan' && kind !== 'rebuild') return badRequest()
-      const caps = { plans: limit(env.CARPOOL_PLANS_DAY, 5), rebuilds: limit(env.CARPOOL_REBUILDS_DAY, 40) }
+      if (kind !== 'plan' && kind !== 'rebuild' && kind !== 'options') return badRequest()
+      const caps = {
+        plans: limit(env.CARPOOL_PLANS_DAY, 5),
+        rebuilds: limit(env.CARPOOL_REBUILDS_DAY, 40),
+        options: limit(env.CARPOOL_OPTIONS_DAY, 12),
+      }
       const r = await carpool.claim(kind, await bearer(request), pacificKeys(new Date()).day, caps)
       if (!r.ok) return reply(r)
       // A carpool's plan is a plan: it draws on the app's shared budget too, and
-      // a carload draws more of it than a pair do.
-      return kind === 'plan' ? json(await claimFromBudget(env, r.value.riders)) : json({ ok: true })
+      // a carload draws more of it than a pair do. One rider's options are one
+      // rider's worth of planning.
+      if (kind === 'plan') return json(await claimFromBudget(env, r.value.riders))
+      if (kind === 'options') return json(await claimFromBudget(env, 1))
+      return json({ ok: true })
     }
     if (sub === 'plan') {
       if (pid) return notFound()
@@ -88,6 +98,12 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
     if (sub !== 'people') return notFound()
     if (!pid) return method === 'POST' ? await joinCarpool(request, carpool) : notAllowed()
     if (!PERSON_ID.test(pid)) return notFound()
+    if (leaf === 'vote') {
+      if (method === 'DELETE') return reply(await carpool.vote(pid, null, await bearer(request)))
+      if (method !== 'PUT') return notAllowed()
+      const vote = readVote(await body(request), Date.now())
+      return vote ? reply(await carpool.vote(pid, vote, await bearer(request))) : badRequest()
+    }
     if (method === 'PUT') {
       const person = readPerson(await body(request), pid, Date.now())
       return person ? reply(await carpool.updatePerson(person, await bearer(request))) : badRequest()

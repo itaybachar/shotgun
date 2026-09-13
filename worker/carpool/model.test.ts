@@ -11,6 +11,8 @@ import {
   readPlace,
   readPlan,
   readTrip,
+  readVote,
+  castVote,
   removePerson,
   savePlan,
   updatePerson,
@@ -210,6 +212,55 @@ describe('changes', () => {
       expect(readPlan({ ...plan, out: { pPriya000: { kind: 'teleport' } } }, NOW)).toBeNull()
       // As a request body parses it: a real "__proto__" key, not a prototype.
       expect(readPlan({ ...plan, out: JSON.parse('{"__proto__":{"kind":"direct"}}') }, NOW)).toBeNull()
+    })
+  })
+
+  describe('votes', () => {
+    const planned = () => {
+      const withRiders = ok(join(ok(join(fresh(), person('pPriya000', 'Priya'), 'priya')), person('pNoam0000', 'Noam'), 'noam'))
+      return ok(
+        savePlan(
+          withRiders,
+          { driverId: 'pItay0000', venue: place, out: { pPriya000: { kind: 'direct' }, pNoam0000: { kind: 'direct' } } },
+          'admin',
+          NOW,
+        ),
+      )
+    }
+    const bus = { out: { kind: 'meet-transit' as const, spot: place, riderMode: 'transit' as const } }
+
+    it('are kept as decisions, and never tell the organizer to plan again', () => {
+      const s = planned()
+      const voted = ok(castVote(s, 'pPriya000', bus, 'priya', NOW))
+      expect(view(voted).votes).toEqual({ pPriya000: { ...bus, at: NOW } })
+      expect(voted.version).toBe(s.version)
+      expect(view(voted)).not.toHaveProperty('stale')
+    })
+
+    it('arrive in the storage-safe shape: a spot carrying a name is refused at the door', () => {
+      expect(readVote(bus, NOW)).toEqual(bus)
+      expect(readVote({ out: { kind: 'meet-transit', spot: { ...place, name: 'Northgate Station' } } }, NOW)).toBeNull()
+      expect(readVote({ out: { kind: 'direct' }, how: 'long it takes' }, NOW)).toBeNull()
+    })
+
+    it("are each person's own to cast or take back — and the driver has none", () => {
+      const s = planned()
+      expect(castVote(s, 'pPriya000', bus, 'noam', NOW)).toMatchObject({ ok: false, status: 403 })
+      expect(castVote(s, 'pItay0000', bus, 'admin', NOW)).toMatchObject({ ok: false, status: 400 })
+      const voted = ok(castVote(s, 'pPriya000', bus, 'admin', NOW))
+      expect(ok(castVote(voted, 'pPriya000', null, 'priya', NOW))).not.toHaveProperty('votes')
+    })
+
+    it('go with the driver they were cast around, and with the person who cast them', () => {
+      const voted = ok(castVote(ok(castVote(planned(), 'pPriya000', bus, 'priya', NOW)), 'pNoam0000', bus, 'noam', NOW))
+      // Same driver: the trip changed, the votes still mean something.
+      expect(ok(updateTrip(voted, { ...voted.trip, arriveBy: '10:00' }, 'pItay0000', 'admin')).votes).toBeDefined()
+      expect(ok(updateTrip(voted, voted.trip, 'pPriya000', 'admin'))).not.toHaveProperty('votes')
+      expect(ok(removePerson(voted, 'pNoam0000', 'noam')).votes).toEqual({ pPriya000: { ...bus, at: NOW } })
+      const replanned = ok(
+        savePlan(voted, { driverId: 'pNoam0000', venue: place, out: { pPriya000: { kind: 'direct' } } }, 'admin', NOW),
+      )
+      expect(replanned).not.toHaveProperty('votes')
     })
   })
 

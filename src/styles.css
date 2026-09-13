@@ -1322,6 +1322,17 @@ input[type='range'] {
   padding: 3px 7px;
 }
 
+/* A rider's own choice: solid like PICKED so it reads as a decision, in its own colour. */
+.vote-tag {
+  background: var(--sky);
+  color: var(--ground);
+  font-family: var(--f-display);
+  font-weight: 800;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  padding: 3px 7px;
+}
+
 .best-tag {
   border: 1px solid var(--amber);
   color: var(--amber);

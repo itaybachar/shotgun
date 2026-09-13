@@ -45,6 +45,8 @@ interface Props {
   direction: Direction
   selected: boolean
   recommended: boolean
+  /** The rider voted for this one — shown alongside BEST, never instead of it. */
+  voted?: boolean
   onSelect: () => void
 }
 
@@ -56,6 +58,7 @@ export default function OptionCard({
   direction,
   selected,
   recommended,
+  voted,
   onSelect,
 }: Props) {
   const parking = parkingLabels(o.meetingPoint?.parking)
@@ -76,6 +79,7 @@ export default function OptionCard({
         <Icon name={KIND_ICON[o.kind]} size={19} />
         {o.title}
         {selected && <span className="pick-tag">PICKED</span>}
+        {voted && <span className="vote-tag">VOTED</span>}
         {recommended && !selected && !off && <span className="best-tag">BEST</span>}
       </span>
 

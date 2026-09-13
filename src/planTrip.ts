@@ -5,6 +5,7 @@ import type { RoutingProvider } from './providers/RoutingProvider'
 import { buildCombined, planDirection, type DirectionInput, type DirectionResult } from './engine/optimizer'
 import { reconcileReturn } from './engine/returnLeg'
 import { fitSeats, type SeatFit } from './engine/seats'
+import { matchesDecision, type VoteChoice } from './engine/rebuild'
 import { screenDrivers, worthPlanning, type Screened } from './engine/whoDrives'
 import { addMinutes, minutesBetween, zonedDateTime } from './engine/schedule'
 
@@ -40,6 +41,12 @@ export interface PlanArgs {
   driverName?: string
   /** Passenger seats in the driver's car; absent means unlimited. */
   seats?: number
+  /**
+   * Riders' votes, by id: each one that can happen becomes that rider's pick
+   * instead of the engine's. Only meaningful for the driver they were cast
+   * around — the carpool clears them when the driver changes.
+   */
+  votes?: Record<string, VoteChoice>
 }
 
 export interface PlannedTrip {
@@ -55,6 +62,26 @@ export interface PlannedTrip {
   /** Who the car couldn't take, per direction — see engine/seats.ts. */
   fitOut: SeatFit
   fitRet?: SeatFit
+}
+
+/**
+ * A rider's vote becomes their pick when the option exists and can happen. A
+ * ride home the way out rules out stays ruled out; a full car is left to
+ * fitSeats, which runs after this and weighs everyone the same way it always
+ * does — the organizer still has the last word.
+ */
+function chooseVoted(
+  dir: DirectionResult,
+  sel: Record<string, string>,
+  votes: Record<string, VoteChoice> | undefined,
+  leg: 'out' | 'ret',
+): void {
+  if (!votes) return
+  for (const fp of dir.friendPlans) {
+    const d = votes[fp.friendId]?.[leg]
+    const o = d && fp.options.find((x) => !x.blockedReason && matchesDecision(x, d))
+    if (o) sel[fp.friendId] = o.id
+  }
 }
 
 function chosen(dirRes: DirectionResult, picks: Record<string, string>): TravelOption[] {
@@ -122,8 +149,9 @@ export async function runPlan(
   out.friendPlans.forEach((fp) => {
     if (fp.options[0]) selOut[fp.friendId] = fp.options[0].id
   })
-  // The ranking recommends each rider's best way in without knowing who else
-  // wants a seat; the car decides that.
+  // The riders' own votes come first; then the car decides who fits, since
+  // the ranking recommended each way in without knowing who else wants a seat.
+  chooseVoted(out, selOut, a.votes, 'out')
   const fitOut = fitSeats(out.friendPlans, selOut, outInput.seats, a.driverName)
 
   const selRet: Record<string, string> = {}
@@ -133,6 +161,7 @@ export async function runPlan(
   let fitRet: SeatFit | undefined
   if (ret && retInput) {
     reconcileReturn(out, ret, selOut, selRet, outInput)
+    chooseVoted(ret, selRet, a.votes, 'ret')
     fitRet = fitSeats(ret.friendPlans, selRet, retInput.seats, a.driverName)
   }
 
@@ -229,6 +258,9 @@ export interface BestDriverArgs {
   settings: CostSettings
   /** Whose browser this is: the plan says "you" only when they end up driving. */
   meId?: string
+  /** Riders' votes, and the driver they were cast around; applied only to that driver's plan. */
+  votes?: Record<string, VoteChoice>
+  votesDriverId?: string
 }
 
 export interface DriverAnswer {
@@ -282,6 +314,7 @@ export async function planBestDriver(
         settings: a.settings,
         seats,
         ...(driverName ? { driverName } : {}),
+        ...(a.votes && id === a.votesDriverId ? { votes: a.votes } : {}),
       },
       onProgress,
     )

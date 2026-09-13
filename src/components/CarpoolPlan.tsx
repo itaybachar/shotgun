@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { RoutingProvider } from '../providers/RoutingProvider'
 import type { CombinedPlan, Direction, Friend, Place, TravelOption } from '../types'
 import type { PlanBundle, Selections } from '../planBundle'
+import type { StoredVote } from '../carpool'
 import { fromStored, fromStoredPlace, planInput, toStoredPlace, type Person } from '../people'
 import {
   carpoolUrl,
@@ -25,7 +26,7 @@ import {
   tripTimes,
   type DriverAnswer,
 } from '../planTrip'
-import { decisionOf, rebuildDirection, type Decision, type Rebuilt } from '../engine/rebuild'
+import { decisionOf, rebuildDirection, type Decision, type Rebuilt, type VoteChoice } from '../engine/rebuild'
 import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
 import type { DirectionInput } from '../engine/optimizer'
 import { resolveTripTimeZone } from '../engine/timezone'
@@ -84,6 +85,23 @@ interface Results {
   answer?: DriverAnswer
 }
 
+/** A stored decision as the engine takes it. Matching needs where, not what it's called. */
+function choiceOf(d: StoredDecision): Decision {
+  const decision: Decision = { kind: d.kind }
+  if (d.spot) decision.spot = fromStoredPlace(d.spot, 'the meeting spot')
+  if (d.riderMode) decision.riderMode = d.riderMode
+  if (d.bringsOwnCar) decision.bringsOwnCar = true
+  return decision
+}
+
+/** Everyone's votes, by person, in the engine's terms. */
+function choicesOf(votes: Record<string, StoredVote> | undefined): Record<string, VoteChoice> | undefined {
+  if (!votes) return undefined
+  return Object.fromEntries(
+    Object.entries(votes).map(([pid, v]) => [pid, v.ret ? { out: choiceOf(v.out), ret: choiceOf(v.ret) } : { out: choiceOf(v.out) }]),
+  )
+}
+
 /** A Google Maps link, styled like every other share button. Keyless, so it costs nothing. */
 function MapsButton({ href, label }: { href: string; label: string }) {
   return (
@@ -136,6 +154,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
     if (carpool.stale) setResults(null)
   }, [carpool.stale])
   const peopleById = new Map(carpool.people.map((p) => [p.id, p]))
+  const votes = choicesOf(carpool.votes)
   const destinationName = names[placeKey(carpool.trip.destination)] ?? 'the destination'
 
   // Meeting spots are kept as coordinates, and named again here.
@@ -396,6 +415,9 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
               returnDepart: times.returnDepart,
               settings,
               ...(keys.me ? { meId: keys.me } : {}),
+              // Votes were cast around the current driver, so they count only
+              // if Shotgun lands on the same one.
+              ...(votes && carpool.driverId ? { votes, votesDriverId: carpool.driverId } : {}),
             },
             setBusy,
             async () => !(await takeAPlan()),
@@ -414,6 +436,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
             settings,
             seats,
             ...(driverName ? { driverName } : {}),
+            ...(votes ? { votes } : {}),
           },
           setBusy,
         ))
@@ -611,6 +634,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
             tripTz={results.tz}
             computedAt={results.computedAt}
             answer={results.answer}
+            votes={votes}
           />
         </div>
       )}

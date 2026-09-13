@@ -215,6 +215,42 @@ describe('carpool routes', () => {
     expect(budgetCounts).toEqual([2])
   })
 
+  it("let a member vote for how they'd rather travel, and take it back", async () => {
+    const { env } = carpoolEnv()
+    const { body } = await start(env)
+    const priya = (await (await handle(req('POST', `/api/carpools/${body.id}/people`, card('Priya')), env)).json()) as {
+      personId: string
+      editToken: string
+    }
+    const url = `/api/carpools/${body.id}/people/${priya.personId}/vote`
+    const bus = { out: { kind: 'meet-transit', spot: place(47.7, -122.3), riderMode: 'transit' } }
+
+    expect((await handle(req('PUT', url, bus), env)).status).toBe(403)
+    const voted = await handle(req('PUT', url, bus, priya.editToken), env)
+    expect(voted.status).toBe(200)
+    expect(((await voted.json()) as { votes: Record<string, unknown> }).votes).toHaveProperty(priya.personId)
+    expect((await handle(req('PUT', url, { out: { kind: 'teleport' } }, priya.editToken), env)).status).toBe(400)
+    expect((await handle(req('POST', url, bus, priya.editToken), env)).status).toBe(405)
+    const taken = await handle(req('DELETE', url, undefined, priya.editToken), env)
+    expect(await taken.json()).not.toHaveProperty('votes')
+    // Only people have votes.
+    expect((await handle(req('PUT', `/api/carpools/${body.id}/plan/vote`, bus, body.adminToken), env)).status).toBe(404)
+  })
+
+  it("let any member work out their options within the day's cap, as one rider's worth of the budget", async () => {
+    const { env, budgetCounts } = carpoolEnv('on', { CARPOOL_OPTIONS_DAY: '1' })
+    const { body } = await start(env)
+    const priya = (await (await handle(req('POST', `/api/carpools/${body.id}/people`, card('Priya')), env)).json()) as {
+      editToken: string
+    }
+    const claim = (token?: string) =>
+      handle(req('POST', `/api/carpools/${body.id}/claim`, { kind: 'options' }, token), env)
+    expect((await claim()).status).toBe(403)
+    expect((await claim(priya.editToken)).status).toBe(200)
+    expect((await claim(priya.editToken)).status).toBe(429)
+    expect(budgetCounts).toEqual([1])
+  })
+
   it('open a live feed only as a WebSocket, and only for our own pages', async () => {
     const { env } = carpoolEnv()
     const { body } = await start(env)

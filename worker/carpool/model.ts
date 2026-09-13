@@ -77,6 +77,17 @@ export interface CarpoolPlan {
   ret?: Record<string, StoredDecision>
 }
 
+/**
+ * A rider's own say in how they travel, in the same storage-safe shape a plan
+ * keeps: how they link up and where, never how long it takes. It's advice to
+ * the organizer, who still decides.
+ */
+export interface StoredVote {
+  out: StoredDecision
+  ret?: StoredDecision
+  at: number
+}
+
 export interface CarpoolState {
   id: string
   createdAt: number
@@ -89,6 +100,12 @@ export interface CarpoolState {
   plan?: CarpoolPlan
   /** What changed since the plan was made, in words, for the "plan again" note. */
   staleBecause?: string
+  /**
+   * Votes by person id. Never part of `version`: a vote doesn't change the trip,
+   * so it mustn't tell the organizer to plan again. Cleared with the driver —
+   * every option was measured against that driver's route.
+   */
+  votes?: Record<string, StoredVote>
 }
 
 /** What anyone holding the link may read: everything but the token hashes. */
@@ -98,6 +115,7 @@ export interface CarpoolView {
   trip: CarpoolTrip
   driverId?: string
   people: StoredPerson[]
+  votes?: Record<string, StoredVote>
   plan?: CarpoolPlan
   /** True once anything has changed since the plan was made. */
   stale?: boolean
@@ -111,6 +129,7 @@ const fail = (status: number, error: string): Result<never> => ({ ok: false, sta
 export function view(s: CarpoolState): CarpoolView {
   const v: CarpoolView = { id: s.id, version: s.version, trip: s.trip, people: s.members.map((m) => m.person) }
   if (s.driverId) v.driverId = s.driverId
+  if (s.votes && Object.keys(s.votes).length) v.votes = s.votes
   if (s.plan) {
     v.plan = s.plan
     if (s.plan.basedOn < s.version) {
@@ -254,6 +273,20 @@ function readDecisions(x: unknown, now: number): Record<string, StoredDecision> 
   return out
 }
 
+/** A vote as a rider's browser sends it. The time is the server's, not theirs. */
+export function readVote(x: unknown, now: number): Omit<StoredVote, 'at'> | null {
+  if (!isObj(x) || !onlyKeys(x, ['out', 'ret'])) return null
+  const out = readDecision(x.out, now)
+  if (!out) return null
+  const vote: Omit<StoredVote, 'at'> = { out }
+  if (x.ret !== undefined) {
+    const ret = readDecision(x.ret, now)
+    if (!ret) return null
+    vote.ret = ret
+  }
+  return vote
+}
+
 /** A plan as the organizer's browser sends it: decisions only, in the storage-safe shape. */
 export function readPlan(x: unknown, now: number): Omit<CarpoolPlan, 'basedOn' | 'plannedAt'> | null {
   if (!isObj(x) || !onlyKeys(x, ['driverId', 'venue', 'out', 'ret'])) return null
@@ -277,14 +310,21 @@ export interface Usage {
   day: string
   plans: number
   rebuilds: number
+  /** Added with votes; a day counted before then reads as none. */
+  options?: number
 }
 
 export interface Caps {
   plans: number
   rebuilds: number
+  options: number
 }
 
-export type ClaimKind = 'plan' | 'rebuild'
+/**
+ * `options` is a rider working out every way they could travel, to vote on —
+ * only when the organizer isn't online to hand them over for nothing.
+ */
+export type ClaimKind = 'plan' | 'rebuild' | 'options'
 
 /**
  * One plan or one rebuild of this carpool's times, if today's cap allows. A
@@ -305,17 +345,20 @@ export function claimUsage(
   if (kind === 'plan' ? !admin : !member) {
     return fail(403, kind === 'plan' ? 'Only whoever started the carpool can plan it.' : 'Join the carpool to see your own times.')
   }
-  const today = usage?.day === day ? usage : { day, plans: 0, rebuilds: 0 }
-  const field = kind === 'plan' ? 'plans' : 'rebuilds'
-  if (today[field] >= caps[field]) {
+  const today: Usage = usage?.day === day ? { options: 0, ...usage } : { day, plans: 0, rebuilds: 0, options: 0 }
+  const field = kind === 'plan' ? 'plans' : kind === 'rebuild' ? 'rebuilds' : 'options'
+  const used = today[field] ?? 0
+  if (used >= caps[field]) {
     return fail(
       429,
       kind === 'plan'
         ? `This carpool has been planned ${caps.plans} times today — that's the most it can be. Try again tomorrow.`
-        : "This carpool's times have been worked out a lot today. Try again tomorrow.",
+        : kind === 'rebuild'
+          ? "This carpool's times have been worked out a lot today. Try again tomorrow."
+          : "Everyone's options have been worked out a lot today. Try again tomorrow — or vote when the organizer has it open.",
     )
   }
-  return { ok: true, value: { ...today, [field]: today[field] + 1 } }
+  return { ok: true, value: { ...today, [field]: used + 1 } }
 }
 
 // ---------------------------------------------------------- ids and tokens
@@ -396,7 +439,13 @@ export function removePerson(s: CarpoolState, personId: string, tokenHash: strin
     { members: s.members.filter((m) => m.person.id !== personId) },
     `${leaving.person.name} left`,
   )
-  if (next.driverId === personId) delete next.driverId
+  if (next.driverId === personId) {
+    delete next.driverId
+    delete next.votes
+  } else if (next.votes?.[personId]) {
+    const { [personId]: _, ...rest } = next.votes
+    next.votes = rest
+  }
   return { ok: true, value: next }
 }
 
@@ -413,6 +462,8 @@ export function updateTrip(
   const next = bumped(s, { trip }, driverId === s.driverId ? 'The trip changed' : 'The driver changed')
   if (driverId === undefined) delete next.driverId
   else next.driverId = driverId
+  // Every vote was for a way of meeting that driver's car.
+  if (driverId !== s.driverId) delete next.votes
   return { ok: true, value: next }
 }
 
@@ -436,6 +487,31 @@ export function savePlan(
   const version = s.version + 1
   const next: CarpoolState = { ...s, version, driverId: plan.driverId, plan: { ...plan, basedOn: version, plannedAt: now } }
   delete next.staleBecause
+  // Shotgun can pick a different driver than the one people voted around.
+  if (plan.driverId !== s.driverId) delete next.votes
+  return { ok: true, value: next }
+}
+
+/**
+ * A rider's vote, or `null` to take it back. A person votes for themselves
+ * (the admin may act for anyone, as with cards). Doesn't bump the version: the
+ * trip hasn't changed, only someone's preference within it.
+ */
+export function castVote(
+  s: CarpoolState,
+  personId: string,
+  vote: Omit<StoredVote, 'at'> | null,
+  tokenHash: string | null,
+  now: number,
+): Result<CarpoolState> {
+  if (!s.members.some((m) => m.person.id === personId)) return fail(404, 'No such person in this carpool.')
+  if (!mayEdit(s, tokenHash, personId)) return fail(403, "That vote isn't yours to cast.")
+  if (personId === s.driverId) return fail(400, 'Whoever drives has no way in to vote on.')
+  const votes = { ...s.votes }
+  if (vote) votes[personId] = { ...vote, at: now }
+  else delete votes[personId]
+  const next: CarpoolState = { ...s, votes }
+  if (!Object.keys(votes).length) delete next.votes
   return { ok: true, value: next }
 }
 

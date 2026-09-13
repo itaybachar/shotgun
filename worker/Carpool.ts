@@ -10,6 +10,7 @@ import {
   type CarpoolView,
   type ClaimKind,
   type Result,
+  type StoredVote,
   type Usage,
 } from './carpool/model'
 import { applyRefresh, dueForRefresh, expiresAt, nextAlarmOf } from './carpool/expiry'
@@ -150,6 +151,11 @@ export class Carpool extends DurableObject<Env> {
 
   async savePlan(plan: Omit<CarpoolPlan, 'basedOn' | 'plannedAt'>, tokenHash: string | null) {
     return this.changed(await this.ops.savePlan(plan, tokenHash))
+  }
+
+  /** Broadcast like any change — the organizer watches votes arrive — though it bumps nothing. */
+  async vote(personId: string, vote: Omit<StoredVote, 'at'> | null, tokenHash: string | null) {
+    return this.changed(await this.ops.vote(personId, vote, tokenHash))
   }
 
   claim(kind: ClaimKind, tokenHash: string | null, day: string, caps: Caps) {
