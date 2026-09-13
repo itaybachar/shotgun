@@ -36,6 +36,7 @@ import ResultsView from './ResultsView'
 import MapView from './MapView'
 import SchematicView from './SchematicView'
 import Icon from './Icons'
+import LoadingOverlay from './LoadingOverlay'
 
 interface Props {
   id: string
@@ -176,6 +177,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
     if (!plan || carpool.stale || !keys.me || showingResults) return
     const reader = keys.me
     let cancelled = false
+    setBusy('Working out your times…')
     ;(async () => {
       // Working out your times spends the deployment's Google budget, so it
       // takes a share of the carpool's daily cap first.
@@ -256,11 +258,17 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
           driverName,
         })
       }
-    })().catch((e) => {
-      if (!cancelled) setError(`Couldn't work out your times: ${(e as Error).message}`)
-    })
+    })()
+      .catch((e) => {
+        if (!cancelled) setError(`Couldn't work out your times: ${(e as Error).message}`)
+      })
+      .finally(() => {
+        // A run that was overtaken leaves the overlay to the one that replaced it.
+        if (!cancelled) setBusy(null)
+      })
     return () => {
       cancelled = true
+      setBusy(null)
     }
     // The plan's version stands in for the plan; names only relabel it.
   }, [basedOn, carpool.stale, keys.me, provider, showingResults])
@@ -509,6 +517,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, onCarp
 
   return (
     <section className="section">
+      <LoadingOverlay message={busy} />
       <div className="section-head">
         <h2>The plan</h2>
         {plan && !carpool.stale && <span className="hint">made for {destinationName}</span>}

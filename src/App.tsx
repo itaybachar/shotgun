@@ -13,6 +13,7 @@ import { claimPlan } from './api'
 import { countingProvider, type CountingProvider } from './providers/counting'
 import { resolveTripTimeZone } from './engine/timezone'
 import ClosedSign from './components/ClosedSign'
+import LoadingOverlay from './components/LoadingOverlay'
 import { MockProvider } from './providers/mock'
 import { deviceTimeZone, todayStr } from './engine/schedule'
 import { combinedFor, nextSelections, planBestDriver, runPlan, tripTimes, type DriverAnswer } from './planTrip'
@@ -652,12 +653,7 @@ function Planner() {
 
       <SiteFooter />
 
-      {busy && (
-        <div className="loading-overlay">
-          <div className="loading-road" />
-          <div className="loading-msg">{busy.toUpperCase()}</div>
-        </div>
-      )}
+      <LoadingOverlay message={busy} />
 
       <SettingsDialog
         open={settingsOpen}
