@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { carpoolIdFromPath, keysFor, loadMe, saveKeys, saveMe, tokenFor, type KeyValue } from './carpool'
+import {
+  carpoolFromForm,
+  carpoolIdFromPath,
+  keysFor,
+  loadMe,
+  markPlanOnArrival,
+  planOnArrivalPending,
+  saveKeys,
+  saveMe,
+  takePlanOnArrival,
+  tokenFor,
+  type FormTrip,
+  type KeyValue,
+} from './carpool'
+import { makePerson } from './people'
 
 function memory(): KeyValue & { data: Map<string, string> } {
   const data = new Map<string, string>()
@@ -81,5 +95,82 @@ describe('remember me', () => {
     saveMe(me, store)
     saveMe(null, store)
     expect(loadMe(Date.now(), store)).toBeNull()
+  })
+})
+
+describe('a trip from the form', () => {
+  const NOW = Date.UTC(2026, 8, 13, 12)
+  const at = (lat: number, lng: number, name = 'somewhere') => ({ name, location: { lat, lng } })
+  const form = (patch: Partial<FormTrip> = {}): FormTrip => {
+    const me = makePerson('Itay', { start: at(47.65, -122.4) })
+    return {
+      people: [me, makePerson('Priya', { start: at(47.27, -122.49), canDrive: false, seats: 0 }), makePerson('')],
+      driverId: me.id,
+      autoDriver: false,
+      destination: at(47.74, -121.09, 'Stevens Pass'),
+      eventDate: '2026-09-19',
+      arriveBy: '11:30',
+      roundTrip: true,
+      returnDate: '',
+      returnAt: '16:00',
+      title: '  Ski day ',
+      ...patch,
+    }
+  }
+  const ok = (r: ReturnType<typeof carpoolFromForm>) => {
+    if (!r.ok) throw new Error(r.error)
+    return r
+  }
+
+  it('saves everyone who is coming, and drops the blank card the form offered', () => {
+    const r = ok(carpoolFromForm(form(), NOW))
+    expect(r.people.map((p) => p.name)).toEqual(['Itay', 'Priya'])
+    expect(r.driver).toBe(0)
+    expect(r.plannable).toBe(true)
+    expect(r.trip).toMatchObject({ organizerName: 'Itay', title: 'Ski day' })
+  })
+
+  it("keeps names out of the stored places, the way every carpool does", () => {
+    const r = ok(carpoolFromForm(form(), NOW))
+    expect(JSON.stringify(r.trip.destination)).not.toContain('Stevens Pass')
+    expect(JSON.stringify(r.people)).not.toContain('somewhere')
+  })
+
+  it("refuses a start with nobody's name on it, and a trip with no organizer name", () => {
+    const f = form()
+    expect(carpoolFromForm({ ...f, people: [f.people[0], makePerson('', { start: at(47.6, -122.3) })] }, NOW)).toMatchObject({
+      ok: false,
+    })
+    expect(carpoolFromForm({ ...f, people: [makePerson(''), ...f.people.slice(1)] }, NOW)).toMatchObject({ ok: false })
+  })
+
+  it('saves just you as a link to share, with nothing to plan yet', () => {
+    const f = form()
+    const r = ok(carpoolFromForm({ ...f, people: [f.people[0]] }, NOW))
+    expect(r.plannable).toBe(false)
+    expect(r.people).toHaveLength(1)
+  })
+
+  it('leaves the driver to Shotgun only when more than one person could drive', () => {
+    const f = form()
+    const tyler = makePerson('Tyler', { start: at(47.67, -122.39) })
+    const auto = ok(carpoolFromForm({ ...f, people: [...f.people, tyler], autoDriver: true }, NOW))
+    expect(auto.driver).toBeUndefined()
+    expect(auto.trip.autoDriver).toBe(true)
+    // Priya can't drive, so "figure it out" has only one answer: Itay, named.
+    const one = ok(carpoolFromForm({ ...f, autoDriver: true }, NOW))
+    expect(one.driver).toBe(0)
+    expect(one.trip).not.toHaveProperty('autoDriver')
+  })
+})
+
+describe('planning on arrival', () => {
+  it('is asked for once, and a reload does not ask again', () => {
+    const store = memory()
+    markPlanOnArrival('H7rW2P9l4fV', store)
+    expect(planOnArrivalPending('H7rW2P9l4fV', store)).toBe(true)
+    expect(planOnArrivalPending('XXXXXXXXXXX', store)).toBe(false)
+    expect(takePlanOnArrival('H7rW2P9l4fV', store)).toBe(true)
+    expect(takePlanOnArrival('H7rW2P9l4fV', store)).toBe(false)
   })
 })

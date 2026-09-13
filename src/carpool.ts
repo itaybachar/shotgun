@@ -1,5 +1,5 @@
-import type { PersonModes, StoredPerson, StoredPlace } from './people'
-import type { OptionKind, TravelOption } from './types'
+import { toStored, toStoredPlace, type Person, type PersonModes, type StoredPerson, type StoredPlace } from './people'
+import type { OptionKind, Place, TravelOption } from './types'
 
 /**
  * Carpools, from the browser's side: the calls to /api/carpools, the tokens
@@ -253,4 +253,114 @@ export function saveMe(me: RememberedMe | null, store = local()): void {
       // nothing to forget
     }
   }
+}
+
+// ------------------------------------------------------ a trip from the form
+
+export interface FormTrip {
+  people: Person[]
+  driverId: string
+  /** "Figure it out for us": Shotgun names the driver when the plan runs. */
+  autoDriver: boolean
+  destination: Place
+  eventDate: string
+  arriveBy: string
+  roundTrip: boolean
+  returnDate: string
+  returnAt: string
+  title: string
+}
+
+export type ShapedTrip =
+  | {
+      ok: true
+      trip: CarpoolTrip
+      people: StoredPerson[]
+      /** Index into `people`, or undefined when Shotgun picks or nobody can drive yet. */
+      driver: number | undefined
+      /** Two or more people with a start: there's something to plan straight away. */
+      plannable: boolean
+    }
+  | { ok: false; error: string }
+
+/**
+ * The planner's form as a carpool to save. The first card is whoever's filling
+ * it in and always goes, named, as the organizer. Any other card left with no
+ * name and no start is a blank the form offered, and is dropped; one with a
+ * start but no name is refused, because every sentence a plan writes names
+ * who it's about.
+ */
+export function carpoolFromForm(f: FormTrip, now: number): ShapedTrip {
+  const [me, ...rest] = f.people
+  const organizerName = me?.name.trim()
+  if (!me || !organizerName) return { ok: false, error: 'Add your name — the crew should know whose trip it is.' }
+  const kept = [me, ...rest.filter((p) => p.name.trim() || p.start)]
+  if (kept.some((p) => p.start && !p.name.trim())) {
+    return { ok: false, error: "Someone has a starting point but no name — add who they are." }
+  }
+  const people = kept.map((p) => toStored({ ...p, name: p.name.trim() }, now))
+  const going = kept.filter((p) => p.start)
+  const auto = f.autoDriver && going.filter((p) => p.canDrive).length > 1
+  const index = kept.findIndex((p) => p.id === f.driverId && p.canDrive)
+  const trip: CarpoolTrip = {
+    organizerName,
+    destination: toStoredPlace(f.destination, now),
+    eventDate: f.eventDate,
+    arriveBy: f.arriveBy,
+    roundTrip: f.roundTrip,
+    returnDate: f.returnDate,
+    returnAt: f.returnAt,
+    ...(f.title.trim() ? { title: f.title.trim() } : {}),
+    ...(auto ? { autoDriver: true } : {}),
+  }
+  return {
+    ok: true,
+    trip,
+    people,
+    driver: auto || index < 0 ? undefined : index,
+    plannable: going.length >= 2,
+  }
+}
+
+// ------------------------------------------------ planning on arrival
+
+const PLAN_ON_ARRIVAL = 'shotgun.planOnArrival'
+
+function session(): KeyValue | null {
+  try {
+    return window.sessionStorage
+  } catch {
+    return null
+  }
+}
+
+/** The form saved a trip with people in it: its page should plan as soon as it opens. */
+export function markPlanOnArrival(id: string, store = session()): void {
+  try {
+    store?.setItem(PLAN_ON_ARRIVAL, id)
+  } catch {
+    // no session storage: the organizer presses plan themselves
+  }
+}
+
+/** Whether this trip's page was asked to plan on arrival, without using the ask up. */
+export function planOnArrivalPending(id: string, store = session()): boolean {
+  try {
+    return store?.getItem(PLAN_ON_ARRIVAL) === id
+  } catch {
+    return false
+  }
+}
+
+/** Use the ask up, once, so a reload doesn't plan (and spend) all over again. */
+export function takePlanOnArrival(id: string, store = session()): boolean {
+  const pending = planOnArrivalPending(id, store)
+  if (pending) {
+    try {
+      store?.removeItem(PLAN_ON_ARRIVAL)
+    } catch {
+      // nothing to clear
+    }
+  }
+  return pending
 }

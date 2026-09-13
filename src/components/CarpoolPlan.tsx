@@ -8,6 +8,8 @@ import {
   carpoolUrl,
   castVote,
   claimCarpool,
+  planOnArrivalPending,
+  takePlanOnArrival,
   placeKey,
   savePlan,
   tokenFor,
@@ -232,6 +234,26 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
       )
     }
   }, [plan, carpool.votes, provider])
+
+  // A trip just saved from the form arrives here to be planned straight away —
+  // once the page's own place names are in, so the results never read
+  // "Priya's start". Names always arrive (a failed lookup falls back to
+  // coordinates); the timer only covers a lookup that never answers.
+  const arrival = useRef<{ started: boolean; since: number }>({ started: false, since: Date.now() })
+  const [arrivalTick, setArrivalTick] = useState(0)
+  useEffect(() => {
+    if (arrival.current.started || !keys.admin || plan || busy || !planOnArrivalPending(id)) return
+    const wanted = [carpool.trip.destination, ...carpool.people.flatMap((sp) => (sp.start ? [sp.start] : []))]
+    const named = wanted.every((place) => names[placeKey(place)])
+    if (!named && Date.now() - arrival.current.since < 5000) {
+      const t = window.setTimeout(() => setArrivalTick((n) => n + 1), 250)
+      return () => window.clearTimeout(t)
+    }
+    arrival.current.started = true
+    takePlanOnArrival(id)
+    void planIt()
+    // planIt reads the carpool as it stands; these are what decide whether it's time.
+  }, [names, keys.admin, plan, busy, id, arrivalTick])
 
   /** The organizer's page hands every rider their options. Nothing is kept on the way. */
   const sendOptions = (r: Results, basedOn: number) => {
@@ -568,7 +590,11 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
           back ? ` — they're back ${back.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''
         }.`
       }
-      const refused = await takeAPlan()
+      // Results on screen mean nothing has changed since this session planned
+      // (a change clears them): every lookup is still in the provider's cache,
+      // so planning again spends nothing and takes nothing from the day.
+      const cached = !!results
+      const refused = cached ? null : await takeAPlan()
       if (refused) {
         setError(refused)
         return
@@ -593,7 +619,7 @@ export default function CarpoolPlan({ id, carpool, keys, provider, names, relay,
               ...(votes && carpool.driverId ? { votes, votesDriverId: carpool.driverId } : {}),
             },
             setBusy,
-            async () => !(await takeAPlan()),
+            cached ? undefined : async () => !(await takeAPlan()),
           )
         : null
       const planned =

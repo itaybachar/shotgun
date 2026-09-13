@@ -148,14 +148,18 @@ different transit schedule.)
 
 ## Sharing
 
-- **Trip links** (`#trip=`) carry a trip's inputs; whoever opens one plans it again.
+- **A trip's page is its link.** Planning saves the trip as a carpool and takes you to
+  `/carpool/<id>`, so the address bar is always the thing to share — and the trip is still there
+  when anyone comes back. Opening it rebuilds the plan from stored decisions for a handful of calls.
+- **Trip links** (`#trip=`), made before trips were saved, still fill in the form.
 - **Rider tickets** (`#stub=`) carry one rider's finished plan and render straight from the URL,
   with no Google script and no API call, so handing a plan to three people costs nothing.
 
 ## Carpools
 
-"Invite the crew" turns a trip into a carpool at `/carpool/<id>`, where everyone adds their own
-card from the link and the organizer plans once. Each carpool is a Durable Object
+Every planned trip is a carpool at `/carpool/<id>`: the organizer adds whoever they know on the
+form, anyone else adds their own card from the link, and the organizer plans (and re-plans, and
+changes where or when) on the trip's page. Each carpool is a Durable Object
 (`worker/Carpool.ts`, logic in `worker/carpool/`):
 
 - **The link is the key.** 11 base62 characters. The organizer holds an admin token and each person
@@ -167,10 +171,12 @@ card from the link and the organizer plans once. Each carpool is a Durable Objec
 - **Live.** Every change is broadcast over the Durable Object's hibernating WebSockets.
 - **Previews.** The Worker writes a carpool's own words (organizer, title, date) into the page's
   Open Graph tags, since group chats don't run the app.
-- **Limits.** Starting one takes a Cloudflare Turnstile check (`TURNSTILE_SECRET`, fails closed);
-  each carpool gets 5 plans and 40 time lookups a Pacific day, and its plans draw on the shared
-  budget; it deletes itself three days after the trip.
-- **Off switch.** `CARPOOLS` in `wrangler.jsonc` and `VITE_CARPOOLS` in `.env.production`.
+- **Limits.** Saving one takes a Cloudflare Turnstile check (`TURNSTILE_SECRET`, fails closed);
+  each carpool gets 5 plans, 40 time lookups and 12 option lookups a Pacific day, and its plans
+  draw on the shared budget — though planning again with nothing changed is answered from the
+  session's cache and takes nothing; it deletes itself three days after the trip.
+- **Off switch.** `CARPOOLS` in `wrangler.jsonc` and `VITE_CARPOOLS` in `.env.production`. Off, the
+  form plans in place, as it did before trips were saved.
 
 ## Limits
 

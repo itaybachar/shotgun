@@ -6,7 +6,7 @@
     <title>Privacy — Shotgun</title>
     <meta
       name="description"
-      content="What Shotgun does with the places and names you enter: no accounts, no cookies, no ads, and nothing you type stored on its servers unless you start or join a carpool."
+      content="What Shotgun does with the places and names you enter: no accounts, no cookies, no ads, and a trip you plan or join kept on its server only until a few days after it."
     />
     <link rel="canonical" href="https://shotgunride.app/privacy" />
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
@@ -29,13 +29,13 @@
 
       <main class="legal-body">
         <h1>Privacy</h1>
-        <p class="effective">Effective 11 September 2026</p>
+        <p class="effective">Effective 13 September 2026</p>
 
         <p class="lede">
           Shotgun is a free carpool planner at shotgunride.app, run by Itay Bachar. This page
           explains what happens to what you enter. The short version: no accounts, no cookies, no
-          ads, and nothing you type is stored on Shotgun's servers — unless you start or join a
-          carpool, which is kept only until a few days after the trip.
+          ads. A trip you plan or join is saved on Shotgun's server so its link keeps working, and
+          only until a few days after the trip; nothing else you type is stored there.
         </p>
 
         <h2>What you enter</h2>
@@ -66,30 +66,37 @@
           trip.
         </p>
 
-        <h2>Carpools</h2>
+        <h2>Trips</h2>
         <p>
-          A carpool is a trip the whole crew fills in from one link, so Shotgun's server keeps it
-          while it's in use. It holds the destination, the date and times, the organizer's name and
-          the title they give it, and for each person who joins: the name they entered, where
-          they're leaving from, whether they can drive and how many seats they have, and how
-          they're willing to travel. Once someone plans the trip, it also holds who drives and where
-          each person meets the car.
+          Planning a trip saves it on Shotgun's server as a carpool: a trip with its own link, which
+          the crew opens to see the plan and which people you haven't added can use to add
+          themselves. It holds the destination, the date and times, the organizer's name and the
+          title they give it, and for each person on it — whether the organizer added them or they
+          joined — the name entered for them, where they're leaving from, whether they can drive and
+          how many seats they have, and how they're willing to travel. Once the trip is planned, it
+          also holds who drives, where each person meets the car, and how anyone has voted they'd
+          rather travel.
+        </p>
+        <p>
+          When the organizer's page has a plan open, it can hand each person their own travel
+          options through Shotgun's server, so they can vote on them. The server passes them on and
+          keeps nothing of them.
         </p>
         <p>
           Places are kept only as Google place IDs and coordinates — never their names or
           addresses, which your browser looks up from Google each time. Coordinates are dropped 30
-          days after they were looked up, and the whole carpool is deleted automatically a few
-          days after the trip.
+          days after they were looked up, and the whole trip is deleted automatically a few days
+          after it happens.
         </p>
         <p>
-          Anyone who has a carpool's link can see it and join it, so share it the way you would
-          share the plan. Changing a card takes a key that stays in the browser of whoever made
+          Anyone who has a trip's link can see it and join it, so share it the way you would share
+          the plan. Changing a card takes a key that stays in the browser of whoever made
           it; the organizer's key can change the trip and every card. The server keeps only a
           scrambled (hashed) form of those keys.
         </p>
         <p>
-          Starting a carpool runs Cloudflare Turnstile, which checks that a person rather than a
-          script is starting it. It looks at signals from your browser to decide, sets no cookies
+          Saving a trip runs Cloudflare Turnstile, which checks that a person rather than a script
+          is saving it. It looks at signals from your browser to decide, sets no cookies
           for Shotgun, and is covered by the
           <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare Privacy Policy</a>.
         </p>
@@ -105,11 +112,11 @@
         <h2>What stays on your device</h2>
         <p>
           Your browser's local storage keeps your settings (gas, cab and weighting figures) and a
-          note of when planning reopens after a daily or monthly limit. For carpools you've started
-          or joined, it keeps the keys that let you change your card. If you tick "Remember me on
+          note of when planning reopens after a daily or monthly limit. For trips you've planned or
+          joined, it keeps the keys that let you change them. If you tick "Remember me on
           this device" when joining one, it also keeps your name, whether you can drive, and where
           you usually leave from — as a place ID and coordinates, forgotten after 30 days — to fill
-          in the next carpool. None of this is sent to Shotgun except the keys, which travel with a
+          in the next trip. None of this is sent to Shotgun except the keys, which travel with a
           change you make, and clearing this site's data removes all of it.
         </p>
 

@@ -4,8 +4,7 @@ import type { RoutingProvider } from '../providers/RoutingProvider'
 import type { DemoTrip } from '../demo'
 import type { Person } from '../people'
 import WhereWhen from './WhereWhen'
-import PeopleEditor from './PeopleEditor'
-import PersonCard from './PersonCard'
+import PeopleEditor, { MAX_PEOPLE } from './PeopleEditor'
 import Turnstile from './Turnstile'
 
 // The presets carry real addresses from field tests, so they live in a chunk
@@ -40,24 +39,23 @@ interface Props {
   deviceTz: string
   busy: boolean
   error: string | null
-  onSubmit: () => void
+  /** The optional title, and the Turnstile token when the trip is saved. */
+  onSubmit: (title: string, turnstile: string | null) => void
   onDemo: (trip: DemoTrip) => void
-  /** Present only where carpools are on: turns the trip into a shared carpool. */
-  onStartCarpool?: (title: string, turnstile: string) => void
+  /** Carpools are on: pressing the button saves the trip as its own link. */
+  saves: boolean
   starting?: boolean
   /** Bumped after a refused start: a Turnstile token is good for one try. */
   startAttempt?: number
 }
 
 export default function TripForm(p: Props) {
-  // Two ways to gather the crew: add everyone here, or start a carpool and let
-  // them add themselves from a link.
-  const [crew, setCrew] = useState<'self' | 'invite'>('self')
   const [title, setTitle] = useState('')
   const [person, setPerson] = useState<string | null>(null)
   // A refused start used up the token; the remounted check gives a new one.
   useEffect(() => setPerson(null), [p.startAttempt])
-  const inviting = crew === 'invite' && !!p.onStartCarpool
+  // Two people with a start is a plan; just you is a link to send the crew.
+  const plannable = p.people.filter((x) => x.start).length >= 2
   return (
     <div>
       <section className="section">
@@ -87,43 +85,22 @@ export default function TripForm(p: Props) {
       <section className="section">
         <div className="section-head">
           <h2>Who's coming</h2>
-          <span className="hint">you, and up to three more</span>
+          <span className="hint">you, and up to {MAX_PEOPLE - 1} more</span>
         </div>
-        {p.onStartCarpool && (
-          <div className="seg crew-mode" role="radiogroup" aria-label="How the crew comes together">
-            {(
-              [
-                ['self', 'Add people myself'],
-                ['invite', 'Invite the crew'],
-              ] as const
-            ).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                role="radio"
-                aria-checked={crew === mode}
-                className={crew === mode ? 'on' : ''}
-                onClick={() => setCrew(mode)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
-        {inviting ? (
-          <div className="invite-box">
-            <p className="invite-lead">
-              You get a link for the group chat. Everyone adds where they're leaving from, and you
-              plan once they're in.
-            </p>
-            <PersonCard
-              person={p.people[0]}
-              you
-              driving={p.people[0].canDrive}
-              color={p.people[0].canDrive ? 'var(--amber)' : 'var(--muted)'}
-              onChange={(patch) => p.setPeople(p.people.map((x, i) => (i === 0 ? { ...x, ...patch } : x)))}
-              provider={p.provider}
-            />
+        <PeopleEditor
+          people={p.people}
+          driverId={p.driverId}
+          onChange={p.setPeople}
+          onDriver={(id) => {
+            p.setAutoDriver(false)
+            p.setDriverId(id)
+          }}
+          provider={p.provider}
+          auto={p.autoDriver}
+          onAuto={() => p.setAutoDriver(true)}
+        />
+        {p.saves && (
+          <>
             <div className="field title-field">
               <label htmlFor="carpool-title">What's it for? (optional)</label>
               <input
@@ -135,35 +112,26 @@ export default function TripForm(p: Props) {
                 onChange={(e) => setTitle(e.target.value)}
               />
             </div>
+            <p className="invite-lead">
+              Your trip gets its own link for the group chat. Anyone you haven't added can add
+              themselves from it, and you plan again once they're in.
+            </p>
             <Turnstile key={p.startAttempt ?? 0} onToken={setPerson} />
-          </div>
-        ) : (
-          <PeopleEditor
-            people={p.people}
-            driverId={p.driverId}
-            onChange={p.setPeople}
-            onDriver={(id) => {
-              p.setAutoDriver(false)
-              p.setDriverId(id)
-            }}
-            provider={p.provider}
-            auto={p.autoDriver}
-            onAuto={() => p.setAutoDriver(true)}
-          />
+          </>
         )}
       </section>
 
-      {inviting ? (
+      {p.saves ? (
         <button
           type="button"
           className="btn-primary"
           disabled={p.starting || !person}
-          onClick={() => person && p.onStartCarpool?.(title, person)}
+          onClick={() => p.onSubmit(title, person)}
         >
-          {p.starting ? 'STARTING…' : 'START THE CARPOOL'}
+          {p.starting ? 'SAVING…' : plannable ? 'CALL SHOTGUN' : 'GET THE LINK'}
         </button>
       ) : (
-        <button type="button" className="btn-primary" disabled={p.busy} onClick={p.onSubmit}>
+        <button type="button" className="btn-primary" disabled={p.busy} onClick={() => p.onSubmit(title, null)}>
           {p.busy ? 'PLANNING…' : 'CALL SHOTGUN'}
         </button>
       )}

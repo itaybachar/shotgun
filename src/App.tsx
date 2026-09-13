@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { CombinedPlan, CostSettings, Direction, Place } from './types'
-import { makePerson, peopleFromTrip, planInput, toStored, toStoredPlace, type Person } from './people'
-import { carpoolIdFromPath, createCarpool, saveKeys, type CarpoolTrip } from './carpool'
+import { makePerson, peopleFromTrip, planInput, type Person } from './people'
+import { carpoolFromForm, carpoolIdFromPath, createCarpool, markPlanOnArrival, saveKeys } from './carpool'
 import {
   GoogleProvider,
   googleAuthFailed,
@@ -86,7 +86,7 @@ function Planner() {
   const [settings, setSettingsState] = useState<CostSettings>(loadSettings)
   // Everyone coming, you first. Who drives is a choice, not "whoever filled in
   // the first box" — see people.ts.
-  const [people, setPeopleState] = useState<Person[]>(() => [makePerson(''), makePerson('Friend 1')])
+  const [people, setPeopleState] = useState<Person[]>(() => [makePerson(''), makePerson('')])
   const [driverId, setDriverId] = useState(() => people[0].id)
   // "Figure it out for us": who drives is left to the plan, and re-decided every
   // time it runs. Picking a person by hand turns it off and pins them.
@@ -111,33 +111,36 @@ function Planner() {
   const [startAttempt, setStartAttempt] = useState(0)
 
   /**
-   * "Invite the crew": the trip and your own card become a carpool, and you're
-   * taken to its page to share the link. You drive if you ticked "I can
-   * drive"; otherwise the choice waits until someone who can has joined.
+   * Planning saves the trip first, as a carpool: its own page is where the plan
+   * lives, so the address bar is always the link to share, and the trip is still
+   * there when someone comes back to it. With people to plan, the page plans as
+   * soon as it opens; with only you, it's the link to send the crew.
    */
-  async function startCarpool(title: string, turnstile: string) {
-    const me = people[0]
+  async function startTrip(title: string, turnstile: string | null) {
     if (!destination) {
       setError("Pick where everyone's headed.")
       return
     }
-    if (!me.name.trim()) {
-      setError('Add your name — the crew should know whose carpool it is.')
+    const shaped = carpoolFromForm(
+      { people, driverId, autoDriver, destination, eventDate, arriveBy, roundTrip, returnDate, returnAt, title },
+      Date.now(),
+    )
+    if (!shaped.ok) {
+      setError(shaped.error)
       return
     }
-    const trip: CarpoolTrip = {
-      organizerName: me.name.trim(),
-      destination: toStoredPlace(destination, Date.now()),
-      eventDate,
-      arriveBy,
-      roundTrip,
-      returnDate,
-      returnAt,
-      ...(title.trim() ? { title: title.trim() } : {}),
+    const problem = shaped.plannable ? planProblem() : null
+    if (problem) {
+      setError(problem)
+      return
+    }
+    if (!turnstile) {
+      setError("One moment — the check that you're a person hasn't finished.")
+      return
     }
     setStarting(true)
     setError(null)
-    const r = await createCarpool(trip, [toStored(me)], me.canDrive ? 0 : undefined, turnstile)
+    const r = await createCarpool(shaped.trip, shaped.people, shaped.driver, turnstile)
     setStarting(false)
     if (!r.ok) {
       setError(r.error)
@@ -145,7 +148,37 @@ function Planner() {
       return
     }
     saveKeys(r.value.id, { admin: r.value.adminToken, me: r.value.carpool.people[0]?.id, tokens: {} })
+    if (shaped.plannable) markPlanOnArrival(r.value.id)
     window.location.assign(`/carpool/${r.value.id}`)
+  }
+
+  /** What stops the form's trip being planned, in words for it; null when nothing does. */
+  function planProblem(): string | null {
+    if (!destination) return "Pick where everyone's headed."
+    // "Figure it out for us" only means something with more than one candidate.
+    // With one, that's the driver and there's nothing to weigh.
+    const auto = autoDriver && people.filter((p) => p.canDrive && p.start).length > 1
+    const driver = people.find((p) => p.id === driverId && p.canDrive)
+    if (!auto && !driver) return "Pick who's driving — tick “can drive” on whoever has a car."
+    const you = !auto && driver?.id === people[0].id
+    // Riding rather than driving, you're written about like any rider — and
+    // "You cabs over to Sloop Tavern" is what a rider called "You" gets.
+    const myName = people[0].name.trim()
+    if (!you && people[0].start && (!myName || /^(you|me)$/i.test(myName))) {
+      return auto
+        ? "Add your name — Shotgun may put you in someone else's car, so the plan needs something to call you."
+        : `Add your name — you're riding with ${driver?.name || 'the driver'}, so the plan needs something to call you.`
+    }
+    // Every sentence a plan writes names who it's about.
+    if (people.some((p) => p.start && !p.name.trim())) {
+      return 'Someone has a starting point but no name — add who they are.'
+    }
+    const going = people.filter((p) => p.start)
+    if (auto) return going.length < 2 ? 'Add at least one more person with a starting point.' : null
+    if (!driver?.start) {
+      return you ? "Add where you're leaving from." : `Add where ${driver?.name || 'the driver'} is leaving from.`
+    }
+    return going.some((p) => p.id !== driver.id) ? null : 'Add at least one more person with a starting point.'
   }
 
   const [busy, setBusy] = useState<string | null>(null)
@@ -268,49 +301,21 @@ function Planner() {
     setError(null)
   }
 
-  async function plan() {
-    if (!destination) {
-      setError("Pick where everyone's headed.")
+  async function plan(title: string, turnstile: string | null) {
+    if (CARPOOLS_ON) return startTrip(title, turnstile)
+    // Carpools switched off: plan right here, as the planner always has.
+    const problem = planProblem()
+    if (problem || !destination) {
+      setError(problem ?? "Pick where everyone's headed.")
       return
     }
-    // "Figure it out for us" only means something with more than one candidate.
-    // With one, that's the driver and there's nothing to weigh.
+    // planProblem checked all of this; what's left is the trip's shape.
     const auto = autoDriver && people.filter((p) => p.canDrive && p.start).length > 1
     const driver = people.find((p) => p.id === driverId && p.canDrive)
-    if (!auto && !driver) {
-      setError("Pick who's driving — tick “can drive” on whoever has a car.")
-      return
-    }
     const you = !auto && driver?.id === people[0].id
-    // Riding rather than driving, you're written about like any rider — and
-    // "You cabs over to Sloop Tavern" is what a rider called "You" gets.
-    const myName = people[0].name.trim()
-    if (!you && people[0].start && (!myName || /^(you|me)$/i.test(myName))) {
-      setError(
-        auto
-          ? "Add your name — Shotgun may put you in someone else's car, so the plan needs something to call you."
-          : `Add your name — you're riding with ${driver?.name || 'the driver'}, so the plan needs something to call you.`,
-      )
-      return
-    }
     const going = people.filter((p) => p.start)
     const { origin, friends, seats } = planInput(people, driver?.id ?? '')
     const active = friends.filter((f) => f.place)
-    if (auto) {
-      if (going.length < 2) {
-        setError('Add at least one more person with a starting point.')
-        return
-      }
-    } else {
-      if (!origin) {
-        setError(you ? "Add where you're leaving from." : `Add where ${driver?.name || 'the driver'} is leaving from.`)
-        return
-      }
-      if (!active.length) {
-        setError('Add at least one more person with a starting point.')
-        return
-      }
-    }
     // The plan talks to the driver as "you" only when that's who is reading it.
     // Left to Shotgun, that's decided with the driver.
     const driverName = you ? undefined : driver?.name.trim() || 'Your driver'
@@ -613,8 +618,8 @@ function Planner() {
         deviceTz={deviceTimeZone()}
         busy={busy != null}
         error={error}
-        onSubmit={() => void plan()}
-        onStartCarpool={CARPOOLS_ON ? (title, turnstile) => void startCarpool(title, turnstile) : undefined}
+        onSubmit={(title, turnstile) => void plan(title, turnstile)}
+        saves={CARPOOLS_ON}
         starting={starting}
         startAttempt={startAttempt}
         onDemo={loadDemo}

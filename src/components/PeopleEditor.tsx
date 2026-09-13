@@ -125,7 +125,7 @@ export default function PeopleEditor({ people, driverId, onChange, onDriver, pro
         <button
           type="button"
           className="add-friend"
-          onClick={() => onChange([...people, makePerson(`Friend ${people.length}`)])}
+          onClick={() => onChange([...people, makePerson('')])}
         >
           <Icon name="plus" size={16} />
           add someone
