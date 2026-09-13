@@ -97,8 +97,8 @@ export function mirrorOf(
  * variant was already generated, so this costs no API calls.
  */
 export function reconcileReturn(
-  out: DirectionResult,
-  ret: DirectionResult,
+  out: Pick<DirectionResult, 'friendPlans'>,
+  ret: Pick<DirectionResult, 'friendPlans'>,
   selOut: Record<string, string>,
   selRet: Record<string, string>,
   outInput: DirectionInput,

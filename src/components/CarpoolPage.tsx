@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GoogleProvider } from '../providers/google'
 import { MockProvider } from '../providers/mock'
 import { countingProvider } from '../providers/counting'
@@ -21,6 +21,8 @@ import {
   tokenFor,
   type CarpoolKeys,
   type CarpoolView,
+  type Relay,
+  type RelayMessage,
 } from '../carpool'
 import CarpoolPlan from './CarpoolPlan'
 import Icon, { IconSprite } from './Icons'
@@ -86,6 +88,24 @@ export default function CarpoolPage({ id }: { id: string }) {
   const carpool = load.kind === 'ok' ? load.carpool : null
   const found = carpool !== null
 
+  // The same socket carries options between pages for voting (see
+  // CarpoolPlan): a stable channel onto whichever connection is current.
+  const socketRef = useRef<WebSocket | null>(null)
+  const relayListeners = useRef(new Set<(msg: RelayMessage) => void>())
+  const relay = useMemo<Relay>(
+    () => ({
+      send: (msg) => {
+        const socket = socketRef.current
+        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg))
+      },
+      listen: (fn) => {
+        relayListeners.current.add(fn)
+        return () => void relayListeners.current.delete(fn)
+      },
+    }),
+    [],
+  )
+
   // Live: the carpool's Durable Object sends the whole carpool whenever anyone
   // changes it. A dropped connection comes back with a growing pause, and
   // fetches once on return in case something changed in between.
@@ -99,6 +119,7 @@ export default function CarpoolPage({ id }: { id: string }) {
     const connect = () => {
       const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
       socket = new WebSocket(`${scheme}://${window.location.host}/api/carpools/${id}/ws`)
+      socketRef.current = socket
       socket.onopen = () => {
         if (retries > 0) void refresh()
         retries = 0
@@ -109,6 +130,10 @@ export default function CarpoolPage({ id }: { id: string }) {
         if (typeof e.data !== 'string' || e.data === 'pong') return
         try {
           const msg = JSON.parse(e.data) as { type?: string; carpool?: CarpoolView }
+          if (msg.type === 'options' || msg.type === 'want-options') {
+            for (const fn of relayListeners.current) fn(msg as RelayMessage)
+            return
+          }
           const next = msg.carpool
           if (msg.type !== 'carpool' || !next) return
           // Never step backwards: a slow message mustn't undo a newer answer.
@@ -119,6 +144,7 @@ export default function CarpoolPage({ id }: { id: string }) {
       }
       socket.onclose = () => {
         window.clearInterval(pingTimer)
+        if (socketRef.current === socket) socketRef.current = null
         if (stopped) return
         retries++
         retryTimer = window.setTimeout(connect, Math.min(30_000, 1000 * 2 ** Math.min(retries, 5)))
@@ -434,6 +460,7 @@ export default function CarpoolPage({ id }: { id: string }) {
             keys={keys}
             provider={provider}
             names={names}
+            relay={relay}
             onCarpool={(next) => setLoad({ kind: 'ok', carpool: next })}
           />
         </>

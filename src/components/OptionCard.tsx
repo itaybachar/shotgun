@@ -78,7 +78,8 @@ export default function OptionCard({
       <span className="station-name">
         <Icon name={KIND_ICON[o.kind]} size={19} />
         {o.title}
-        {selected && <span className="pick-tag">PICKED</span>}
+        {/* A voted pick is shown as the vote; the card's own highlight says it's picked. */}
+        {selected && !voted && <span className="pick-tag">PICKED</span>}
         {voted && <span className="vote-tag">VOTED</span>}
         {recommended && !selected && !off && <span className="best-tag">BEST</span>}
       </span>

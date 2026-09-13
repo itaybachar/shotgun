@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers'
 import type { StoredPerson, StoredPlace } from '../src/people'
 import { carpoolOps } from './carpool/ops'
 import {
+  hashToken,
   view,
   type Caps,
   type CarpoolPlan,
@@ -14,6 +15,7 @@ import {
   type Usage,
 } from './carpool/model'
 import { applyRefresh, dueForRefresh, expiresAt, nextAlarmOf } from './carpool/expiry'
+import { relayMessage } from './carpool/relay'
 import { placeLocation } from './google'
 
 const HOUR = 60 * 60 * 1000
@@ -55,9 +57,25 @@ export class Carpool extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client })
   }
 
-  // Pages only listen. Anything they send besides the auto-answered ping is
-  // ignored, and close frames are answered by the runtime.
-  async webSocketMessage() {}
+  /**
+   * Pages mostly listen. The one thing they say is about options to vote on:
+   * a rider asking for theirs, and the organizer's page handing everyone's over.
+   * Forwarded to every other page and written nowhere — they're Google's route
+   * results, fine to show, not ours to keep. See carpool/relay.ts.
+   */
+  async webSocketMessage(from: WebSocket, message: string | ArrayBuffer) {
+    const s = await this.ctx.storage.get<CarpoolState>('state')
+    const forward = await relayMessage(message, s?.adminHash, hashToken)
+    if (!forward) return
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === from) continue
+      try {
+        ws.send(forward)
+      } catch {
+        // a socket that's closing
+      }
+    }
+  }
 
   async alarm() {
     const s = await this.ctx.storage.get<CarpoolState>('state')

@@ -1,5 +1,5 @@
 import type { PersonModes, StoredPerson, StoredPlace } from './people'
-import type { OptionKind } from './types'
+import type { OptionKind, TravelOption } from './types'
 
 /**
  * Carpools, from the browser's side: the calls to /api/carpools, the tokens
@@ -60,6 +60,26 @@ export interface CarpoolView {
   /** Something has changed since the plan was made. */
   stale?: boolean
   staleBecause?: string
+}
+
+/** One rider's ways of travelling, as the organizer's plan found them. Never stored. */
+export interface RelayedOptions {
+  out: TravelOption[]
+  ret?: TravelOption[]
+}
+
+/** What pages pass each other through the carpool's socket — see worker/carpool/relay.ts. */
+export type RelayMessage =
+  | { type: 'want-options' }
+  | { type: 'options'; basedOn: number; riders: Record<string, RelayedOptions> }
+
+/** The organizer's page proves it's the organizer's; the server strips the token before passing it on. */
+export type OutgoingRelay = RelayMessage | (Extract<RelayMessage, { type: 'options' }> & { token: string })
+
+export interface Relay {
+  send: (msg: OutgoingRelay) => void
+  /** Returns the unsubscribe. */
+  listen: (fn: (msg: RelayMessage) => void) => () => void
 }
 
 export type Answer<T> = { ok: true; value: T } | { ok: false; status: number; error: string }
