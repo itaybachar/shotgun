@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CombinedPlan, CostSettings, Direction, Place } from './types'
 import { makePerson, peopleFromTrip, planInput, type Person } from './people'
-import { carpoolFromForm, carpoolIdFromPath, createCarpool, markPlanOnArrival, saveKeys } from './carpool'
+import { carpoolFromForm, carpoolIdFromPath, createCarpool, lastDayOf, markPlanOnArrival, saveKeys } from './carpool'
 import {
   GoogleProvider,
   googleAuthFailed,
@@ -170,7 +170,12 @@ function Planner() {
       setStartAttempt((n) => n + 1)
       return
     }
-    saveKeys(r.value.id, { admin: r.value.adminToken, me: r.value.carpool.people[0]?.id, tokens: {} })
+    saveKeys(r.value.id, {
+      admin: r.value.adminToken,
+      me: r.value.carpool.people[0]?.id,
+      tokens: {},
+      lastDay: lastDayOf(shaped.trip),
+    })
     if (shaped.plannable) markPlanOnArrival(r.value.id)
     window.location.assign(`/carpool/${r.value.id}`)
   }

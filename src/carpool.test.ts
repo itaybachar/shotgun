@@ -3,7 +3,10 @@ import {
   carpoolFromForm,
   carpoolIdFromPath,
   keysFor,
+  lastDayOf,
   loadMe,
+  noteLastDay,
+  upcomingTripCount,
   markPlanOnArrival,
   planOnArrivalPending,
   saveKeys,
@@ -224,6 +227,33 @@ describe('your trips', () => {
       ['later', 'riding', false],
       ['over', 'started', true],
     ])
+  })
+
+  it("remember when each trip ends, as its page last saw it, and count the ones still to come", () => {
+    const store = memory()
+    const trip = (eventDate: string, returnDate = '') => ({
+      organizerName: 'Itay',
+      destination: { lat: 47.74, lng: -121.09, fetchedAt: 0 },
+      eventDate,
+      arriveBy: '11:30',
+      roundTrip: true,
+      returnDate,
+      returnAt: '16:00',
+    })
+    saveKeys('AAAAAAAAAAA', { admin: 'a', tokens: {} }, store)
+    saveKeys('BBBBBBBBBBB', { me: 'p2', tokens: { p2: 'b' } }, store)
+    saveKeys('CCCCCCCCCCC', { me: 'p3', tokens: { p3: 'c' } }, store)
+    noteLastDay('AAAAAAAAAAA', trip('2026-09-10'), store)
+    noteLastDay('BBBBBBBBBBB', trip('2026-09-12', '2026-09-14'), store)
+    // Never opened since it was saved: it was still to come then.
+    expect(upcomingTripCount('2026-09-14', store)).toBe(2)
+    expect(upcomingTripCount('2026-09-15', store)).toBe(1)
+    // A page saving its tokens again keeps the day; a trip not held isn't added.
+    saveKeys('BBBBBBBBBBB', { me: 'p2', tokens: { p2: 'b2' } }, store)
+    expect(keysFor('BBBBBBBBBBB', store).lastDay).toBe('2026-09-14')
+    noteLastDay('DDDDDDDDDDD', trip('2026-12-01'), store)
+    expect(tripIds(store)).not.toContain('DDDDDDDDDDD')
+    expect(lastDayOf({ eventDate: '2026-09-12', roundTrip: false, returnDate: '2026-09-14' })).toBe('2026-09-12')
   })
 
   it('are the carpools this device holds keys for, and forget one on request', () => {

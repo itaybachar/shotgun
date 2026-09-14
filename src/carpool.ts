@@ -211,6 +211,11 @@ export interface CarpoolKeys {
   me?: string
   /** Edit tokens for cards this device made by joining. */
   tokens: Record<string, string>
+  /**
+   * The trip's last day, YYYY-MM-DD, as of the last time this device opened
+   * it — so the header can count trips still to come without asking the server.
+   */
+  lastDay?: string
 }
 
 const KEYS = 'shotgun.carpools'
@@ -238,7 +243,30 @@ export function forgetTrip(id: string, store = local()): void {
 
 export function saveKeys(id: string, keys: CarpoolKeys, store = local()): void {
   const all = readJson<Record<string, CarpoolKeys>>(store, KEYS) ?? {}
-  writeJson(store, KEYS, { ...all, [id]: keys })
+  // A page saving its tokens doesn't know the day; keep the one noted.
+  const lastDay = keys.lastDay ?? all[id]?.lastDay
+  writeJson(store, KEYS, { ...all, [id]: lastDay ? { ...keys, lastDay } : keys })
+}
+
+/** The day a trip ends: its return date on a round trip that has one, else the day itself. */
+export const lastDayOf = (t: Pick<CarpoolTrip, 'eventDate' | 'roundTrip' | 'returnDate'>): string =>
+  t.roundTrip && t.returnDate ? t.returnDate : t.eventDate
+
+/** Notes when a trip this device holds ends, whenever it's opened. A trip it doesn't hold is left alone. */
+export function noteLastDay(id: string, trip: CarpoolTrip, store = local()): void {
+  const all = readJson<Record<string, CarpoolKeys>>(store, KEYS)
+  const held = all?.[id]
+  if (!held || held.lastDay === lastDayOf(trip)) return
+  writeJson(store, KEYS, { ...all, [id]: { ...held, lastDay: lastDayOf(trip) } })
+}
+
+/**
+ * How many of this device's trips are still to come, by what it last saw of
+ * them. One it has never opened since saving counts: it was upcoming then.
+ */
+export function upcomingTripCount(today: string, store = local()): number {
+  const all = readJson<Record<string, CarpoolKeys>>(store, KEYS) ?? {}
+  return Object.values(all).filter((k) => !k.lastDay || k.lastDay >= today).length
 }
 
 /** The token that edits a card: its own, or the organizer's, which edits them all. */
@@ -421,7 +449,7 @@ export function tripsFrom(
     if (!carpool) continue
     const t = carpool.trip
     const role = k.me && k.me === carpool.driverId ? 'driving' : k.admin ? 'started' : 'riding'
-    rows.push({ id, carpool, role, past: (t.roundTrip && t.returnDate ? t.returnDate : t.eventDate) < today })
+    rows.push({ id, carpool, role, past: lastDayOf(t) < today })
   }
   const when = (r: TripRow) => `${r.carpool.trip.eventDate}T${r.carpool.trip.arriveBy}`
   return rows.sort((a, b) =>

@@ -855,6 +855,14 @@ input[type='range'] {
   opacity: 0.6;
 }
 
+.past-trips {
+  margin-top: 18px;
+}
+
+.past-trips .person-line {
+  margin: 4px 0 12px;
+}
+
 .trip-name {
   display: flex;
   align-items: center;

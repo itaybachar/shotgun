@@ -15,6 +15,7 @@ import {
   joinCarpool,
   keysFor,
   loadMe,
+  noteLastDay,
   placeKey as labelKey,
   removePerson,
   saveKeys,
@@ -106,6 +107,11 @@ export default function CarpoolPage({ id }: { id: string }) {
   // What the page shows: the saved carpool with the organizer's draft over it.
   // For anyone without a draft it's simply the carpool.
   const shown = carpool && withDraft(carpool, draft)
+
+  // The header counts trips still to come from what each page last saw of them.
+  useEffect(() => {
+    if (carpool) noteLastDay(id, carpool.trip)
+  }, [id, carpool])
 
   // What a feedback message says about this trip: how far it got and who's
   // asking — the id finds the rest. Never a key.

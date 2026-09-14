@@ -10,6 +10,7 @@ import {
   forgetTrip,
   getCarpool,
   keysFor,
+  noteLastDay,
   placeKey,
   tripIds,
   tripsFrom,
@@ -25,11 +26,42 @@ const ROLE: Record<TripRow['role'], string> = {
   riding: "you're riding",
 }
 
+function TripList({ rows, names }: { rows: TripRow[]; names: Record<string, string> }) {
+  return (
+    <ul className="trip-list">
+      {rows.map((r) => {
+        const t = r.carpool.trip
+        const count = r.carpool.people.length
+        return (
+          <li key={r.id}>
+            <a className={`trip-row ${r.past ? 'past' : ''}`} href={`/carpool/${r.id}`}>
+              <span className="trip-name">
+                <Icon name="flag" size={15} />
+                {t.title || names[placeKey(t.destination)] || 'A trip'}
+              </span>
+              <span className="trip-when">
+                {dayLabel(t.eventDate)} · arrive by {clockLabel(t.arriveBy)}
+                {r.past ? ' · over' : ''}
+              </span>
+              <span className="trip-meta">
+                {count} {count === 1 ? 'person' : 'people'} · {ROLE[r.role]}
+                {r.carpool.plan ? '' : ' · not planned yet'}
+                {r.carpool.stale ? ' · needs a new plan' : ''}
+              </span>
+            </a>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /**
  * Every trip this device planned or joined, so leaving the site never loses
  * one. The list is what the device already holds — the keys it keeps for each
  * trip — and each trip is read from the server, which costs no Google calls.
- * One the server has let go (three days after it happened) is forgotten here.
+ * Trips that are over fold away under their own heading; one the server has
+ * let go (three days after it happened) is forgotten here.
  */
 export default function TripsPage() {
   const provider = useMemo<RoutingProvider>(() => {
@@ -39,6 +71,7 @@ export default function TripsPage() {
   const [rows, setRows] = useState<TripRow[] | null>(null)
   const [unreachable, setUnreachable] = useState(0)
   const [names, setNames] = useState<Record<string, string>>({})
+  const [showPast, setShowPast] = useState(false)
 
   useEffect(() => {
     document.documentElement.dataset.skin = loadSkin()
@@ -50,8 +83,10 @@ export default function TripsPage() {
       await Promise.all(
         ids.map(async (id) => {
           const r = await getCarpool(id)
-          if (r.ok) views[id] = r.value
-          else if (r.status === 404) forgetTrip(id)
+          if (r.ok) {
+            views[id] = r.value
+            noteLastDay(id, r.value.trip)
+          } else if (r.status === 404) forgetTrip(id)
           else missed++
         }),
       )
@@ -102,32 +137,33 @@ export default function TripsPage() {
           </p>
         )}
 
-        {rows && rows.length > 0 && (
-          <ul className="trip-list">
-            {rows.map((r) => {
-              const t = r.carpool.trip
-              const count = r.carpool.people.length
-              return (
-                <li key={r.id}>
-                  <a className={`trip-row ${r.past ? 'past' : ''}`} href={`/carpool/${r.id}`}>
-                    <span className="trip-name">
-                      <Icon name="flag" size={15} />
-                      {t.title || names[placeKey(t.destination)] || 'A trip'}
-                    </span>
-                    <span className="trip-when">
-                      {dayLabel(t.eventDate)} · arrive by {clockLabel(t.arriveBy)}
-                      {r.past ? ' · over' : ''}
-                    </span>
-                    <span className="trip-meta">
-                      {count} {count === 1 ? 'person' : 'people'} · {ROLE[r.role]}
-                      {r.carpool.plan ? '' : ' · not planned yet'}
-                      {r.carpool.stale ? ' · needs a new plan' : ''}
-                    </span>
-                  </a>
-                </li>
-              )
-            })}
-          </ul>
+        {rows && rows.some((r) => !r.past) && <TripList rows={rows.filter((r) => !r.past)} names={names} />}
+
+        {rows && rows.length > 0 && !rows.some((r) => !r.past) && (
+          <p className="person-line">
+            Nothing coming up. <a href="/">Plan a trip</a>
+          </p>
+        )}
+
+        {/* Over, and gone from the server three days after: out of the way until then. */}
+        {rows && rows.some((r) => r.past) && (
+          <div className="past-trips">
+            <button
+              type="button"
+              className={`more-toggle ${showPast ? 'open' : ''}`}
+              aria-expanded={showPast}
+              onClick={() => setShowPast(!showPast)}
+            >
+              <Icon name="chevron" size={13} />
+              {rows.filter((r) => r.past).length} past
+            </button>
+            {showPast && (
+              <>
+                <p className="person-line">Trips are deleted three days after they end.</p>
+                <TripList rows={rows.filter((r) => r.past)} names={names} />
+              </>
+            )}
+          </div>
         )}
 
         {unreachable > 0 && (
