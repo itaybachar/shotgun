@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TransitStep } from '../types'
-import { coalesceWalks, readTolls, transitWindow } from './googleParse'
+import { coalesceWalks, pointLabel, readTolls, transitWindow, type AddressPart } from './googleParse'
 
 describe('readTolls', () => {
   it('reads a route without tollInfo as toll-free', () => {
@@ -100,5 +100,27 @@ describe('transitWindow', () => {
     const w = transitWindow([walk(3), ride('Ferry', 35), walk(2)])
     expect(w.departureTime).toBeUndefined()
     expect(w.arrivalTime).toBeUndefined()
+  })
+})
+
+const part = (name: string, ...types: string[]): AddressPart => ({ long_name: name, short_name: name, types })
+const wa: AddressPart = { long_name: 'Washington', short_name: 'WA', types: ['administrative_area_level_1'] }
+
+describe('naming a point nobody named', () => {
+  it('puts a neighborhood with its city, not its state', () => {
+    expect(pointLabel([part('Adams', 'neighborhood'), part('Seattle', 'locality'), wa], '')).toBe('Adams, Seattle')
+  })
+
+  it('takes a sublocality the same way', () => {
+    expect(pointLabel([part('Williamsburg', 'sublocality'), part('Brooklyn', 'locality')], '')).toBe('Williamsburg, Brooklyn')
+  })
+
+  it('gives a city on its own its state', () => {
+    expect(pointLabel([part('Skykomish', 'locality'), wa], '')).toBe('Skykomish, WA')
+    expect(pointLabel([part('Seattle', 'neighborhood'), part('Seattle', 'locality'), wa], '')).toBe('Seattle, WA')
+  })
+
+  it('falls back to the start of the address', () => {
+    expect(pointLabel([], 'US-2, Skykomish, WA 98288, USA')).toBe('US-2, Skykomish')
   })
 })

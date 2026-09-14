@@ -12,8 +12,19 @@ interface Props {
   provider: RoutingProvider
 }
 
+/**
+ * What the field shows for a place: its whole address, led by its name when the
+ * address doesn't already start with it. The same street exists in many towns,
+ * and the town is how you see you picked the right one.
+ */
+function lineOf(p: Place | null): string {
+  if (!p) return ''
+  if (!p.address) return p.name
+  return p.address.startsWith(p.name) ? p.address : `${p.name}, ${p.address}`
+}
+
 export default function PlaceInput({ label, placeholder, value, onChange, provider }: Props) {
-  const [text, setText] = useState(value?.name ?? '')
+  const [text, setText] = useState(lineOf(value))
   const [sugs, setSugs] = useState<PlaceSuggestion[]>([])
   const [open, setOpen] = useState(false)
   const [hi, setHi] = useState(0)
@@ -25,7 +36,7 @@ export default function PlaceInput({ label, placeholder, value, onChange, provid
   const sessionRef = useRef(`place-${Math.random().toString(36).slice(2)}`)
 
   useEffect(() => {
-    if (!dirtyRef.current) setText(value?.name ?? '')
+    if (!dirtyRef.current) setText(lineOf(value))
   }, [value])
 
   useEffect(() => {
@@ -66,7 +77,7 @@ export default function PlaceInput({ label, placeholder, value, onChange, provid
     dirtyRef.current = false
     try {
       const place = await provider.resolve(s.id, sessionRef.current)
-      setText(place.name)
+      setText(lineOf(place))
       onChange(place)
     } catch (e) {
       setNote((e as Error).message)

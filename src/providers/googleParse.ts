@@ -144,3 +144,27 @@ export function transitWindow(steps: TransitStep[]): { departureTime?: Date; arr
     arrivalTime: arr ? new Date(arr.getTime() + trailMin * 60_000) : undefined,
   }
 }
+
+/** One part of a geocoded address, as Google's Geocoder returns it. */
+export interface AddressPart {
+  long_name: string
+  short_name: string
+  types: string[]
+}
+
+/**
+ * Words for a point nobody named: the neighborhood with its city — "Adams,
+ * Seattle" — since a neighborhood with only its state could be anywhere in it.
+ * A city on its own takes its state instead. Without either, the address's
+ * first two parts. Empty when there's nothing to go on.
+ */
+export function pointLabel(parts: AddressPart[], formatted: string): string {
+  const pick = (type: string) => parts.find((c) => c.types.includes(type))
+  const area = pick('neighborhood') ?? pick('sublocality')
+  const city = pick('locality') ?? pick('postal_town')
+  const state = pick('administrative_area_level_1')
+  if (area && city && area.long_name !== city.long_name) return `${area.long_name}, ${city.long_name}`
+  const place = area ?? city
+  if (place) return state ? `${place.long_name}, ${state.short_name}` : place.long_name
+  return formatted.split(',').slice(0, 2).join(',').trim()
+}

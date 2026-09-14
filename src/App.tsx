@@ -671,7 +671,7 @@ function Planner() {
         </>
       )}
 
-      <SiteFooter />
+      <SiteFooter credit={provider.id === 'google'} />
 
       <LoadingOverlay message={busy} />
 

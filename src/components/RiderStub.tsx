@@ -98,7 +98,7 @@ export default function RiderStub({ data }: { data: RiderStubData }) {
 
       {!data.demo && (
         <div className="stub-credit">
-          <GoogleMapsCredit />
+          Powered by <GoogleMapsCredit />
         </div>
       )}
     </div>

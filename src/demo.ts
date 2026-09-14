@@ -140,7 +140,7 @@ export const DEMO_TRIPS: DemoTrip[] = [
         name: 'Theo',
         place: {
           name: "Theo's place",
-          address: 'Green Lake, Seattle, WA, USA',
+          address: 'Northgate, Seattle, WA, USA',
           location: { lat: 47.7061227, lng: -122.3258649 },
           placeId: 'ChIJn7o7cFYRkFQR2aZK1iTplW4',
         },

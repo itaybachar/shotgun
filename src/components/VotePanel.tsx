@@ -90,7 +90,7 @@ export default function VotePanel(p: Props) {
           {p.vote && (
             <button type="button" className="btn-quiet danger" disabled={p.saving} onClick={p.onWithdraw}>
               <Icon name="close" size={13} />
-              Take my vote back
+              take my vote back
             </button>
           )}
         </>

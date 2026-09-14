@@ -105,11 +105,12 @@ function returnLines(
     case 'direct':
       return [`• ${ft(t)} — ${drops} at your door`]
     case 'meet-driver':
+      // A car left at the driver's place is found when they get back there, not at home.
       return [
-        `• ${ft(plan.arrive)} — ${weTwo(s)} get back to ${point}`,
-        `• ~${ft(addMinutes(plan.arrive, opt.friendMin + opt.waitMin))} — you're home (${
-          opt.bringsOwnCar ? 'your car is right there' : summary || `your own way from ${s.mine}`
-        })`,
+        `• ${ft(plan.arrive)} — ${weTwo(s)} get back to ${point}${opt.bringsOwnCar ? ' — your car is right there' : ''}`,
+        `• ~${ft(addMinutes(plan.arrive, opt.friendMin + opt.waitMin))} — you're home${
+          opt.bringsOwnCar ? '' : ` (${summary || `your own way from ${s.mine}`})`
+        }`,
       ]
     case 'meet-drive':
       return [`• ${ft(t)} — ${drops} back at your car (${point})`]

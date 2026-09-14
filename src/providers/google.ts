@@ -13,6 +13,7 @@ import {
   coalesceWalks,
   msToMin,
   parseStep,
+  pointLabel,
   readTolls,
   toParkingInfo,
   toPoint,
@@ -512,17 +513,7 @@ export class GoogleProvider implements RoutingProvider {
     try {
       const res = await this.geo().geocode({ location: p })
       const first = res.results[0]
-      let name = ''
-      if (first) {
-        const comps = first.address_components
-        const pick = (type: string) => comps.find((c) => c.types.includes(type))
-        const locality =
-          pick('neighborhood') ?? pick('sublocality') ?? pick('locality') ?? pick('postal_town')
-        const state = pick('administrative_area_level_1')
-        name = locality
-          ? `${locality.long_name}${state ? ', ' + state.short_name : ''}`
-          : first.formatted_address.split(',').slice(0, 2).join(',')
-      }
+      const name = first ? pointLabel(first.address_components, first.formatted_address) : ''
       const label = name ? `near ${name}` : key
       this.describeCache.set(key, label)
       return label

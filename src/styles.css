@@ -436,11 +436,6 @@ input[type='range'] {
   color: #fff;
 }
 
-.results-credit {
-  margin-top: 22px;
-  text-align: right;
-}
-
 /* ---------- site footer ---------- */
 .site-foot {
   display: flex;
@@ -889,10 +884,6 @@ input[type='range'] {
 
 .carpool-join .check-row {
   margin: 4px 0 16px;
-}
-
-.link-btn.danger:hover {
-  color: var(--danger);
 }
 
 .plan-outline ul {

@@ -37,7 +37,6 @@ import Icon, { IconSprite } from './Icons'
 import PersonCard from './PersonCard'
 import { DriverPick, MAX_PEOPLE, cardColor } from './PeopleEditor'
 import ShareButton from './ShareButton'
-import GoogleMapsCredit from './GoogleMapsCredit'
 import SiteFooter from './SiteFooter'
 import TripsButton from './TripsButton'
 import WhereWhen, { useTripTimeZone } from './WhereWhen'
@@ -502,16 +501,11 @@ export default function CarpoolPage({ id }: { id: string }) {
                   <button type="button" className="btn-secondary" disabled={busy} onClick={() => void saveTripEdit()}>
                     Save
                   </button>
-                  <button type="button" className="link-btn" onClick={() => setTripEdit(null)}>
+                  <button type="button" className="btn-quiet" onClick={() => setTripEdit(null)}>
                     cancel
                   </button>
                 </div>
               </div>
-            )}
-            {provider.id === 'google' && (
-              <p className="results-credit">
-                <GoogleMapsCredit />
-              </p>
             )}
             <div className="share-row">
               <ShareButton
@@ -549,11 +543,11 @@ export default function CarpoolPage({ id }: { id: string }) {
                       <button type="button" className="btn-secondary" disabled={busy} onClick={() => void saveEdit()}>
                         Save
                       </button>
-                      <button type="button" className="link-btn" onClick={() => setEditing(null)}>
+                      <button type="button" className="btn-quiet" onClick={() => setEditing(null)}>
                         cancel
                       </button>
                       <span className="flex-spacer" />
-                      <button type="button" className="link-btn danger" disabled={busy} onClick={() => void leave(sp.id)}>
+                      <button type="button" className="btn-quiet danger" disabled={busy} onClick={() => void leave(sp.id)}>
                         {sp.id === keys.me ? 'leave the carpool' : `remove ${sp.name}`}
                       </button>
                     </div>
@@ -633,7 +627,7 @@ export default function CarpoolPage({ id }: { id: string }) {
                   <button type="button" className="btn-primary" disabled={busy} onClick={() => void submitJoin()}>
                     {busy ? 'JOINING…' : "I'M IN"}
                   </button>
-                  <button type="button" className="link-btn" onClick={() => setJoining(null)}>
+                  <button type="button" className="btn-quiet" onClick={() => setJoining(null)}>
                     cancel
                   </button>
                 </div>
@@ -659,7 +653,7 @@ export default function CarpoolPage({ id }: { id: string }) {
         </>
       )}
 
-      <SiteFooter />
+      <SiteFooter credit={provider.id === 'google'} />
     </div>
   )
 }

@@ -1168,7 +1168,7 @@ export default function CarpoolPlan({
             <b>Your changes aren't live yet.</b> Nobody else sees them until you replan.
           </span>
           <span className="flex-spacer" />
-          <button type="button" className="link-btn" disabled={!!busy} onClick={onDiscardDraft}>
+          <button type="button" className="btn-quiet" disabled={!!busy} onClick={onDiscardDraft}>
             discard
           </button>
         </div>
@@ -1183,11 +1183,11 @@ export default function CarpoolPlan({
             <b>Some lookups failed, so this plan wasn't sent.</b>
           </span>
           <span className="flex-spacer" />
-          <button type="button" disabled={!!busy} onClick={() => void planIt(unsent.keepSaved)}>
+          <button type="button" className="btn-quiet" disabled={!!busy} onClick={() => void planIt(unsent.keepSaved)}>
             try again
           </button>
           {!carpool.stale && (
-            <button type="button" disabled={!!busy} onClick={() => void sendAnyway()}>
+            <button type="button" className="btn-quiet" disabled={!!busy} onClick={() => void sendAnyway()}>
               send anyway
             </button>
           )}

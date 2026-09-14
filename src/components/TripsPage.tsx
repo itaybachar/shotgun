@@ -138,7 +138,7 @@ export default function TripsPage() {
         )}
       </section>
 
-      <SiteFooter />
+      <SiteFooter credit={provider.id === 'google'} />
     </div>
   )
 }
