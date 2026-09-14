@@ -929,6 +929,116 @@ input[type='range'] {
   margin-top: 14px;
 }
 
+/* The rider's options, between their Maps links and their ticket. The header
+   folds the list away once they've voted, and says what they voted for. */
+.vote-panel {
+  margin: 24px 0 30px;
+}
+
+.options-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--rule);
+  font-family: var(--f-display);
+  font-weight: 800;
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.options-head h3 {
+  flex: 1 1 14rem;
+  font: inherit;
+}
+
+.vote-panel.open .options-head {
+  margin-bottom: 14px;
+}
+
+.options-toggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: none;
+  border: none;
+  padding: 4px 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.options-toggle span {
+  flex: 1;
+}
+
+.options-toggle svg {
+  flex: none;
+  color: var(--faint);
+  transition: transform 0.15s ease, color 0.15s;
+}
+
+.options-toggle:hover svg {
+  color: var(--amber);
+}
+
+.options-toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.options-note {
+  margin-top: 6px;
+}
+
+.vote-panel .line {
+  margin: 18px 0 6px;
+}
+
+/* A small action beside the content rather than the page's next step: the
+   share buttons' outline and type, a size down. */
+.btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  background: none;
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  font-family: var(--f-display);
+  font-weight: 600;
+  font-size: 0.76rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.btn-quiet:hover:not(:disabled) {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.btn-quiet.danger:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.btn-quiet:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .options-toggle svg {
+    transition: none;
+  }
+}
+
 .plan-map {
   margin: 14px 0 18px;
 }

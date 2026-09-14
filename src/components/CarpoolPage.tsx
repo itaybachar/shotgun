@@ -115,7 +115,9 @@ export default function CarpoolPage({ id }: { id: string }) {
     () => ({
       send: (msg) => {
         const socket = socketRef.current
-        if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg))
+        if (socket?.readyState !== WebSocket.OPEN) return false
+        socket.send(JSON.stringify(msg))
+        return true
       },
       listen: (fn) => {
         relayListeners.current.add(fn)

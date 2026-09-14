@@ -40,6 +40,7 @@ import {
 } from '../planTrip'
 import {
   decisionOf,
+  matchesDecision,
   planHome,
   rebuildDirection,
   rebuildEveryone,
@@ -49,6 +50,7 @@ import {
   type Rebuilt,
   type VoteChoice,
 } from '../engine/rebuild'
+import { votePhrase } from '../engine/riderCopy'
 import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
 import { planDirection, type DirectionInput, type DirectionResult } from '../engine/optimizer'
 import { resolveTripTimeZone } from '../engine/timezone'
@@ -137,17 +139,12 @@ function storedOf(o: TravelOption, now: number): StoredDecision {
 function relayedFrom(r: { bundle: PlanBundle }): Record<string, RelayedOptions> {
   const plain = (o: TravelOption): TravelOption => ({ ...o, noSeatReason: undefined })
   // The way there only: the way home follows whichever one they end up with.
-  return Object.fromEntries(r.bundle.out.friendPlans.map((fp) => [fp.friendId, { out: fp.options.map(plain) }]))
-}
-
-/** Waits for `ready` to come true, for at most `ms`. */
-async function within(ms: number, ready: () => boolean): Promise<boolean> {
-  const until = Date.now() + ms
-  while (Date.now() < until) {
-    if (ready()) return true
-    await new Promise((r) => setTimeout(r, 100))
-  }
-  return ready()
+  return Object.fromEntries(
+    r.bundle.out.friendPlans.map((fp) => [
+      fp.friendId,
+      { out: fp.options.map(plain), ...(fp.failures?.length ? { incomplete: true } : {}) },
+    ]),
+  )
 }
 
 /** A stored decision as the engine takes it. Matching needs where, not what it's called. */
@@ -298,10 +295,12 @@ export default function CarpoolPlan({
     basedOn: number
   } | null>(null)
   const current = myOptions && plan && myOptions.basedOn === plan.basedOn ? myOptions : null
-  const [voting, setVoting] = useState(false)
+  // The options block: open until the rider votes, folded after each vote,
+  // and whatever they last made it on this plan.
+  const [choicesOpen, setChoicesOpen] = useState<boolean | null>(null)
   const [saving, setSaving] = useState(false)
   const lastSent = useRef(0)
-  useEffect(() => setVoting(false), [plan?.basedOn])
+  useEffect(() => setChoicesOpen(null), [plan?.basedOn])
   // What the socket listener answers with, read at the moment a message lands
   // rather than whenever it last subscribed.
   const live = useRef({ plan, results, stale: !!carpool.stale, unsent: !!unsent, options: current })
@@ -586,6 +585,34 @@ export default function CarpoolPlan({
     // As above: the plan's version stands in for the plan.
   }, [basedOn, keys.admin, provider, showingResults, closure])
 
+  // A rider's options cost nothing when the organizer's page is open with the
+  // plan, so this page asks it as soon as it has the rider's times — once per
+  // plan. The socket may still be connecting, so it keeps trying for a few
+  // seconds, then gives the answer two; no answer, and the rider gets a button.
+  const askFor =
+    mine?.friend && plan && keys.me !== plan.driverId && !carpool.stale ? `${mine.friend.id}@${plan.basedOn}` : null
+  const [asking, setAsking] = useState(false)
+  useEffect(() => {
+    if (!askFor) return
+    let timer: number | undefined
+    let tries = 0
+    const ask = () => {
+      if (live.current.options) {
+        setAsking(false)
+      } else if (relay.send({ type: 'want-options' }) || ++tries >= 20) {
+        timer = window.setTimeout(() => setAsking(false), 2000)
+      } else {
+        timer = window.setTimeout(ask, 250)
+      }
+    }
+    setAsking(true)
+    ask()
+    return () => {
+      window.clearTimeout(timer)
+      setAsking(false)
+    }
+  }, [askFor, relay])
+
   /** Results as the carpool keeps them: who drives, and each rider's pick as a decision. */
   function planOf(r: Results): NewPlan {
     const now = Date.now()
@@ -611,25 +638,14 @@ export default function CarpoolPlan({
   }
 
   /**
-   * A rider asks how they could travel. The organizer's page answers for free
-   * if it's open with the plan; otherwise this browser works them out, which
-   * costs a share of the carpool's day.
+   * A rider's options, worked out in this browser because the organizer's page
+   * didn't hand them over. It costs a share of the carpool's day.
    */
-  async function openVoting() {
-    setVoting(true)
-    setError(null)
-    if (live.current.options) return
-    setBusy('Getting your options…')
-    relay.send({ type: 'want-options' })
-    const handed = await within(2000, () => live.current.options !== null)
-    setBusy(null)
-    if (!handed) await computeMyOptions()
-  }
-
   async function computeMyOptions() {
     const me = mine?.friend
-    if (!mine || !me || !keys.me || closure) return
+    if (!mine || !me || !keys.me || closure || live.current.options) return
     const token = tokenFor(keys, keys.me)
+    setError(null)
     setBusy('Working out your options…')
     try {
       if (provider.id === 'google' && !usingOwnKey()) {
@@ -643,10 +659,14 @@ export default function CarpoolPlan({
       // The same search the organizer's plan ran, for one rider: every way
       // there. The way home follows whichever one they vote for.
       const out = await planDirection(provider, { ...mine.outInput, friends: [me] }, setBusy)
-      const outOptions = out.friendPlans[0]?.options ?? []
+      const found = out.friendPlans[0]
       // The organizer's answer may have landed meanwhile; it's the same plan either way.
       if (!live.current.options && plan) {
-        setMyOptions({ options: { out: outOptions }, source: 'computed', basedOn: plan.basedOn })
+        setMyOptions({
+          options: { out: found?.options ?? [], ...(found?.failures?.length ? { incomplete: true } : {}) },
+          source: 'computed',
+          basedOn: plan.basedOn,
+        })
       }
     } catch (e) {
       if (!quotaHit(e)) setError(`Couldn't work out your options: ${(e as Error).message}`)
@@ -661,8 +681,12 @@ export default function CarpoolPlan({
     setSaving(true)
     const r = await castVote(id, keys.me, { out: storedOf(out, Date.now()) }, token)
     setSaving(false)
-    if (r.ok) onCarpool(r.value)
-    else setError(r.error)
+    if (!r.ok) {
+      setError(r.error)
+      return
+    }
+    onCarpool(r.value)
+    setChoicesOpen(false)
   }
 
   async function withdrawVote() {
@@ -1006,6 +1030,20 @@ export default function CarpoolPlan({
         })
       : null
 
+  // The rider's vote, in their words, from what's saved: it reads right even
+  // when the option it was for isn't on this page's list.
+  const myVote = keys.me ? votes?.[keys.me] : undefined
+  const myStoredVote = keys.me ? carpool.votes?.[keys.me] : undefined
+  const driverWord = mine?.driverName ?? driverSp?.name ?? 'the driver'
+  const myVotePhrase = (() => {
+    if (!myStoredVote) return undefined
+    const d = myStoredVote.out
+    const listed = myVote?.out ? current?.options.out.find((o) => matchesDecision(o, myVote.out!)) : undefined
+    const spot = listed?.meetingPoint?.name ?? (d.spot ? spots[placeKey(d.spot)] : undefined) ?? 'the meeting spot'
+    return votePhrase(d, driverWord, spot)
+  })()
+  const optionsOpen = choicesOpen ?? !myVote
+
   return (
     <section className="section">
       <LoadingOverlay message={busy} />
@@ -1074,7 +1112,9 @@ export default function CarpoolPlan({
         </div>
       )}
 
-      {stub && (
+      {/* A rider's page, top to bottom: the map, their Maps links, how they'd
+          rather travel, and their ticket. */}
+      {mine?.friend && !iAmDriving && (
         <div className="plan-mine">
           {(riderOut || riderRet) && (
             <div className="share-row">
@@ -1082,30 +1122,36 @@ export default function CarpoolPlan({
               {riderRet && <MapsButton href={riderRet} label="my way home in Maps" />}
             </div>
           )}
-          <RiderStub data={stub} />
+          {!results && !carpool.stale && (
+            <VotePanel
+              options={current?.options ?? null}
+              asking={asking}
+              incompleteNote={
+                current?.source === 'computed'
+                  ? "Some of your options couldn't be checked — your vote still counts."
+                  : `Some of your options couldn't be checked when ${carpool.trip.organizerName} planned — your vote still counts.`
+              }
+              friendName={mine.friend.name}
+              organizerName={carpool.trip.organizerName}
+              driverName={driverWord}
+              roundTrip={!!mine.retInput}
+              vote={myVote}
+              votePhrase={myVotePhrase}
+              open={optionsOpen}
+              onToggle={() => setChoicesOpen(!optionsOpen)}
+              onSeeOptions={() => {
+                setChoicesOpen(true)
+                void computeMyOptions()
+              }}
+              busy={!!busy}
+              saving={saving}
+              onVote={(o) => void vote(o)}
+              onWithdraw={() => void withdrawVote()}
+            />
+          )}
+          {stub && <RiderStub data={stub} />}
         </div>
       )}
-
-      {mine?.friend && !iAmDriving && !results && !carpool.stale &&
-        (voting && current ? (
-          <VotePanel
-            options={current.options}
-            friendName={mine.friend.name}
-            organizerName={carpool.trip.organizerName}
-            driverName={mine.driverName}
-            vote={keys.me ? votes?.[keys.me] : undefined}
-            saving={saving}
-            onVote={(o) => void vote(o)}
-            onWithdraw={() => void withdrawVote()}
-            onClose={() => setVoting(false)}
-          />
-        ) : (
-          <div className="plan-mine">
-            <button type="button" className="btn-secondary" disabled={!!busy} onClick={() => void openVoting()}>
-              {keys.me && votes?.[keys.me] ? 'Change how you want to get there' : 'How do you want to get there?'}
-            </button>
-          </div>
-        ))}
 
       {keys.admin && hasDraft && (
         <div className="notice draft-bar" role="status">

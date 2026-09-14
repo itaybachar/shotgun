@@ -19,6 +19,12 @@ describe('handing options over between pages', () => {
     expect(out).not.toContain('the-admin-token')
   })
 
+  it("passes on what the rider's page needs to know about a list, as it was sent", async () => {
+    const riders = { pPriya000: { out: [], incomplete: true } }
+    const out = await relayMessage(JSON.stringify({ ...options, riders }), adminHash, hash)
+    expect(JSON.parse(out!).riders).toEqual(riders)
+  })
+
   it('drops options from anyone but the organizer', async () => {
     expect(await relayMessage(JSON.stringify({ ...options, token: 'a-guess' }), adminHash, hash)).toBeNull()
     expect(await relayMessage(JSON.stringify({ ...options, token: undefined }), adminHash, hash)).toBeNull()

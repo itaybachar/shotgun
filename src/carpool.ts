@@ -62,10 +62,11 @@ export interface CarpoolView {
   staleBecause?: string
 }
 
-/** One rider's ways of travelling, as the organizer's plan found them. Never stored. */
+/** One rider's ways there, as a plan found them. Never stored. */
 export interface RelayedOptions {
   out: TravelOption[]
-  ret?: TravelOption[]
+  /** Some of their lookups failed, so ways that exist may be missing. */
+  incomplete?: boolean
 }
 
 /** What pages pass each other through the carpool's socket — see worker/carpool/relay.ts. */
@@ -77,7 +78,8 @@ export type RelayMessage =
 export type OutgoingRelay = RelayMessage | (Extract<RelayMessage, { type: 'options' }> & { token: string })
 
 export interface Relay {
-  send: (msg: OutgoingRelay) => void
+  /** False when there's no open socket to send it on. */
+  send: (msg: OutgoingRelay) => boolean
   /** Returns the unsubscribe. */
   listen: (fn: (msg: RelayMessage) => void) => () => void
 }
