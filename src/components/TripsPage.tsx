@@ -17,6 +17,7 @@ import {
   type CarpoolView,
   type TripRow,
 } from '../carpool'
+import Dot from './Dot'
 import Icon, { IconSprite } from './Icons'
 import SiteFooter from './SiteFooter'
 
@@ -40,13 +41,32 @@ function TripList({ rows, names }: { rows: TripRow[]; names: Record<string, stri
                 {t.title || names[placeKey(t.destination)] || 'A trip'}
               </span>
               <span className="trip-when">
-                {dayLabel(t.eventDate)} · arrive by {clockLabel(t.arriveBy)}
-                {r.past ? ' · over' : ''}
+                {dayLabel(t.eventDate)}
+                <Dot />
+                arrive by {clockLabel(t.arriveBy)}
+                {r.past && (
+                  <>
+                    <Dot />
+                    over
+                  </>
+                )}
               </span>
               <span className="trip-meta">
-                {count} {count === 1 ? 'person' : 'people'} · {ROLE[r.role]}
-                {r.carpool.plan ? '' : ' · not planned yet'}
-                {r.carpool.stale ? ' · needs a new plan' : ''}
+                {count} {count === 1 ? 'person' : 'people'}
+                <Dot />
+                {ROLE[r.role]}
+                {!r.carpool.plan && (
+                  <>
+                    <Dot />
+                    not planned yet
+                  </>
+                )}
+                {r.carpool.stale && (
+                  <>
+                    <Dot />
+                    needs a new plan
+                  </>
+                )}
               </span>
             </a>
           </li>

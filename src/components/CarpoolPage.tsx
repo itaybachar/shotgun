@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GoogleProvider } from '../providers/google'
 import { MockProvider } from '../providers/mock'
 import { countingProvider } from '../providers/counting'
@@ -34,6 +34,7 @@ import {
   type RelayMessage,
 } from '../carpool'
 import CarpoolPlan from './CarpoolPlan'
+import Dot from './Dot'
 import Icon, { IconSprite } from './Icons'
 import PersonCard from './PersonCard'
 import { DriverPick, MAX_PEOPLE, cardColor } from './PeopleEditor'
@@ -481,16 +482,29 @@ export default function CarpoolPage({ id }: { id: string }) {
             {shown.trip.title && <h2 className="carpool-title">{shown.trip.title}</h2>}
             <p className="carpool-meta">
               <Icon name="flag" size={15} />
+              {/* Each fact stays whole, so a narrow screen breaks between them
+                  and never leaves "way" or a dot starting a line. */}
               <span>
-                <b>{destinationName}</b> · {dayLabel(shown.trip.eventDate)} · arrive by{' '}
-                {clockLabel(shown.trip.arriveBy)}
-                {shown.trip.roundTrip
-                  ? ` · home at ${clockLabel(shown.trip.returnAt)}${
-                      shown.trip.returnDate && shown.trip.returnDate !== shown.trip.eventDate
-                        ? ` on ${dayLabel(shown.trip.returnDate)}`
-                        : ''
-                    }`
-                  : ' · one way'}
+                {[
+                  <b key="where">{destinationName}</b>,
+                  dayLabel(shown.trip.eventDate),
+                  `arrive by ${clockLabel(shown.trip.arriveBy)}`,
+                  shown.trip.roundTrip
+                    ? `home at ${clockLabel(shown.trip.returnAt)}${
+                        shown.trip.returnDate && shown.trip.returnDate !== shown.trip.eventDate
+                          ? ` on ${dayLabel(shown.trip.returnDate)}`
+                          : ''
+                      }`
+                    : 'one way',
+                ].map((fact, i, all) => (
+                  <Fragment key={i}>
+                    <span className="meta-fact">
+                      {fact}
+                      {i < all.length - 1 && <Dot />}
+                    </span>
+                    {i < all.length - 1 && <wbr />}
+                  </Fragment>
+                ))}
               </span>
             </p>
             {keys.admin && !tripEdit && (
@@ -601,7 +615,8 @@ export default function CarpoolPage({ id }: { id: string }) {
                     )}
                   </div>
                   <p className="person-line">
-                    {start ? `from ${start}` : 'hasn’t said where from yet'} ·{' '}
+                    {start ? `from ${start}` : 'hasn’t said where from yet'}
+                    <Dot />
                     {sp.canDrive ? `can drive, ${sp.seats} seat${sp.seats === 1 ? '' : 's'}` : 'no car'}
                   </p>
                 </div>

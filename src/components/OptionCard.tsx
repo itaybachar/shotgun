@@ -3,6 +3,7 @@ import { fmtDur, fmtUSD } from '../engine/schedule'
 import { voice } from '../engine/voice'
 import { roughHome } from '../engine/rebuild'
 import type { OptionCopy } from '../engine/riderCopy'
+import Dot from './Dot'
 import Icon, { vehicleIcon, type IconName } from './Icons'
 
 /**
@@ -101,10 +102,19 @@ export default function OptionCard({
           <Icon name="pin" size={14} />
           {/* don't echo the name when the address already opens with it */}
           <span className="where-text">
-            {o.meetingPoint.address?.startsWith(o.meetingPoint.name)
-              ? o.meetingPoint.address
-              : o.meetingPoint.name +
-                (o.meetingPoint.address ? ` · ${o.meetingPoint.address}` : '')}
+            {o.meetingPoint.address?.startsWith(o.meetingPoint.name) ? (
+              o.meetingPoint.address
+            ) : (
+              <>
+                {o.meetingPoint.name}
+                {o.meetingPoint.address && (
+                  <>
+                    <Dot />
+                    {o.meetingPoint.address}
+                  </>
+                )}
+              </>
+            )}
           </span>
         </span>
       )}

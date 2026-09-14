@@ -456,6 +456,14 @@ input[type='range'] {
   text-decoration: none;
 }
 
+/* The credit reads like the footer around it rather than shining out of it.
+   Google names white, #1F1F1F or #5E5E5E at 4.5:1 contrast; on this ground
+   only white clears the contrast, and this grey keeps it legible (about 5.4:1). */
+.foot-credit,
+.foot-credit .gmp-credit {
+  color: var(--muted);
+}
+
 .foot-link {
   background: none;
   border: none;
@@ -921,6 +929,22 @@ input[type='range'] {
 
 .carpool-meta b {
   color: var(--ink);
+}
+
+.meta-fact {
+  white-space: nowrap;
+}
+
+/* The dot between facts (Dot.tsx): even room either side, since the body
+   font's space beside it is too narrow. */
+.dot {
+  margin: 0 0.45em;
+}
+
+/* Where & when, open under the line it changes: a clear gap before its first label. */
+.trip-edit {
+  margin-top: 16px;
+  padding-top: 18px;
 }
 
 .person-name {
@@ -1490,6 +1514,12 @@ input[type='range'] {
 .rider-head .from {
   color: var(--faint);
   font-size: 0.85rem;
+}
+
+.rider-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .flex-spacer {
@@ -2509,13 +2539,48 @@ input[type='range'] {
     padding-bottom: 11px;
   }
 
-  /* The rider's action row wraps instead of running off the edge. */
+  /* A rider's name on one row, their two actions on the next, splitting it —
+     rather than wrapping one button at a time. */
   .rider-head .flex-spacer {
     display: none;
   }
 
   .rider-head {
-    row-gap: 8px;
+    row-gap: 10px;
+  }
+
+  .rider-actions {
+    flex: 1 1 100%;
+  }
+
+  .rider-actions > * {
+    flex: 1;
+    justify-content: center;
+  }
+
+  /* The credit on a line of its own, the links together under it. */
+  .foot-credit {
+    flex-basis: 100%;
+  }
+
+  .foot-credit-sep {
+    display: none;
+  }
+
+  /* The meter's four figures as two rows of two, not three and a stray. */
+  .readout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* The blind wraps instead of cutting off when it was planned. */
+  .blind {
+    white-space: normal;
+    line-height: 1.7;
+  }
+
+  .computed-at {
+    display: block;
+    margin-left: 0;
   }
 
   /* headline keeps its own line instead of wrapping around the hint */

@@ -12,6 +12,7 @@ import { googleTollsError, googleTollsUnavailable } from '../providers/google'
 import ShareButton from './ShareButton'
 import { friendColor } from './PeopleEditor'
 import OptionCard from './OptionCard'
+import Dot from './Dot'
 import MapView from './MapView'
 import SchematicView from './SchematicView'
 import type { RiderStubData } from './RiderStub'
@@ -223,7 +224,11 @@ export default function ResultsView({
             <div className="cell">
               <div className="cell-lab">DRIVE</div>
               <div className="cell-val">{Math.round(plan.driverRoute.durationMin)}</div>
-              <div className="cell-sub">min · {fmtMiles(plan.driverRoute.distanceKm)}</div>
+              <div className="cell-sub">
+                min
+                <Dot />
+                {fmtMiles(plan.driverRoute.distanceKm)}
+              </div>
             </div>
             <div className="cell">
               <div className="cell-lab">EACH</div>
@@ -348,36 +353,39 @@ export default function ResultsView({
                     </button>
                   )}
                   <span className="flex-spacer" />
-                  {riderUrl && (
-                    <a
-                      className="share-btn"
-                      href={riderUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <Icon name="nav" size={15} />
-                      their route
-                    </a>
-                  )}
-                  {/* The ticket carries the answer, not the question: opening
-                      it renders the stub straight from the URL and plans
-                      nothing, so sending it to three people costs no quota. */}
-                  {combined.out && shareArgs.outOption && (
-                    <button
-                      type="button"
-                      className="share-btn"
-                      onClick={() =>
-                        setTicket({
-                          name: friend.name,
-                          stub: stubFromPlan(shareArgs),
-                          text: friendShareText(shareArgs),
-                        })
-                      }
-                    >
-                      <Icon name="ticket" size={15} />
-                      send ticket
-                    </button>
-                  )}
+                  {/* Together, so on a phone they take a row of their own and split it. */}
+                  <div className="rider-actions">
+                    {riderUrl && (
+                      <a
+                        className="share-btn"
+                        href={riderUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <Icon name="nav" size={15} />
+                        their route
+                      </a>
+                    )}
+                    {/* The ticket carries the answer, not the question: opening
+                        it renders the stub straight from the URL and plans
+                        nothing, so sending it to three people costs no quota. */}
+                    {combined.out && shareArgs.outOption && (
+                      <button
+                        type="button"
+                        className="share-btn"
+                        onClick={() =>
+                          setTicket({
+                            name: friend.name,
+                            stub: stubFromPlan(shareArgs),
+                            text: friendShareText(shareArgs),
+                          })
+                        }
+                      >
+                        <Icon name="ticket" size={15} />
+                        send ticket
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {fp.error && <div className="error-strip">{fp.error}</div>}
@@ -531,7 +539,11 @@ export default function ResultsView({
                 <div className="panel-title">Trip costs</div>
                 <div className="costs">
                   <span className="costs-big">{fmtUSD(plan.costPerPersonUSD)}</span>
-                  <span className="costs-sub">each · {plan.occupants} in the car</span>
+                  <span className="costs-sub">
+                    each
+                    <Dot />
+                    {plan.occupants} in the car
+                  </span>
                 </div>
                 <div className="costs-rows">
                   <div>

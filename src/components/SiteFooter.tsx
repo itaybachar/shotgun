@@ -16,10 +16,12 @@ export default function SiteFooter({ credit = false }: { credit?: boolean }) {
     <footer className="site-foot">
       {credit && (
         <>
-          <span>
+          <span className="foot-credit">
             Powered by <GoogleMapsCredit />
           </span>
-          <span aria-hidden="true">·</span>
+          <span className="foot-credit-sep" aria-hidden="true">
+            ·
+          </span>
         </>
       )}
       <button type="button" className="foot-link" onClick={() => setHelping(true)}>
