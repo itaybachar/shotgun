@@ -31,4 +31,21 @@ export class PlanBudget extends DurableObject<Env> {
     await this.ctx.storage.put({ [dayKey]: addUnits(used.day, cost), [monthKey]: addUnits(used.month, cost) })
     return verdict
   }
+
+  /**
+   * One more of something capped per Pacific day, if it fits. Kept in an
+   * instance of its own (feedback asks for one named "feedback"), so its keys
+   * never meet the Google counts or their sweep.
+   */
+  async countToday(max: number): Promise<boolean> {
+    const key = `count:${pacificKeys(new Date()).day}`
+    const done = (await this.ctx.storage.get<number>(key)) ?? 0
+    if (done >= max) return false
+    if (done === 0) {
+      const stale = [...(await this.ctx.storage.list()).keys()].filter((k) => k !== key)
+      if (stale.length) await this.ctx.storage.delete(stale)
+    }
+    await this.ctx.storage.put(key, done + 1)
+    return true
+  }
 }

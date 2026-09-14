@@ -11,7 +11,7 @@ interface TurnstileApi {
 
 let loading: Promise<TurnstileApi> | null = null
 
-/** Cloudflare's script, loaded once and only when someone starts a carpool. */
+/** Cloudflare's script, loaded once and only when someone saves a trip or sends feedback. */
 function load(): Promise<TurnstileApi> {
   loading ??= new Promise((resolve, reject) => {
     const script = document.createElement('script')
@@ -32,11 +32,18 @@ function load(): Promise<TurnstileApi> {
 }
 
 /**
- * The check that you're a person before a carpool is started. Reports its
- * token, or null once it expires or fails; each token is good for one try, so
- * the parent remounts this (a new `key`) after a refused attempt.
+ * The check that you're a person before a carpool is started or feedback is
+ * sent. Reports its token, or null once it expires or fails; each token is good
+ * for one try, so the parent remounts this (a new `key`) after a refused attempt.
+ * `action` labels the check in Cloudflare's analytics.
  */
-export default function Turnstile({ onToken }: { onToken: (token: string | null) => void }) {
+export default function Turnstile({
+  onToken,
+  action = 'start-carpool',
+}: {
+  onToken: (token: string | null) => void
+  action?: string
+}) {
   const box = useRef<HTMLDivElement | null>(null)
   const report = useRef(onToken)
   report.current = onToken
@@ -50,7 +57,7 @@ export default function Turnstile({ onToken }: { onToken: (token: string | null)
         if (gone || !box.current) return
         id = api.render(box.current, {
           sitekey: SITE_KEY,
-          action: 'start-carpool',
+          action,
           callback: (token: string) => report.current(token),
           'expired-callback': () => report.current(null),
           'error-callback': () => report.current(null),

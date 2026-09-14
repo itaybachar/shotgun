@@ -325,6 +325,7 @@ input {
 }
 
 input[type='text'],
+input[type='email'],
 input[type='date'],
 input[type='time'],
 input[type='number'],
@@ -439,8 +440,9 @@ input[type='range'] {
 /* ---------- site footer ---------- */
 .site-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   margin-top: 64px;
   padding-top: 16px;
   border-top: 1px solid var(--rule);
@@ -448,13 +450,95 @@ input[type='range'] {
   color: var(--faint);
 }
 
-.site-foot a {
+.site-foot a,
+.foot-link {
   color: var(--muted);
   text-decoration: none;
 }
 
-.site-foot a:hover {
+.foot-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.site-foot a:hover,
+.foot-link:hover {
   color: var(--amber);
+}
+
+/* ---------- help & feedback ---------- */
+.feedback-dialog {
+  width: min(500px, 100%);
+}
+
+.feedback-field {
+  margin-top: 18px;
+}
+
+.feedback-field textarea {
+  background: transparent;
+  border: 1px solid var(--rule);
+  color: var(--ink);
+  font-family: var(--f-body);
+  font-size: 1rem;
+  line-height: 1.45;
+  padding: 10px;
+  resize: vertical;
+  min-height: 7rem;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.feedback-field textarea:focus {
+  border-color: var(--amber);
+}
+
+.feedback-include {
+  margin-top: 18px;
+  font-size: 0.9rem;
+}
+
+.feedback-details {
+  margin: 8px 0 0 27px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.feedback-details summary {
+  cursor: pointer;
+}
+
+.feedback-details summary:hover {
+  color: var(--amber);
+}
+
+.feedback-details pre {
+  margin-top: 8px;
+  padding: 10px;
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--ground);
+  border: 1px solid var(--rule);
+  font-size: 0.76rem;
+}
+
+.feedback-dialog .turnstile-box {
+  margin-top: 16px;
+}
+
+.feedback-dialog .error-strip a {
+  color: inherit;
+}
+
+.feedback-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 18px;
 }
 
 /* toggle */

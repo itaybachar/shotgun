@@ -12,3 +12,9 @@ CARPOOLS=on
 # always-pass test secret; production has its own, set with
 # `npx wrangler secret put TURNSTILE_SECRET`.
 TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+
+# Where Help & feedback emails go: a destination address verified in Email
+# Routing (the one hello@ forwards to). Empty locally, feedback is refused and
+# the message is only logged; production sets it with
+# `npx wrangler secret put FEEDBACK_TO`.
+FEEDBACK_TO=

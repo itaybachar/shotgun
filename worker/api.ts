@@ -4,6 +4,7 @@ import { claimFromBudget } from './claim'
 import { ALL_MODES, planCost } from '../src/engine/cost'
 import { carpoolRoute } from './carpool/routes'
 import { carpoolPage } from './carpool/preview'
+import { feedbackRoute } from './feedback'
 
 /**
  * The Worker's whole surface. It only ever sees /api/* and /carpool/* —
@@ -17,6 +18,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   if (pathname === '/api/carpools' || pathname.startsWith('/api/carpools/')) {
     return carpoolRoute(request, env, pathname)
   }
+  if (pathname === '/api/feedback') return feedbackRoute(request, env)
 
   if (pathname === '/api/tz' || pathname === '/api/arrival' || pathname === '/api/plan') {
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405)

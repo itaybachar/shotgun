@@ -38,6 +38,7 @@ import PersonCard from './PersonCard'
 import { DriverPick, MAX_PEOPLE, cardColor } from './PeopleEditor'
 import ShareButton from './ShareButton'
 import SiteFooter from './SiteFooter'
+import { setFeedbackContext } from '../feedback'
 import TripsButton from './TripsButton'
 import WhereWhen, { useTripTimeZone } from './WhereWhen'
 
@@ -105,6 +106,30 @@ export default function CarpoolPage({ id }: { id: string }) {
   // What the page shows: the saved carpool with the organizer's draft over it.
   // For anyone without a draft it's simply the carpool.
   const shown = carpool && withDraft(carpool, draft)
+
+  // What a feedback message says about this trip: how far it got and who's
+  // asking — the id finds the rest. Never a key.
+  useEffect(() => {
+    setFeedbackContext('trip', {
+      id,
+      loaded: load.kind === 'ok' ? 'yes' : load.kind,
+      ...(carpool
+        ? {
+            role: keys.admin ? 'organizer' : keys.me ? 'member' : 'visitor',
+            people: carpool.people.length,
+            plan: carpool.plan ? (carpool.stale ? `out of date (${carpool.staleBecause ?? 'changed'})` : 'planned') : 'none yet',
+            version: carpool.version,
+            date: carpool.trip.eventDate,
+            'arrive by': carpool.trip.arriveBy,
+            'round trip': carpool.trip.roundTrip,
+            'Shotgun picks the driver': !!carpool.trip.autoDriver,
+            'unsaved changes': !draftIsEmpty(draft),
+          }
+        : {}),
+      routes: provider.id === 'google' ? 'Google' : 'demo',
+    })
+    return () => setFeedbackContext('trip', null)
+  }, [id, load, carpool, keys, draft, provider])
 
   // The same socket carries options between pages for voting (see
   // CarpoolPlan): a stable channel onto whichever connection is current.

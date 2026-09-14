@@ -18,6 +18,10 @@ export default defineConfig(({ mode }) => {
     // The Cloudflare plugin runs worker/ in the Workers runtime during dev and
     // builds it alongside the app, so /api behaves locally the way it deploys.
     plugins: [react(), cloudflare()],
+    // Which build a feedback message came from: the commit Workers Builds built.
+    define: {
+      __APP_VERSION__: JSON.stringify(process.env.WORKERS_CI_COMMIT_SHA?.slice(0, 7) ?? 'local'),
+    },
     environments: {
       // The legal pages are plain HTML so they read without JavaScript; the
       // Worker serves /privacy and /terms from these files. Scoped to the client

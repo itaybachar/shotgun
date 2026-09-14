@@ -178,6 +178,19 @@ changes where or when) on the trip's page. Each carpool is a Durable Object
 - **Off switch.** `CARPOOLS` in `wrangler.jsonc` and `VITE_CARPOOLS` in `.env.production`. Off, the
   form plans in place, as it did before trips were saved.
 
+## Help & feedback
+
+Every page's footer opens a form (`src/components/FeedbackDialog.tsx`) whose message is emailed to
+the site's inbox by `POST /api/feedback` (`worker/feedback.ts`), through Email Routing's
+`send_email` binding. Unless the sender unticks it, a note about the page goes with it
+(`src/feedback.ts`): its path, the version, the trip's id and state, the warnings on screen, and
+errors the browser caught — never keys, or anything after `#`. It takes a Turnstile check and
+stops at `FEEDBACK_DAY` a Pacific day.
+
+- **Set up once:** the destination must be an address verified in Email Routing (the one hello@
+  forwards to): `npx wrangler secret put FEEDBACK_TO`. Unset, the form says it can't send, points
+  at hello@shotgunride.app, and the message still lands in the Worker's logs.
+
 ## Limits
 
 - Transit fares aren't available, so transit options show time only.

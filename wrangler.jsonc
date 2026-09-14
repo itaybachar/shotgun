@@ -29,6 +29,10 @@
     { "tag": "v1", "new_sqlite_classes": ["PlanBudget"] },
     { "tag": "v2", "new_sqlite_classes": ["Carpool"] }
   ],
+  // Help & feedback (worker/feedback.ts) emails the site's inbox through Email
+  // Routing, which only sends to a verified destination address: that address
+  // is the FEEDBACK_TO secret, so it stays out of the repo.
+  "send_email": [{ "name": "FEEDBACK" }],
   "vars": {
     // The site-wide Google budget (worker/budget.ts), per Pacific day and per
     // calendar month. Day caps mirror the Google Cloud console's daily quotas;
@@ -47,6 +51,10 @@
     // out every way they could travel to vote on (also from the budget).
     "CARPOOL_PLANS_DAY": "5",
     "CARPOOL_REBUILDS_DAY": "40",
-    "CARPOOL_OPTIONS_DAY": "12"
+    "CARPOOL_OPTIONS_DAY": "12",
+    // Feedback emails come from this address on the Email Routing domain, at
+    // most this many a Pacific day.
+    "FEEDBACK_FROM": "feedback@shotgunride.app",
+    "FEEDBACK_DAY": "50"
   }
 }

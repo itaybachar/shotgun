@@ -33,6 +33,7 @@ import { readStubHash } from './engine/stubLink'
 import StubPage from './components/StubPage'
 import ErrorBoundary from './components/ErrorBoundary'
 import SiteFooter from './components/SiteFooter'
+import { setFeedbackContext } from './feedback'
 import type { DemoTrip } from './demo'
 import TripForm from './components/TripForm'
 import ResultsView from './components/ResultsView'
@@ -225,6 +226,23 @@ function Planner() {
   useEffect(() => {
     document.documentElement.dataset.skin = skin
   }, [skin])
+
+  // What a feedback message says about the trip being planned here: its shape,
+  // not anyone's address.
+  useEffect(() => {
+    setFeedbackContext('trip form', {
+      destination: destination?.name,
+      date: eventDate,
+      'arrive by': arriveBy,
+      'round trip': roundTrip,
+      people: people.length,
+      'with a start': people.filter((p) => p.start).length,
+      'Shotgun picks the driver': autoDriver,
+      'plan on screen': !!bundle,
+      routes: provider.id === 'google' ? 'Google' : 'demo',
+    })
+    return () => setFeedbackContext('trip form', null)
+  }, [destination, eventDate, arriveBy, roundTrip, people, autoDriver, bundle, provider])
 
   function setSkin(next: Skin) {
     setSkinState(next)
