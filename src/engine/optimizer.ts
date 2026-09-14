@@ -51,9 +51,10 @@ export interface DirectionInput {
  */
 export function optionTitle(
   kind: OptionKind,
-  o: { isReturn: boolean; driverName?: string; drives?: boolean },
+  o: { isReturn: boolean; driverName?: string; drives?: boolean; riderMode?: 'transit' | 'driving' },
 ): string {
   const d = voice(o.driverName)
+  const theirs = d.self ? 'yours' : d.whose
   switch (kind) {
     case 'direct':
       return o.isReturn ? 'Door drop-off' : 'Door pickup'
@@ -62,13 +63,14 @@ export function optionTitle(
     case 'meet-drive':
       return o.isReturn ? 'Drop at their car' : `Drive & park on ${d.whose} route`
     case 'meet-driver':
-      return o.drives
-        ? o.isReturn
-          ? 'They drive their own car home from yours'
-          : `They drive to ${d.who}, car stays`
-        : o.isReturn
-          ? 'They head home from yours'
-          : `They come to ${d.who}`
+      if (o.drives) return o.isReturn ? `They drive their own car home from ${theirs}` : `They drive to ${d.who}, car stays`
+      // Without a car of their own, how they get there is the whole difference
+      // between these options, so the title says it.
+      if (o.riderMode === 'transit') {
+        return o.isReturn ? `They take transit home from ${theirs}` : `They take transit to ${d.who}`
+      }
+      if (o.riderMode === 'driving') return o.isReturn ? `They cab home from ${theirs}` : `They cab to ${d.who}`
+      return o.isReturn ? `They head home from ${theirs}` : `They come to ${d.who}`
     case 'meet-taxi':
       return o.isReturn ? 'Cab home from drop point' : `Cab to ${d.whose} route`
     case 'full-transit':
@@ -701,7 +703,7 @@ async function planFriend(
         id: `${friend.id}:meet-driver${drives ? ':car' : ''}`,
         kind: 'meet-driver',
         friendId: friend.id,
-        title: optionTitle('meet-driver', { isReturn: false, driverName: input.driverName, drives }),
+        title: optionTitle('meet-driver', { isReturn: false, driverName: input.driverName, drives, riderMode: sub.mode }),
         meetingPoint: driverPlace,
         driverAddedMin: 0,
         friendMin: round1(sub.riderMin),

@@ -253,6 +253,8 @@ export default function CarpoolPlan({
   const [tab, setTab] = useState<Direction>('outbound')
   const [combinedBusy, setCombinedBusy] = useState(false)
   const pickSeq = useRef(0)
+  // Where a fresh plan starts on the page, so planning brings it into view.
+  const planTop = useRef<HTMLDivElement | null>(null)
   const plan = carpool.plan
 
   /** Whether an error was Google's quota. If so, the page closes rather than showing a failure. */
@@ -790,6 +792,7 @@ export default function CarpoolPlan({
       }
     }
     const dest = destination()
+    let shown = false
     setBusy('Firing up…')
     try {
       const tz = await zone(dest)
@@ -879,6 +882,7 @@ export default function CarpoolPlan({
       }
       setTab('outbound')
       setResults(next)
+      shown = true
       // Lookups that didn't come back leave options missing, and the picks may
       // have fallen back to something nobody would choose. That stays on this
       // page until the organizer tries again or sends it as it is.
@@ -892,6 +896,10 @@ export default function CarpoolPlan({
       if (!quotaHit(e)) setError((e as Error).message)
     } finally {
       setBusy(null)
+      // The button is at the foot of everything the plan just replaced: bring
+      // its top into view, as the planner does — once it's saved, so the
+      // notices above it have already gone.
+      if (shown) requestAnimationFrame(() => planTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     }
   }
 
@@ -1166,6 +1174,8 @@ export default function CarpoolPlan({
         </div>
       )}
 
+      <div ref={planTop} />
+
       {keys.admin && results && unsent && (
         <div className="notice draft-bar" role="status">
           <Icon name="warn" size={17} />
@@ -1218,6 +1228,7 @@ export default function CarpoolPlan({
             answer={view.answer}
             votes={votes}
             rebuilt={!results}
+            frozen={!!carpool.stale || (hasDraft && !unsent)}
           />
         </div>
       )}

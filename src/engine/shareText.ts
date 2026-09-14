@@ -229,31 +229,3 @@ function hashish(s: string): number {
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
   return h
 }
-
-export function fullPlanText(
-  destination: Place,
-  outPlan?: CombinedPlan,
-  retPlan?: CombinedPlan,
-  tz?: string | null,
-  driverUrl?: string | null,
-  demo?: boolean,
-): string {
-  const L: string[] = []
-  const line = (d: Date, who: string, text: string) =>
-    `• ${fmtTime(d, tz)} — ${who !== 'driver' ? `${who}: ` : ''}${text}`
-  if (outPlan) {
-    const ab = tzAbbrev(tz, outPlan.arrive)
-    L.push(
-      `🚗 Shotgun plan — ${dateLabel(outPlan.arrive, tz)} → ${destination.name}${ab ? ` (all times ${ab})` : ''}`,
-    )
-    for (const ev of outPlan.timeline) L.push(line(ev.time, ev.who, ev.text))
-    if (driverUrl) L.push(`🧭 the drive: ${driverUrl}`)
-    L.push(`⛽ ${fmtUSD(outPlan.costPerPersonUSD)}/head · ${outPlan.occupants} in the car`)
-  }
-  if (retPlan) {
-    L.push('', `🌙 Ride home — ${fmtDayTime(retPlan.depart, tz)}`)
-    for (const ev of retPlan.timeline) L.push(line(ev.time, ev.who, ev.text))
-  }
-  L.push('', signOff(demo))
-  return L.join('\n')
-}

@@ -8,7 +8,7 @@ import type {
   TravelOption,
 } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
-import { buildCombined, rankOptions, type DirectionInput } from './optimizer'
+import { buildCombined, optionTitle, rankOptions, type DirectionInput } from './optimizer'
 
 const SETTINGS: CostSettings = {
   mpg: 25,
@@ -44,6 +44,18 @@ function opt(
 }
 
 const kinds = (options: TravelOption[]) => options.map((o) => o.kind)
+
+describe('what an option is called', () => {
+  it("says how a rider without a car of their own gets to the driver's place", () => {
+    expect(optionTitle('meet-driver', { isReturn: false, riderMode: 'transit' })).toBe('They take transit to you')
+    expect(optionTitle('meet-driver', { isReturn: false, riderMode: 'driving', driverName: 'Arjun' })).toBe('They cab to Arjun')
+    expect(optionTitle('meet-driver', { isReturn: true, riderMode: 'driving' })).toBe('They cab home from yours')
+    expect(optionTitle('meet-driver', { isReturn: true, riderMode: 'transit', driverName: 'Arjun' })).toBe(
+      "They take transit home from Arjun's",
+    )
+    expect(optionTitle('meet-driver', { isReturn: false, drives: true, riderMode: 'driving' })).toBe('They drive to you, car stays')
+  })
+})
 
 describe('rankOptions', () => {
   it('orders by driver minutes times the weight, plus the rider door to door', () => {

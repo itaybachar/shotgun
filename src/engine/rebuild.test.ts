@@ -187,7 +187,14 @@ describe('the organizer\'s page after a refresh', () => {
   it('names every kind of option exactly as the planner does', async () => {
     const p = await organizerPlan('Tenafly → Mountain Creek')
     for (const o of p.chosenOut) {
-      expect(optionTitle(o.kind, { isReturn: false, driverName: p.outInput.driverName, drives: o.bringsOwnCar })).toBe(o.title)
+      expect(
+        optionTitle(o.kind, {
+          isReturn: false,
+          driverName: p.outInput.driverName,
+          drives: o.bringsOwnCar,
+          riderMode: o.riderMode,
+        }),
+      ).toBe(o.title)
     }
   })
 })

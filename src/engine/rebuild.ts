@@ -297,7 +297,12 @@ export async function rebuildEveryone(
     riders.map(async (f): Promise<TravelOption> => {
       const d = decisions[f.id]
       const own = await ownLeg(provider, f, d, input, car)
-      const title = optionTitle(d.kind, { isReturn, driverName: input.driverName, drives: !!d.bringsOwnCar })
+      const title = optionTitle(d.kind, {
+        isReturn,
+        driverName: input.driverName,
+        drives: !!d.bringsOwnCar,
+        riderMode: d.riderMode,
+      })
       // No route for their side just now: the car's side still shows, and the
       // card says what's missing rather than showing a journey of nothing.
       if (own.sketch) {
@@ -390,7 +395,12 @@ export function mirrorHome(pick: TravelOption, friend: Friend, input: DirectionI
   const { sketch: _, ...home } = sketchOf(friend, d, input)
   const o: TravelOption = {
     ...home,
-    title: optionTitle(d.kind, { isReturn: true, driverName: input.driverName, drives: !!d.bringsOwnCar }),
+    title: optionTitle(d.kind, {
+      isReturn: true,
+      driverName: input.driverName,
+      drives: !!d.bringsOwnCar,
+      riderMode: d.riderMode,
+    }),
     friendMin: pick.friendMin,
     waitMin: 0,
     reason: '',

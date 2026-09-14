@@ -1065,6 +1065,15 @@ input[type='range'] {
   margin: 18px 0 4px;
 }
 
+/* A folded rider's vote for a way other than their pick, lined up with the cards. */
+.vote-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-left: 34px;
+}
+
 .rebuilt-bar {
   display: flex;
   flex-wrap: wrap;

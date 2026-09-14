@@ -5,7 +5,7 @@ import type { PlanBundle, Selections } from '../planBundle'
 import { failuresOf, type DriverAnswer, type RiderFailure } from '../planTrip'
 import { matchesDecision, type VoteChoice } from '../engine/rebuild'
 import { fmtDayTime, fmtDur, fmtMiles, fmtTime, fmtUSD, tzAbbrev } from '../engine/schedule'
-import { friendShareText, fullPlanText, stubFromPlan } from '../engine/shareText'
+import { friendShareText, stubFromPlan } from '../engine/shareText'
 import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
 import { voice } from '../engine/voice'
 import { googleTollsError, googleTollsUnavailable } from '../providers/google'
@@ -86,6 +86,8 @@ interface Props {
    * nothing to pick between.
    */
   rebuilt?: boolean
+  /** Nothing here can be picked just now: a draft or a change is waiting on a replan. */
+  frozen?: boolean
 }
 
 /**
@@ -154,10 +156,21 @@ export default function ResultsView({
   answer,
   votes,
   rebuilt,
+  frozen,
 }: Props) {
   // Keyed by direction and rider: expanding one rider's tail shouldn't expand
   // everyone's, and the outbound and return lists are separate questions.
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  // Riders folded to just their pick, so a settled plan isn't a wall of cards.
+  // A fresh plan opens everyone; picking for a rider folds them; results that
+  // can't be picked from fold everyone. Any rider opens again on a tap. The
+  // taps belong to the plan and freeze they were made on: a new plan starts
+  // over, and results that thaw untouched come back as they were.
+  const foldKey = `${computedAt?.getTime() ?? ''}:${!!frozen}`
+  const [folds, setFolds] = useState<{ key: string; riders: Record<string, boolean> }>({ key: foldKey, riders: {} })
+  const folded = (friendId: string) => (folds.key === foldKey ? folds.riders[friendId] : undefined) ?? !!frozen
+  const setFolded = (friendId: string, on: boolean) =>
+    setFolds((f) => ({ key: foldKey, riders: { ...(f.key === foldKey ? f.riders : {}), [friendId]: on } }))
   // Built when the button is pressed, from the picks on screen at that moment.
   const [ticket, setTicket] = useState<{ name: string; stub: RiderStubData; text: string } | null>(
     null,
@@ -223,21 +236,6 @@ export default function ResultsView({
       </div>
 
       <div className="share-row">
-        <ShareButton
-          label="share full plan"
-          icon="share"
-          title="Shotgun plan"
-          buildText={() =>
-            fullPlanText(
-              bundle.outInput.driverTo,
-              combined.out,
-              combined.ret,
-              tripTz,
-              plan ? driverRouteUrl(input, plan) : null,
-              providerId === 'mock',
-            )
-          }
-        />
         <ShareButton label="copy trip link" icon="link" buildText={buildTripLink} />
         {plan && (
           <a
@@ -330,12 +328,26 @@ export default function ResultsView({
               demo: providerId === 'mock',
               driverName: bundle.outInput.driverName,
             }
+            // The way home has one card each, following the way there: nothing to fold.
+            const foldable = !isReturn && fp.options.length > 1
+            const isFolded = foldable && folded(fp.friendId)
             return (
               <div className="rider" key={fp.friendId}>
                 <div className="rider-head">
                   <span className="friend-bar" style={{ background: friendColor(idx) }} />
                   <h3>{friend.name}</h3>
                   <span className="from">from {friend.place?.name}</span>
+                  {foldable && (
+                    <button
+                      type="button"
+                      className={`more-toggle ${isFolded ? '' : 'open'}`}
+                      aria-expanded={!isFolded}
+                      onClick={() => setFolded(fp.friendId, !isFolded)}
+                    >
+                      <Icon name="chevron" size={13} />
+                      {fp.options.length} ways
+                    </button>
+                  )}
                   <span className="flex-spacer" />
                   {riderUrl && (
                     <a
@@ -409,61 +421,75 @@ export default function ResultsView({
                   </div>
                 )}
 
-                <div className="line">
-                  {(() => {
-                    const key = `${dir}:${fp.friendId}`
-                    const open = !!expanded[key]
-                    const recId = recommendedId(fp.options)
-                    // A rider's own vote leads their list; everything after it
-                    // keeps the ranking's order, BEST included.
-                    const vote = isReturn ? undefined : votes?.[fp.friendId]?.out
-                    const votedId = vote ? fp.options.find((o) => matchesDecision(o, vote))?.id : undefined
-                    const ordered = votedId
-                      ? [...fp.options.filter((o) => o.id === votedId), ...fp.options.filter((o) => o.id !== votedId)]
-                      : fp.options
-                    // The pick, the recommendation and the vote always stay on
-                    // screen, however far down the list they sit — collapsing the
-                    // tail must never hide the option someone actually chose.
-                    const pinned = new Set([selMap[fp.friendId], recId, votedId].filter(Boolean))
-                    const shown = open
+                {(() => {
+                  const key = `${dir}:${fp.friendId}`
+                  const open = !!expanded[key]
+                  const recId = recommendedId(fp.options)
+                  // A rider's own vote leads their list; everything after it
+                  // keeps the ranking's order, BEST included.
+                  const vote = isReturn ? undefined : votes?.[fp.friendId]?.out
+                  const voted = vote ? fp.options.find((o) => matchesDecision(o, vote)) : undefined
+                  const votedId = voted?.id
+                  const ordered = votedId
+                    ? [...fp.options.filter((o) => o.id === votedId), ...fp.options.filter((o) => o.id !== votedId)]
+                    : fp.options
+                  // The pick, the recommendation and the vote always stay on
+                  // screen, however far down the list they sit — collapsing the
+                  // tail must never hide the option someone actually chose.
+                  const pinned = new Set([selMap[fp.friendId], recId, votedId].filter(Boolean))
+                  const shown = isFolded
+                    ? ordered.filter((o) => o.id === selMap[fp.friendId])
+                    : open
                       ? ordered
                       : ordered.filter((o, i) => i < VISIBLE_OPTIONS || pinned.has(o.id))
-                    const hidden = ordered.length - shown.length
-                    return (
-                      <>
-                        {shown.map((o) => (
-                          <OptionCard
-                            key={o.id}
-                            option={o}
-                            friendName={friend.name}
-                            driverName={bundle.outInput.driverName}
-                            direction={dir}
-                            selected={selMap[fp.friendId] === o.id}
-                            recommended={!rebuilt && !isReturn && o.id === recId}
-                            voted={o.id === votedId}
-                            onSelect={() => {
-                              // The way home follows the way there: nothing to pick.
-                              if (!isReturn) onSelect(dir, fp.friendId, o.id)
-                            }}
-                          />
-                        ))}
-                        {(hidden > 0 || open) && (
-                          <button
-                            type="button"
-                            className={`more-ways ${open ? 'open' : ''}`}
-                            aria-expanded={open}
-                            onClick={() => setExpanded((e) => ({ ...e, [key]: !open }))}
-                          >
-                            <Icon name="chevron" size={14} />
-                            {open
-                              ? 'show fewer ways'
-                              : `${hidden} more way${hidden === 1 ? '' : 's'} for ${friend.name}`}
-                          </button>
-                        )}
-                      </>
-                    )
-                  })()}
-                </div>
+                  const hidden = ordered.length - shown.length
+                  return (
+                    <>
+                      {shown.length > 0 && (
+                        <div className="line">
+                          {shown.map((o) => (
+                            <OptionCard
+                              key={o.id}
+                              option={o}
+                              friendName={friend.name}
+                              driverName={bundle.outInput.driverName}
+                              direction={dir}
+                              selected={selMap[fp.friendId] === o.id}
+                              recommended={!rebuilt && !isReturn && o.id === recId}
+                              voted={o.id === votedId}
+                              onSelect={() => {
+                                // The way home follows the way there: nothing to pick.
+                                if (isReturn) return
+                                onSelect(dir, fp.friendId, o.id)
+                                if (!rebuilt && !frozen) setFolded(fp.friendId, true)
+                              }}
+                            />
+                          ))}
+                          {!isFolded && (hidden > 0 || open) && (
+                            <button
+                              type="button"
+                              className={`more-ways ${open ? 'open' : ''}`}
+                              aria-expanded={open}
+                              onClick={() => setExpanded((e) => ({ ...e, [key]: !open }))}
+                            >
+                              <Icon name="chevron" size={14} />
+                              {open
+                                ? 'show fewer ways'
+                                : `${hidden} more way${hidden === 1 ? '' : 's'} for ${friend.name}`}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {/* Folded, a vote for another way still has to be seen. */}
+                      {isFolded && voted && votedId !== selMap[fp.friendId] && (
+                        <p className="person-line vote-line">
+                          <span className="vote-tag">VOTED</span>
+                          {voted.title}
+                        </p>
+                      )}
+                    </>
+                  )
+                })()}
               </div>
             )
           })}
