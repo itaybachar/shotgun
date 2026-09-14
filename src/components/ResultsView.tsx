@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { CombinedPlan, Direction, TravelOption } from '../types'
 import type { DirectionInput, DirectionResult } from '../engine/optimizer'
 import type { PlanBundle, Selections } from '../planBundle'
-import type { DriverAnswer } from '../planTrip'
+import { failuresOf, type DriverAnswer, type RiderFailure } from '../planTrip'
 import { matchesDecision, type VoteChoice } from '../engine/rebuild'
 import { fmtDayTime, fmtDur, fmtMiles, fmtTime, fmtUSD, tzAbbrev } from '../engine/schedule'
 import { friendShareText, fullPlanText, stubFromPlan } from '../engine/shareText'
@@ -115,6 +115,16 @@ function tollAtStop(plan: CombinedPlan, ev: CombinedPlan['timeline'][number]): n
   return stop?.tollsUSD && stop.tollsUSD > 0 ? stop.tollsUSD : null
 }
 
+/**
+ * Who's missing options, in one sentence. What failed goes to the console;
+ * nobody reads past the first line of a warning.
+ */
+function missingFor(failed: RiderFailure[]): string {
+  const names = [...new Set(failed.map((f) => f.name))]
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0]
+  return `Some options are missing for ${list}.`
+}
+
 function recommendedId(options: TravelOption[]): string | undefined {
   const open = (o: TravelOption) => !o.blockedReason && !o.noSeatReason
   return options.find((o) => open(o) && !o.strandsReason)?.id ?? options.find(open)?.id
@@ -167,6 +177,8 @@ export default function ResultsView({
 
   const blind = `${input.driverFrom.name.toUpperCase()} >>> ${input.driverTo.name.toUpperCase()}`
   const d = voice(bundle.outInput.driverName)
+  // Both directions at once: a failure on the tab nobody's looking at is still a hole in the plan.
+  const failed = failuresOf(bundle)
 
   return (
     <section className="section">
@@ -240,6 +252,15 @@ export default function ResultsView({
           </a>
         )}
       </div>
+
+      {failed.length > 0 && (
+        <div className="degraded-strip failures-summary">
+          <Icon name="warn" size={15} />
+          <span>
+            <b>{missingFor(failed)}</b>
+          </span>
+        </div>
+      )}
 
       {bundle.ret && (
         <div className="dir-tabs">
@@ -358,9 +379,7 @@ export default function ResultsView({
                   <div className="degraded-strip">
                     <Icon name="warn" size={15} />
                     <span>
-                      <b>{friend.name}'s options are incomplete.</b>{' '}
-                      {fp.failures.join('. ')}. Re-run to try again — the rest of this
-                      list is still sound, but it is not everything.
+                      <b>Some of {friend.name}'s options are missing.</b>
                     </span>
                   </div>
                 )}
@@ -371,7 +390,7 @@ export default function ResultsView({
                   <div className="degraded-strip">
                     <Icon name="warn" size={15} />
                     <span>
-                      <b>{friend.name} has no way in the saved plan.</b> See every option to look again.
+                      <b>{friend.name} has no way in the saved plan.</b>
                     </span>
                   </div>
                 )}
@@ -383,9 +402,9 @@ export default function ResultsView({
                   <div className="degraded-strip">
                     <Icon name="warn" size={15} />
                     <span>
-                      <b>No seat for {friend.name}.</b> {d.Whose} car takes {input.seats}, and
-                      they have no way of their own from where they are — someone else would
-                      have to drive them.
+                      <b>
+                        No seat for {friend.name} in {d.whose} car.
+                      </b>
                     </span>
                   </div>
                 )}

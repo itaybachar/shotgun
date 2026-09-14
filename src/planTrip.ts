@@ -186,6 +186,29 @@ export async function runPlan(
 /** The picks, taken from a planned trip, in the order the engine offered them. */
 export const picked = chosen
 
+/** One rider's lookups that failed in one direction. */
+export interface RiderFailure {
+  friendId: string
+  name: string
+  direction: Direction
+  failures: string[]
+}
+
+/**
+ * Every lookup that didn't come back, rider by rider, both ways. A plan with
+ * any of these is missing options it should have had — and the picks may have
+ * fallen back to something no one would choose — so it isn't handed to the
+ * group without someone saying so.
+ */
+export function failuresOf(p: { out: DirectionResult; ret?: DirectionResult; friends: Friend[] }): RiderFailure[] {
+  const name = (id: string) => p.friends.find((f) => f.id === id)?.name ?? 'Someone'
+  const of = (dir: DirectionResult | undefined, direction: Direction): RiderFailure[] =>
+    (dir?.friendPlans ?? [])
+      .filter((fp) => fp.failures?.length)
+      .map((fp) => ({ friendId: fp.friendId, name: name(fp.friendId), direction, failures: fp.failures ?? [] }))
+  return [...of(p.out, 'outbound'), ...of(p.ret, 'return')]
+}
+
 /**
  * A rider's pick changed. The new selections, with the ride home re-gated
  * against a new ride out, and which directions' car plans that touched.

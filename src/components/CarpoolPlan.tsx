@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import type { RoutingProvider } from '../providers/RoutingProvider'
+import { QuotaError, type RoutingProvider } from '../providers/RoutingProvider'
+import { googleQuotaExhausted, resetGoogleQuotaFlag } from '../providers/google'
+import { clearExhausted, currentClosure, markExhausted, type Closure } from '../quota'
 import type { CombinedPlan, Direction, Friend, Place, TravelOption } from '../types'
 import type { PlanBundle, Selections } from '../planBundle'
 import type { StoredVote } from '../carpool'
@@ -27,6 +29,7 @@ import { usingOwnKey } from '../devMode'
 import { loadSettings } from '../settings'
 import {
   combinedFor,
+  failuresOf,
   nextSelections,
   picked,
   planBestDriver,
@@ -55,6 +58,7 @@ import SchematicView from './SchematicView'
 import Icon from './Icons'
 import LoadingOverlay from './LoadingOverlay'
 import VotePanel from './VotePanel'
+import ClosedLine from './ClosedLine'
 
 interface Props {
   id: string
@@ -247,10 +251,30 @@ export default function CarpoolPlan({
   const [spots, setSpots] = useState<Record<string, string>>({})
   const [mine, setMine] = useState<Mine | null>(null)
   const [results, setResults] = useState<Results | null>(null)
+  // Results with lookups missing aren't handed to the group until the
+  // organizer says so; this remembers how to run them again.
+  const [unsent, setUnsent] = useState<{ keepSaved: boolean } | null>(null)
+  // Google's quota, spent: remembered on this device until it resets.
+  const [closure, setClosure] = useState<Closure | null>(() => currentClosure())
   const [tab, setTab] = useState<Direction>('outbound')
   const [combinedBusy, setCombinedBusy] = useState(false)
   const pickSeq = useRef(0)
   const plan = carpool.plan
+
+  /** Whether an error was Google's quota. If so, the page closes rather than showing a failure. */
+  const quotaHit = (e: unknown): boolean => {
+    if (!(e instanceof QuotaError) && !googleQuotaExhausted()) return false
+    markExhausted()
+    setClosure(currentClosure())
+    return true
+  }
+
+  function reopen() {
+    clearExhausted()
+    resetGoogleQuotaFlag()
+    setClosure(null)
+    setError(null)
+  }
 
   // Voting: a rider's own options, handed over by the organizer's page or
   // worked out here. Each set says which plan it belongs to, and only a set for
@@ -269,8 +293,8 @@ export default function CarpoolPlan({
   useEffect(() => setVoting(false), [plan?.basedOn])
   // What the socket listener answers with, read at the moment a message lands
   // rather than whenever it last subscribed.
-  const live = useRef({ plan, results, stale: !!carpool.stale, options: current })
-  live.current = { plan, results, stale: !!carpool.stale, options: current }
+  const live = useRef({ plan, results, stale: !!carpool.stale, unsent: !!unsent, options: current })
+  live.current = { plan, results, stale: !!carpool.stale, unsent: !!unsent, options: current }
 
   // Results stay on screen when a change overtakes them; they're only frozen
   // (see below), so nothing the organizer was looking at disappears.
@@ -335,9 +359,9 @@ export default function CarpoolPlan({
           return
         }
         // Someone wants theirs. Answered at most every few seconds, and only
-        // with results that still match the carpool.
-        const { results: r, plan: p, stale } = live.current
-        if (r && p && !stale && Date.now() - lastSent.current > 4000) sendOptions(r, p.basedOn)
+        // with results that still match the carpool — never a plan that wasn't sent.
+        const { results: r, plan: p, stale, unsent: held } = live.current
+        if (r && p && !stale && !held && Date.now() - lastSent.current > 4000) sendOptions(r, p.basedOn)
       }),
     // Everything else it needs comes from `live`, so it subscribes once per socket and person.
     [relay, keys.me, keys.admin],
@@ -437,7 +461,7 @@ export default function CarpoolPlan({
     setMine(null)
     // The organizer gets the whole plan back instead (below), and anyone
     // looking at full results already has every time.
-    if (!plan || carpool.stale || !keys.me || keys.admin || showingResults) return
+    if (!plan || carpool.stale || !keys.me || keys.admin || showingResults || closure) return
     const reader = keys.me
     let cancelled = false
     setBusy('Working out your times…')
@@ -474,7 +498,7 @@ export default function CarpoolPlan({
       }
     })()
       .catch((e) => {
-        if (!cancelled) setError(`Couldn't work out your times: ${(e as Error).message}`)
+        if (!cancelled && !quotaHit(e)) setError(`Couldn't work out your times: ${(e as Error).message}`)
       })
       .finally(() => {
         // A run that was overtaken leaves the overlay to the one that replaced it.
@@ -485,7 +509,7 @@ export default function CarpoolPlan({
       setBusy(null)
     }
     // The plan's version stands in for the plan; names only relabel it.
-  }, [basedOn, carpool.stale, keys.me, keys.admin, provider, showingResults])
+  }, [basedOn, carpool.stale, keys.me, keys.admin, provider, showingResults, closure])
 
   // The organizer's page after a reload: the saved plan with every rider's way
   // and real times, worked out again as a member's own times are. Kept apart
@@ -497,7 +521,7 @@ export default function CarpoolPlan({
     setRestored(null)
     // Worked out against the plan as it was saved. A change after that
     // doesn't take it away — it only freezes it, like fresh results.
-    if (!plan || carpool.stale || !keys.admin || showingResults) return
+    if (!plan || carpool.stale || !keys.admin || showingResults || closure) return
     const admin = keys.admin
     let cancelled = false
     let settled = false
@@ -526,7 +550,7 @@ export default function CarpoolPlan({
       })
     })()
       .catch((e) => {
-        if (!cancelled) setError(`Couldn't bring the plan back: ${(e as Error).message}`)
+        if (!cancelled && !quotaHit(e)) setError(`Couldn't bring the plan back: ${(e as Error).message}`)
       })
       .finally(() => {
         settled = true
@@ -538,7 +562,7 @@ export default function CarpoolPlan({
       if (!settled) setBusy(null)
     }
     // As above: the plan's version stands in for the plan.
-  }, [basedOn, keys.admin, provider, showingResults])
+  }, [basedOn, keys.admin, provider, showingResults, closure])
 
   /** Results as the carpool keeps them: who drives, and each rider's pick as a decision. */
   function planOf(r: Results): NewPlan {
@@ -582,7 +606,7 @@ export default function CarpoolPlan({
 
   async function computeMyOptions() {
     const me = mine?.friend
-    if (!mine || !me || !keys.me) return
+    if (!mine || !me || !keys.me || closure) return
     const token = tokenFor(keys, keys.me)
     setBusy('Working out your options…')
     try {
@@ -619,7 +643,7 @@ export default function CarpoolPlan({
         })
       }
     } catch (e) {
-      setError(`Couldn't work out your options: ${(e as Error).message}`)
+      if (!quotaHit(e)) setError(`Couldn't work out your options: ${(e as Error).message}`)
     } finally {
       setBusy(null)
     }
@@ -672,8 +696,10 @@ export default function CarpoolPlan({
 
   /** The organizer changed a pick: the car's plan again, then the carpool's copy. */
   async function onPick(dir: Direction, friendId: string, optionId: string) {
-    // Frozen results: a pick would save a plan that ignores what changed.
-    if (!results || carpool.stale || hasDraft) return
+    // Frozen results: a pick would save a plan that ignores what changed. A
+    // plan that wasn't sent was made with the draft, so its picks can change —
+    // they just wait to be sent with it.
+    if (!results || carpool.stale || (hasDraft && !unsent)) return
     const { sel, dirty } = nextSelections(results.bundle, results.sel, dir, friendId, optionId)
     setResults({ ...results, sel })
     const seq = ++pickSeq.current
@@ -683,9 +709,9 @@ export default function CarpoolPlan({
       if (seq !== pickSeq.current) return
       const next = { ...results, sel, combined: { ...results.combined, ...patch } }
       setResults(next)
-      await saveDecisions(next)
+      if (!unsent) await saveDecisions(next)
     } catch (e) {
-      if (seq === pickSeq.current) setError((e as Error).message)
+      if (seq === pickSeq.current && !quotaHit(e)) setError((e as Error).message)
     } finally {
       if (seq === pickSeq.current) setCombinedBusy(false)
     }
@@ -699,6 +725,13 @@ export default function CarpoolPlan({
   async function planIt(keepSaved = false) {
     if (!keys.admin) return
     setError(null)
+    // Closed until Google's quota resets; "try again" on the closed line reopens.
+    const closed = currentClosure()
+    if (closed) {
+      setClosure(closed)
+      return
+    }
+    resetGoogleQuotaFlag()
     const kept = keepSaved && plan && !carpool.stale && !hasDraft ? plan : null
     // Left to Shotgun, every plan re-decides: people join and change their
     // minds between one press and the next. Asking to see the options again
@@ -824,13 +857,40 @@ export default function CarpoolPlan({
       }
       setTab('outbound')
       setResults(next)
-      // With a draft, its edits and this plan go to the server together, so
-      // members see the new plan and never the taps before it. A plan that
-      // says what the saved one does isn't saved again: members' pages would
-      // only work out the same times twice. Its options still go round.
-      const unchanged = !hasDraft && !!plan && !carpool.stale && samePlan(planOf(next), plan)
-      const saved = hasDraft && draft ? await saveReplan(draft, next) : unchanged ? carpool : await saveDecisions(next)
-      if (saved?.plan) sendOptions(next, saved.plan.basedOn)
+      // Lookups that didn't come back leave options missing, and the picks may
+      // have fallen back to something nobody would choose. That stays on this
+      // page until the organizer tries again or sends it as it is.
+      if (failuresOf(next.bundle).length) {
+        setUnsent({ keepSaved: !!kept })
+        return
+      }
+      setUnsent(null)
+      await share(next)
+    } catch (e) {
+      if (!quotaHit(e)) setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /**
+   * Hands a plan to the group. With a draft, its edits and the plan go to the
+   * server together, so members see the new plan and never the taps before it.
+   * A plan that says what the saved one does isn't saved again: members' pages
+   * would only work out the same times twice. Its options still go round.
+   */
+  async function share(next: Results) {
+    const unchanged = !hasDraft && !!plan && !carpool.stale && samePlan(planOf(next), plan)
+    const saved = hasDraft && draft ? await saveReplan(draft, next) : unchanged ? carpool : await saveDecisions(next)
+    if (saved?.plan) sendOptions(next, saved.plan.basedOn)
+    return saved
+  }
+
+  async function sendAnyway() {
+    if (!results) return
+    setBusy('Sending the plan…')
+    try {
+      if (await share(results)) setUnsent(null)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -908,17 +968,21 @@ export default function CarpoolPlan({
   // What the organizer's results area shows: a plan made in this session, or
   // the saved one worked out again after a reload.
   const view = results ?? restored
-  const viewNote = !view
-    ? null
-    : hasDraft
-      ? results
+  const viewNote = (() => {
+    if (!view) return null
+    if (unsent && results) return 'Nothing here is shared until you send it.'
+    if (hasDraft) {
+      return results
         ? 'These options are from the current plan. Replan to see them with your changes.'
         : 'This is the current plan. Replan to see it with your changes.'
-      : carpool.stale
-        ? `${carpool.staleBecause ?? 'Something changed'} — ${results ? 'these options are' : 'this plan is'} from before. Replan to update ${results ? 'them' : 'it'}.`
-        : results
-          ? "Change anyone's pick below and it's saved for the whole carpool as you go."
-          : 'Showing the saved plan. Every other option comes back when you plan again.'
+    }
+    if (carpool.stale) {
+      return `${carpool.staleBecause ?? 'Something changed'} — ${results ? 'these options are' : 'this plan is'} from before. Replan to update ${results ? 'them' : 'it'}.`
+    }
+    return results
+      ? "Change anyone's pick below and it's saved for the whole carpool as you go."
+      : 'Showing the saved plan. Every other option comes back when you plan again.'
+  })()
 
   const iAmDriving = !!plan && keys.me === plan.driverId
   // A rider's own leg, both ways. Null for a door pickup — there's nowhere to
@@ -1061,14 +1125,34 @@ export default function CarpoolPlan({
         </div>
       )}
 
+      {keys.admin && results && unsent && (
+        <div className="notice draft-bar" role="status">
+          <Icon name="warn" size={17} />
+          <span>
+            <b>Some lookups failed, so this plan wasn't sent.</b>
+          </span>
+          <span className="flex-spacer" />
+          <button type="button" disabled={!!busy} onClick={() => void planIt(unsent.keepSaved)}>
+            try again
+          </button>
+          {!carpool.stale && (
+            <button type="button" disabled={!!busy} onClick={() => void sendAnyway()}>
+              send anyway
+            </button>
+          )}
+        </div>
+      )}
+
+      {closure && <ClosedLine closure={closure} onRetry={reopen} />}
+
       {view?.combined.out && (
         <div
-          className={`carpool-results ${carpool.stale || hasDraft ? 'frozen' : ''} ${results ? '' : 'rebuilt'}`}
+          className={`carpool-results ${carpool.stale || (hasDraft && !unsent) ? 'frozen' : ''} ${results ? '' : 'rebuilt'}`}
         >
           {!results && !carpool.stale && !hasDraft ? (
             <div className="rebuilt-bar">
               <p className="person-line">{viewNote}</p>
-              <button type="button" className="btn-secondary" disabled={!!busy} onClick={() => void planIt(true)}>
+              <button type="button" className="btn-secondary" disabled={!!busy || !!closure} onClick={() => void planIt(true)}>
                 See every option
               </button>
             </div>
@@ -1098,7 +1182,7 @@ export default function CarpoolPlan({
       )}
 
       {keys.admin && (
-        <button type="button" className="btn-primary" disabled={!!busy} onClick={() => void planIt()}>
+        <button type="button" className="btn-primary" disabled={!!busy || !!closure} onClick={() => void planIt()}>
           {busy
             ? busy.toUpperCase()
             : hasDraft

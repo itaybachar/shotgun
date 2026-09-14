@@ -44,6 +44,19 @@ export interface PlaceSuggestion {
   secondary?: string
 }
 
+/**
+ * Google refused a call for quota. Not a missing option: the engine lets it
+ * through its catch-and-carry-on blocks, so a plan stops where it is instead
+ * of finishing without everything that lookup would have found — the way a
+ * spent cap once sent three riders home by bus without their cars.
+ */
+export class QuotaError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'QuotaError'
+  }
+}
+
 export interface RoutingProvider {
   readonly id: 'google' | 'mock'
   readonly label: string

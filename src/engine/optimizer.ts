@@ -14,7 +14,7 @@ import type {
   TransitStep,
   TravelOption,
 } from '../types'
-import type { RoutingProvider } from '../providers/RoutingProvider'
+import { QuotaError, type RoutingProvider } from '../providers/RoutingProvider'
 import { dedupeSamples, haversineKm, mapLimit, nearestFraction, samplePath } from './geo'
 import { addMinutes, fmtDur, minutesBetween } from './schedule'
 import { gasCostUSD, splitEvenUSD } from './gas'
@@ -170,6 +170,17 @@ const SAMPLE_FRACTIONS = [0.15, 0.3, 0.5, 0.7, 0.85]
 const DEPART_SLACK_MIN = 10
 const round1 = (n: number) => Math.round(n * 10) / 10
 const round2 = (n: number) => Math.round(n * 100) / 100
+
+/**
+ * Every lookup that fails is carried on past — one missing option shouldn't
+ * sink a plan — except a spent quota, which would quietly take every later
+ * lookup with it. That one goes up and stops the plan. Either way Google's own
+ * words go to the console, since nothing on the page can show them.
+ */
+function lookupFailed(e: unknown, what: string): void {
+  if (e instanceof QuotaError) throw e
+  console.warn(`[shotgun] ${what} failed:`, e instanceof Error ? e.message : e)
+}
 
 /**
  * Ranking rule: one driver-minute costs `driverWeight` rider-minutes, and the
@@ -460,7 +471,8 @@ async function bestTransitMeetup(
       departureTime: host.depart,
     })
     if (dr) hostAddedMin = Math.max(0, dr.durationMin - host.base.durationMin) + loadMin
-  } catch {
+  } catch (e) {
+    lookupFailed(e, 'Detour to the transit meetup')
     // keep the buffer-only estimate
   }
 
@@ -563,6 +575,7 @@ async function planFriend(
       })
     }
   } catch (e) {
+    lookupFailed(e, `${friend.name}'s door ${isReturn ? 'drop-off' : 'pickup'}`)
     failures.push(`Door ${isReturn ? 'drop-off' : 'pickup'} lookup failed`)
   }
 
@@ -594,6 +607,7 @@ async function planFriend(
       toDriverDrive = finite(rows[candidates.length])
       selfDrive = finite(rows[candidates.length + 1])
     } catch (e) {
+      lookupFailed(e, `${friend.name}'s drive times`)
       failures.push('Drive times unavailable, so driving and cab options are missing')
     }
   }
@@ -647,7 +661,8 @@ async function planFriend(
         try {
           const dr = await driverRouteVia(spot.location)
           if (dr) driverAdded = Math.max(0, dr.durationMin - base.durationMin) + loadMin
-        } catch {
+        } catch (e) {
+          lookupFailed(e, `Detour to ${friend.name}'s parking spot`)
           // keep the buffer-only estimate
         }
         const fraction = nearestFraction(base.path, spot.location)
@@ -703,6 +718,7 @@ async function planFriend(
         riderTotalMin: round1(riderTotalVia(fraction, friendMin, 0)),
       })
     } catch (e) {
+      lookupFailed(e, `Dropping ${friend.name} back at their car`)
       failures.push('Could not check dropping them back at their car')
     }
   }
@@ -761,7 +777,8 @@ async function planFriend(
             warnings: [],
           })
         }
-      } catch {
+      } catch (e) {
+        lookupFailed(e, `${friend.name}'s transit to the driver`)
         // transit sub-mode simply unavailable
       }
     }
@@ -868,7 +885,8 @@ async function planFriend(
         try {
           const dr = await driverRouteVia(spot.location)
           if (dr) driverAdded = Math.max(0, dr.durationMin - base.durationMin) + loadMin
-        } catch {
+        } catch (e) {
+          lookupFailed(e, `Detour to ${friend.name}'s cab meetup`)
           // keep the buffer-only estimate
         }
         const fraction = nearestFraction(base.path, spot.location)
@@ -933,7 +951,8 @@ async function planFriend(
           riderTotalMin: round1(r.durationMin),
         })
       }
-    } catch {
+    } catch (e) {
+      lookupFailed(e, `${friend.name}'s transit`)
       failures.push('Transit lookup failed, so transit options are missing')
     }
   }
@@ -957,7 +976,8 @@ async function planFriend(
         loadMin,
         candidates,
       )
-    } catch {
+    } catch (e) {
+      lookupFailed(e, `${friend.name}'s transit meetup scan`)
       failures.push('Transit meetup scan failed, so a mid-route rendezvous is missing')
     }
     if (meetup) {

@@ -1,12 +1,13 @@
 import type { LatLng, Place, RouteResult } from '../types'
 import { fetchArrivalPoint, fetchTimeZone } from '../api'
-import type {
-  MatrixEntry,
-  MatrixRequest,
-  PlaceRef,
-  PlaceSuggestion,
-  RouteRequest,
-  RoutingProvider,
+import {
+  QuotaError,
+  type MatrixEntry,
+  type MatrixRequest,
+  type PlaceRef,
+  type PlaceSuggestion,
+  type RouteRequest,
+  type RoutingProvider,
 } from './RoutingProvider'
 import {
   coalesceWalks,
@@ -388,7 +389,10 @@ export class GoogleProvider implements RoutingProvider {
         return this.routeWithRetry(request, attempt + 1)
       }
       // Retries are spent, or another call already latched: the day's budget.
-      if (isQuotaSignal(tag)) quotaExhausted = true
+      if (isQuotaSignal(tag)) {
+        quotaExhausted = true
+        throw new QuotaError(`Route request refused: ${tag.trim()}`)
+      }
       throw new Error(`Route request failed: ${tag.trim()}`)
     }
   }
@@ -459,7 +463,10 @@ export class GoogleProvider implements RoutingProvider {
         await sleep(1200 * (attempt + 1))
         return this.matrixImpl(origins, destinations, req, attempt + 1)
       }
-      if (isQuotaSignal(tag)) quotaExhausted = true
+      if (isQuotaSignal(tag)) {
+        quotaExhausted = true
+        throw new QuotaError(`Matrix request refused: ${tag.trim()}`)
+      }
       throw e
     }
     return (matrix.rows ?? []).map((row: any) =>

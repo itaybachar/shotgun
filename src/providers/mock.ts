@@ -1,14 +1,29 @@
 import type { LatLng, ParkingInfo, Place, RouteResult, TransitStep } from '../types'
-import type {
-  MatrixEntry,
-  MatrixRequest,
-  PlaceRef,
-  PlaceSuggestion,
-  RouteRequest,
-  RoutingProvider,
+import {
+  QuotaError,
+  type MatrixEntry,
+  type MatrixRequest,
+  type PlaceRef,
+  type PlaceSuggestion,
+  type RouteRequest,
+  type RoutingProvider,
 } from './RoutingProvider'
 import { haversineKm } from '../engine/geo'
 import { addMinutes, minutesBetween } from '../engine/schedule'
+
+/**
+ * A dev build's way to see what Google's failures do to the pages without
+ * spending anything: set localStorage `shotgun.mockFail` to `matrix` to fail
+ * every matrix lookup, or `quota` to refuse them as a spent quota.
+ */
+function mockFailure(): string | null {
+  if (!import.meta.env.DEV) return null
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage.getItem('shotgun.mockFail')
+  } catch {
+    return null
+  }
+}
 
 /** Free / paid / unknown, in the proportions Google actually returns them. */
 const DEMO_PARKING: (ParkingInfo | undefined)[] = [
@@ -343,6 +358,9 @@ export class MockProvider implements RoutingProvider {
     destinations: LatLng[],
     req: MatrixRequest,
   ): Promise<MatrixEntry[][]> {
+    const failure = mockFailure()
+    if (failure === 'quota') throw new QuotaError('Demo: quota refused (shotgun.mockFail)')
+    if (failure === 'matrix') throw new Error('Demo: matrix lookup failed (shotgun.mockFail)')
     // Transit is answered by running the mock's own itinerary model per pair.
     // Free here, and it means the transit-matrix path can be exercised offline
     // rather than only against the live provider.
