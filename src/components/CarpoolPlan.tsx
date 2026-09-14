@@ -266,12 +266,26 @@ export default function CarpoolPlan({
     return true
   }
 
-  function reopen() {
-    clearExhausted()
-    resetGoogleQuotaFlag()
-    setClosure(null)
-    setError(null)
+  /** Whether the site-wide budget said no. If so, this device closes until the time it gave. */
+  const budgetClosed = (v: { ok: boolean; scope?: 'day' | 'month'; resetAt?: string }): boolean => {
+    if (v.ok) return false
+    const until = v.resetAt ? new Date(v.resetAt) : null
+    markExhausted(until && !Number.isNaN(until.getTime()) ? until : undefined, v.scope === 'month' ? 'month' : 'day')
+    setClosure(currentClosure())
+    return true
   }
+
+  // Closed until a known moment, so nothing to press: it reopens on time.
+  useEffect(() => {
+    if (!closure) return
+    const wait = Math.min(2 ** 31 - 1, Math.max(0, closure.until.getTime() - Date.now()))
+    const t = window.setTimeout(() => {
+      clearExhausted()
+      resetGoogleQuotaFlag()
+      setClosure(null)
+    }, wait)
+    return () => window.clearTimeout(t)
+  }, [closure])
 
   // Voting: a rider's own options, handed over by the organizer's page or
   // worked out here. Each set says which plan it belongs to, and only a set for
@@ -472,6 +486,10 @@ export default function CarpoolPlan({
           if (!cancelled) setError(claim?.error ?? "Couldn't work out your times.")
           return
         }
+        if (!claim.value.ok) {
+          if (!cancelled) budgetClosed(claim.value)
+          return
+        }
       }
       const t = await savedTrip(plan, reader)
       if (!t) return
@@ -530,6 +548,10 @@ export default function CarpoolPlan({
         const claim = await claimCarpool(id, 'rebuild', admin)
         if (!claim.ok) {
           if (!cancelled) setError(claim.error)
+          return
+        }
+        if (!claim.value.ok) {
+          if (!cancelled) budgetClosed(claim.value)
           return
         }
       }
@@ -616,10 +638,7 @@ export default function CarpoolPlan({
           setError(claim?.error ?? "Couldn't work out your options.")
           return
         }
-        if (!claim.value.ok) {
-          setError(`Today's plans are used up across Shotgun — vote when ${carpool.trip.organizerName} has the plan open.`)
-          return
-        }
+        if (budgetClosed(claim.value)) return
       }
       // The same search the organizer's plan ran, for one rider: every way
       // there. The way home follows whichever one they vote for.
@@ -707,7 +726,7 @@ export default function CarpoolPlan({
   async function planIt(keepSaved = false) {
     if (!keys.admin) return
     setError(null)
-    // Closed until Google's quota resets; "try again" on the closed line reopens.
+    // Closed until the budget resets; the page reopens on its own when it does.
     const closed = currentClosure()
     if (closed) {
       setClosure(closed)
@@ -760,25 +779,22 @@ export default function CarpoolPlan({
       // key spend nothing of the deployment's. Returns what to tell the
       // organizer, or null when the plan may go ahead.
       const spends = provider.id === 'google' && !usingOwnKey()
-      const takeAPlan = async (): Promise<string | null> => {
-        if (!spends) return null
+      // Whether the plan may go ahead. A refusal has already been shown: the
+      // trip's own daily cap as an error, the site's budget as the closed line.
+      const takeAPlan = async (quiet = false): Promise<boolean> => {
+        if (!spends) return true
         const claim = await claimCarpool(id, 'plan', keys.admin as string)
-        if (!claim.ok) return claim.error
-        if (claim.value.ok) return null
-        const back = claim.value.resetAt ? new Date(claim.value.resetAt) : null
-        return `Today's plans are used up across Shotgun${
-          back ? ` — they're back ${back.toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''
-        }.`
+        if (!claim.ok) {
+          if (!quiet) setError(claim.error)
+          return false
+        }
+        return !budgetClosed(claim.value)
       }
       // Current results with nothing changed since this session planned: every
       // lookup is still in the provider's cache, so planning again spends
       // nothing and takes nothing from the day.
       const cached = !!results && !carpool.stale && !hasDraft
-      const refused = cached ? null : await takeAPlan()
-      if (refused) {
-        setError(refused)
-        return
-      }
+      if (!cached && !(await takeAPlan())) return
       // The results talk to the driver as "you" only when that's who planned.
       const driverName = driver && driver.id !== keys.me ? driver.name : undefined
       const settings = loadSettings()
@@ -799,7 +815,7 @@ export default function CarpoolPlan({
               ...(votes && carpool.driverId ? { votes, votesDriverId: carpool.driverId } : {}),
             },
             setBusy,
-            cached ? undefined : async () => !(await takeAPlan()),
+            cached ? undefined : () => takeAPlan(true),
           )
         : null
       const planned =
@@ -1122,7 +1138,7 @@ export default function CarpoolPlan({
         </div>
       )}
 
-      {closure && <ClosedLine closure={closure} onRetry={reopen} />}
+      {closure && <ClosedLine closure={closure} />}
 
       {view?.combined.out && (
         <div

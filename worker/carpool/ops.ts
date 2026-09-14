@@ -69,24 +69,31 @@ export function carpoolOps(store: StateStore) {
     vote: (personId: string, vote: Omit<StoredVote, 'at'> | null, tokenHash: string | null) =>
       apply((s) => castVote(s, personId, vote, tokenHash, Date.now())),
     /**
-     * A share of this carpool's day. `riders` comes back with it — what the
-     * plan is about to cost the app's shared budget is a fact about the
-     * carpool, not something its organizer's browser should be trusted to say.
+     * A share of this carpool's day, and the facts that size its share of the
+     * app's Google budget — what the work is about to cost is a fact about the
+     * carpool, not something a browser should be trusted to say.
      */
     async claim(
       kind: ClaimKind,
       tokenHash: string | null,
       day: string,
       caps: Caps,
-    ): Promise<Result<{ riders: number }>> {
+    ): Promise<Result<{ going: number; roundTrip: boolean; autoDriver: boolean; organizer: boolean }>> {
       const s = await store.get()
       if (!s) return { ok: false, status: 404, error: 'No such carpool.' }
       const r = claimUsage(s, await store.getUsage(), kind, tokenHash, day, caps)
       if (!r.ok) return r
       await store.putUsage(r.value)
-      // Everyone with a starting point, less whoever drives.
-      const going = s.members.filter((m) => m.person.start).length
-      return { ok: true, value: { riders: Math.max(0, going - 1) } }
+      return {
+        ok: true,
+        value: {
+          // Everyone with a starting point.
+          going: s.members.filter((m) => m.person.start).length,
+          roundTrip: s.trip.roundTrip,
+          autoDriver: !!s.trip.autoDriver,
+          organizer: !!tokenHash && tokenHash === s.adminHash,
+        },
+      }
     },
   }
 }

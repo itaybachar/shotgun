@@ -3,6 +3,7 @@ import { crossSite, json } from '../http'
 import type { CarpoolOps } from './ops'
 import { expiresAt } from './expiry'
 import { claimFromBudget, limit } from '../claim'
+import { ALL_MODES, optionsCost, planCost, rebuildCost } from '../../src/engine/cost'
 import { isPerson } from '../turnstile'
 import { pacificKeys } from '../budget'
 import {
@@ -75,12 +76,19 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
       }
       const r = await carpool.claim(kind, await bearer(request), pacificKeys(new Date()).day, caps)
       if (!r.ok) return reply(r)
-      // A carpool's plan is a plan: it draws on the app's shared budget too, and
-      // a carload draws more of it than a pair do. One rider's options are one
-      // rider's worth of planning.
-      if (kind === 'plan') return json(await claimFromBudget(env, r.value.riders))
-      if (kind === 'options') return json(await claimFromBudget(env, 1))
-      return json({ ok: true })
+      // Everything a carpool page does with Google draws on the app's shared
+      // budget, sized by the carpool itself: a plan by its riders (and the
+      // who-drives screen when Shotgun picks), times worked out again by how
+      // many legs are looked up, and one rider's options by one rider.
+      const { going, roundTrip, autoDriver, organizer } = r.value
+      const riders = Math.max(0, going - 1)
+      const cost =
+        kind === 'plan'
+          ? planCost(new Array(riders).fill(ALL_MODES), { roundTrip, screen: autoDriver ? going : 0 })
+          : kind === 'rebuild'
+            ? rebuildCost(organizer ? riders : 1, roundTrip)
+            : optionsCost()
+      return json(await claimFromBudget(env, cost))
     }
     if (sub === 'plan') {
       if (pid) return notFound()

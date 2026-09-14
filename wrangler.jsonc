@@ -30,10 +30,15 @@
     { "tag": "v2", "new_sqlite_classes": ["Carpool"] }
   ],
   "vars": {
-    // Plans per Pacific day and per calendar month on the deployment's key.
-    // ~133 three-rider round trips fit Google's free tier in a month.
-    "PLAN_BUDGET_DAY": "12",
-    "PLAN_BUDGET_MONTH": "120",
+    // The site-wide Google budget (worker/budget.ts), per Pacific day and per
+    // calendar month. Day caps mirror the Google Cloud console's daily quotas;
+    // month caps are the free tiers. Change both places together.
+    "GOOGLE_ELEMENTS_DAY": "320",
+    "GOOGLE_ROUTES_DAY": "300",
+    "GOOGLE_NEARBY_DAY": "30",
+    "GOOGLE_ELEMENTS_MONTH": "10000",
+    "GOOGLE_ROUTES_MONTH": "5000",
+    "GOOGLE_NEARBY_MONTH": "1000",
     // "off" takes carpools dark again: their routes answer 404 and carpool
     // links show the planner. Pair it with VITE_CARPOOLS in .env.production.
     "CARPOOLS": "on",

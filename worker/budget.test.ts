@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { claimsFor, decide, nextDayReset, nextMonthReset, pacificKeys } from './budget'
+import { decide, nextDayReset, nextMonthReset, pacificKeys } from './budget'
+import type { Units } from '../src/engine/cost'
 
 describe('the Pacific calendar', () => {
   it('counts a plan against the Pacific date, not the UTC one', () => {
@@ -24,58 +25,61 @@ describe('the Pacific calendar', () => {
   })
 })
 
-describe('decide', () => {
-  const limits = { day: 12, month: 120 }
-  const now = new Date('2026-09-10T20:00:00Z')
+const units = (elements: number, routes: number, nearby: number): Units => ({ elements, routes, nearby })
 
-  it('grants a plan and says what is left after it', () => {
-    expect(decide({ day: 3, month: 40 }, limits, now)).toEqual({ ok: true, leftToday: 8, leftThisMonth: 79 })
+describe('decide', () => {
+  const limits = { day: units(320, 300, 30), month: units(10_000, 5_000, 1_000) }
+  const now = new Date('2026-09-10T20:00:00Z')
+  const plan = units(36, 24, 6)
+  const quiet = { day: units(0, 0, 0), month: units(0, 0, 0) }
+
+  it('grants a claim that fits every cap', () => {
+    expect(decide(quiet, limits, now, plan)).toEqual({ ok: true })
   })
 
-  it('closes for the day at the daily cap', () => {
-    expect(decide({ day: 12, month: 40 }, limits, now)).toEqual({
+  it('closes for the day at whichever daily cap the claim would pass, and names it', () => {
+    expect(decide({ day: units(300, 10, 0), month: units(300, 10, 0) }, limits, now, plan)).toEqual({
       ok: false,
       scope: 'day',
+      unit: 'elements',
       resetAt: '2026-09-11T07:00:00.000Z',
     })
-  })
-
-  it('closes for the month at the monthly cap, however quiet the day', () => {
-    expect(decide({ day: 0, month: 120 }, limits, now)).toEqual({
+    expect(decide({ day: units(0, 290, 0), month: units(0, 290, 0) }, limits, now, plan)).toMatchObject({
       ok: false,
-      scope: 'month',
-      resetAt: '2026-10-01T07:00:00.000Z',
-    })
-  })
-
-  it('names the month when both caps are spent, since that is the longer wait', () => {
-    expect(decide({ day: 12, month: 120 }, limits, now)).toMatchObject({ ok: false, scope: 'month' })
-  })
-
-  it('lets a zero cap close planning outright', () => {
-    expect(decide({ day: 0, month: 0 }, { day: 0, month: 120 }, now)).toMatchObject({ ok: false, scope: 'day' })
-  })
-})
-
-describe('what a plan costs the budget', () => {
-  const limits = { day: 12, month: 120 }
-  const now = new Date('2026-09-10T20:00:00Z')
-
-  it('charges a plan by the size of the group, one claim per three riders', () => {
-    expect([0, 1, 2, 3, 4, 6, 7].map(claimsFor)).toEqual([1, 1, 1, 1, 2, 2, 3])
-  })
-
-  it('takes the whole claim out of both counters', () => {
-    expect(decide({ day: 3, month: 40 }, limits, now, 3)).toEqual({
-      ok: true,
-      leftToday: 6,
-      leftThisMonth: 77,
+      unit: 'routes',
     })
   })
 
   it("refuses a claim the day can't cover whole, rather than overspending on part of it", () => {
-    expect(decide({ day: 10, month: 40 }, limits, now, 3)).toMatchObject({ ok: false, scope: 'day' })
-    // The same day still has room for a plan that costs less.
-    expect(decide({ day: 10, month: 40 }, limits, now, 2)).toMatchObject({ ok: true, leftToday: 0 })
+    const used = { day: units(290, 0, 0), month: units(290, 0, 0) }
+    expect(decide(used, limits, now, plan)).toMatchObject({ ok: false, scope: 'day' })
+    // The same day still has room for work that costs less.
+    expect(decide(used, limits, now, units(30, 5, 0))).toEqual({ ok: true })
+  })
+
+  it("lets through work that doesn't spend what's run out", () => {
+    // Every matrix element is gone, but working out times needs only routes.
+    const used = { day: units(320, 100, 0), month: units(320, 100, 0) }
+    expect(decide(used, limits, now, units(0, 7, 0))).toEqual({ ok: true })
+  })
+
+  it('closes for the month at a monthly cap, however quiet the day', () => {
+    expect(decide({ day: units(0, 0, 0), month: units(10_000, 0, 0) }, limits, now, plan)).toEqual({
+      ok: false,
+      scope: 'month',
+      unit: 'elements',
+      resetAt: '2026-10-01T07:00:00.000Z',
+    })
+  })
+
+  it('names the month when both are spent, since that is the longer wait', () => {
+    expect(decide({ day: units(320, 0, 0), month: units(10_000, 0, 0) }, limits, now, plan)).toMatchObject({
+      ok: false,
+      scope: 'month',
+    })
+  })
+
+  it('lets a zero cap close that kind of work outright', () => {
+    expect(decide(quiet, { ...limits, day: units(0, 300, 30) }, now, plan)).toMatchObject({ ok: false, unit: 'elements' })
   })
 })

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ALL_MODES, planCost, type Units } from '../src/engine/cost'
 import { handle } from './api'
 
 const env = { GMAPS_SERVER_KEY: 'server-key' } as Env
@@ -130,13 +131,13 @@ describe('/api/plan', () => {
   /** A stand-in for the Durable Object namespace that records what it was asked. */
   function budgetEnv(vars: Record<string, string>, claim: (limits: unknown) => Promise<unknown>) {
     const asked: unknown[] = []
-    const counts: number[] = []
+    const counts: Units[] = []
     const namespace = {
       idFromName: (name: string) => name,
       get: () => ({
-        claim: (limits: unknown, count: number) => {
+        claim: (limits: unknown, cost: Units) => {
           asked.push(limits)
-          counts.push(count)
+          counts.push(cost)
           return claim(limits)
         },
       }),
@@ -145,17 +146,24 @@ describe('/api/plan', () => {
   }
 
   it('passes the configured caps to the counter and relays its verdict', async () => {
-    const verdict = { ok: false, scope: 'day', resetAt: '2026-09-11T07:00:00.000Z' }
-    const { env: e, asked } = budgetEnv({ PLAN_BUDGET_DAY: '5', PLAN_BUDGET_MONTH: '60' }, async () => verdict)
+    const verdict = { ok: false, scope: 'day', unit: 'elements', resetAt: '2026-09-11T07:00:00.000Z' }
+    const { env: e, asked } = budgetEnv(
+      { GOOGLE_ELEMENTS_DAY: '100', GOOGLE_ROUTES_DAY: '50', GOOGLE_NEARBY_DAY: '5', GOOGLE_ELEMENTS_MONTH: '900' },
+      async () => verdict,
+    )
     const res = await handle(post('/api/plan', {}), e)
     expect(await res.json()).toEqual(verdict)
-    expect(asked).toEqual([{ day: 5, month: 60 }])
+    expect(asked).toEqual([
+      { day: { elements: 100, routes: 50, nearby: 5 }, month: { elements: 900, routes: 5_000, nearby: 1_000 } },
+    ])
   })
 
   it('falls back to the default caps when the vars are missing or nonsense', async () => {
-    const { env: e, asked } = budgetEnv({ PLAN_BUDGET_DAY: 'lots' }, async () => ({ ok: true }))
+    const { env: e, asked } = budgetEnv({ GOOGLE_ELEMENTS_DAY: 'lots' }, async () => ({ ok: true }))
     await handle(post('/api/plan', {}), e)
-    expect(asked).toEqual([{ day: 12, month: 120 }])
+    expect(asked).toEqual([
+      { day: { elements: 320, routes: 300, nearby: 30 }, month: { elements: 10_000, routes: 5_000, nearby: 1_000 } },
+    ])
   })
 
   it('says the budget is unavailable, rather than full, when the counter fails', async () => {
@@ -166,17 +174,21 @@ describe('/api/plan', () => {
     expect(res.status).toBe(503)
   })
 
-  it('charges a big group more of the day than a small one', async () => {
+  it('charges a plan by its riders, every mode assumed, and the screen when Shotgun picks', async () => {
     const { env: e, counts } = budgetEnv({}, async () => ({ ok: true }))
-    for (const riders of [2, 7]) await handle(post('/api/plan', { riders }), e)
-    // A carload makes roughly three small trips' worth of Google calls.
-    expect(counts).toEqual([1, 3])
+    await handle(post('/api/plan', { riders: 2 }), e)
+    await handle(post('/api/plan', { riders: 2, screen: 3 }), e)
+    expect(counts).toEqual([
+      planCost([ALL_MODES, ALL_MODES], { roundTrip: true }),
+      planCost([ALL_MODES, ALL_MODES], { roundTrip: true, screen: 3 }),
+    ])
+    expect(counts[1].elements - counts[0].elements).toBe(12)
   })
 
-  it('charges one plan when the page says nothing about the group', async () => {
+  it("charges just the car's routes when the page says nothing about the group", async () => {
     const { env: e, counts } = budgetEnv({}, async () => ({ ok: true }))
     await handle(post('/api/plan', {}), e)
-    expect(counts).toEqual([1])
+    expect(counts).toEqual([planCost([], { roundTrip: true })])
   })
 
   it('refuses cross-site claims like the other lookups', async () => {

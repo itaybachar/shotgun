@@ -1,6 +1,7 @@
 import { navigationPoint, timeZoneId, type ArrivalPurpose, type LatLng } from './google'
 import { crossSite, json } from './http'
 import { claimFromBudget } from './claim'
+import { ALL_MODES, planCost } from '../src/engine/cost'
 import { carpoolRoute } from './carpool/routes'
 import { carpoolPage } from './carpool/preview'
 
@@ -29,12 +30,19 @@ export async function handle(request: Request, env: Env): Promise<Response> {
 }
 
 async function planBudget(env: Env, body: unknown): Promise<Response> {
-  // How many riders the plan is for, which is what it costs. Nonsense counts as
-  // none: the claim is never smaller than one plan, and the page it comes from
-  // is same-origin, so there is nothing here to defend against but a typo.
-  const riders = Number((body as { riders?: unknown } | null)?.riders)
+  // How many riders the plan is for and, when Shotgun picks the driver, how
+  // many people it screens — which is what the plan costs. Every rider is
+  // assumed to allow every mode, and the trip to go both ways. Nonsense counts
+  // as none, and the page it comes from is same-origin, so there is nothing
+  // here to defend against but a typo.
+  const b = body as { riders?: unknown; screen?: unknown } | null
+  const count = (x: unknown, max: number) => {
+    const n = Number(x)
+    return Number.isFinite(n) ? Math.min(max, Math.max(0, Math.floor(n))) : 0
+  }
+  const cost = planCost(new Array(count(b?.riders, 7)).fill(ALL_MODES), { roundTrip: true, screen: count(b?.screen, 8) })
   try {
-    return json(await claimFromBudget(env, Number.isFinite(riders) ? riders : 0))
+    return json(await claimFromBudget(env, cost))
   } catch (e) {
     // The page plans anyway; Google's own quotas remain the brake.
     console.error('[api] plan budget unavailable:', (e as Error).message)

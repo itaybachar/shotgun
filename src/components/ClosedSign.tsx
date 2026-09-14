@@ -1,16 +1,13 @@
 import { useEffect, useState } from 'react'
 import { fmtTime } from '../engine/schedule'
 import type { ClosedScope } from '../quota'
-import Icon from './Icons'
 
 interface Props {
   until: Date
   /** The day's budget, or the month's: different waits, different words. */
   scope: ClosedScope
-  onDemoMode: () => void
-  /** Only where a key can be pasted — a dev build. */
-  onOpenSettings?: () => void
-  onRetry: () => void
+  /** The moment it's back: the sign takes itself down. */
+  onReopen: () => void
 }
 
 function countdown(until: Date): string {
@@ -21,25 +18,33 @@ function countdown(until: Date): string {
   return `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`
 }
 
-export default function ClosedSign({ until, scope, onDemoMode, onOpenSettings, onRetry }: Props) {
+/**
+ * The planner's closed sign, while the site's Google budget is spent. It knows
+ * when routes are back, so there's nothing to press: it counts down and takes
+ * itself down on time.
+ */
+export default function ClosedSign({ until, scope, onReopen }: Props) {
   const [left, setLeft] = useState(() => countdown(until))
   const month = scope === 'month'
 
   useEffect(() => {
-    if (month) return
-    const id = window.setInterval(() => setLeft(countdown(until)), 1000)
+    const id = window.setInterval(() => {
+      if (until.getTime() <= Date.now()) {
+        window.clearInterval(id)
+        onReopen()
+        return
+      }
+      if (!month) setLeft(countdown(until))
+    }, 1000)
     return () => window.clearInterval(id)
-  }, [until, month])
+  }, [until, month, onReopen])
 
   return (
     <section className="closed">
       <div className="closed-sign">
         <div className="closed-lead">{month ? 'OUT OF ROUTES FOR THE MONTH' : 'OUT OF ROUTES FOR TODAY'}</div>
 
-        <p className="closed-body">
-          Shotgun runs on one person's Google Maps budget, capped on purpose so it can stay free.
-          {month ? " This month's lookups are spent." : " Today's lookups are spent."}
-        </p>
+        <p className="closed-body">Shotgun's free Google Maps budget is spent until this counts down.</p>
 
         <div className="closed-clock">
           {/* a countdown in hours reads as a joke when it's days away */}
@@ -51,30 +56,6 @@ export default function ClosedSign({ until, scope, onDemoMode, onOpenSettings, o
           </div>
           <div className="closed-sub">around {fmtTime(until)} your time</div>
         </div>
-
-        <div className="closed-actions">
-          <button type="button" className="btn-primary" onClick={onDemoMode}>
-            KEEP PLANNING WITH ESTIMATES
-          </button>
-          <div className="closed-alts">
-            {import.meta.env.DEV && onOpenSettings && (
-              <button type="button" className="share-btn" onClick={onOpenSettings}>
-                <Icon name="gear" size={15} />
-                use your own key
-              </button>
-            )}
-            <button type="button" className="share-btn" onClick={onRetry}>
-              <Icon name="nav" size={15} />
-              try again
-            </button>
-          </div>
-        </div>
-
-        {!month && (
-          <p className="closed-fine">
-            If this was a short rate-limit rather than the daily cap, “try again” will just work.
-          </p>
-        )}
       </div>
     </section>
   )

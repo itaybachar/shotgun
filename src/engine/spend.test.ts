@@ -10,6 +10,7 @@ import {
   type DirectionResult,
 } from './optimizer'
 import { planHome } from './rebuild'
+import { planCost } from './cost'
 
 /*
  * What a whole plan asks the provider for, measured on the mock.
@@ -180,6 +181,27 @@ describe('what a plan spends', () => {
         "tolls": 4,
       }
     `)
+  })
+})
+
+// The site-wide budget refuses work up front from these estimates, so they
+// must never come in under what the engine really asks Google for.
+describe('what the budget expects a plan to spend', () => {
+  it('never counts less than any preset really spends', async () => {
+    for (const trip of DEMO_TRIPS) {
+      const back = trip.roundTrip === false ? null : new Date('2026-10-04T02:00:00Z')
+      const { tally } = await planTrip(trip, new Date('2026-10-03T18:00:00Z'), back)
+      const estimate = planCost(trip.friends.map((f) => ({ ...f.modes })), { roundTrip: !!back })
+      expect(estimate.elements, trip.label).toBeGreaterThanOrEqual(tally.matrixElements)
+      expect(estimate.routes, trip.label).toBeGreaterThanOrEqual(tally.routeDriving + tally.routeTransit)
+      expect(estimate.nearby, trip.label).toBeGreaterThanOrEqual(tally.places)
+    }
+  })
+
+  it('counts matrix elements exactly when every lookup has something to find', async () => {
+    const trip = preset('Seattle → Stevens Pass')
+    const { tally } = await planTrip(trip, new Date('2026-09-19T18:30:00Z'), new Date('2026-09-19T23:00:00Z'))
+    expect(planCost(trip.friends.map((f) => ({ ...f.modes })), { roundTrip: true }).elements).toBe(tally.matrixElements)
   })
 })
 

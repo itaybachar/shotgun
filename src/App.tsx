@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CombinedPlan, CostSettings, Direction, Place } from './types'
 import { makePerson, peopleFromTrip, planInput, type Person } from './people'
 import { carpoolFromForm, carpoolIdFromPath, createCarpool, markPlanOnArrival, saveKeys } from './carpool'
@@ -89,16 +89,20 @@ function Planner() {
   // their own quota rather than the deployment's.
   const [apiKey] = useState(resolveApiKey)
   const [dev, setDev] = useState(devMode)
-  // Set when the day's or the month's budget is spent; the user can opt into estimates.
+  // Set when the day's or the month's budget is spent; clears itself when it's back.
   const [exhausted, setExhausted] = useState<Closure | null>(currentClosure)
-  const [forceMock, setForceMock] = useState(false)
+  const reopen = useCallback(() => {
+    clearExhausted()
+    resetGoogleQuotaFlag()
+    setExhausted(null)
+  }, [])
 
   // Wrapped in the call counter always — it costs nothing and it is the only
   // way to tell whether a change to the engine spent more or less, without
   // spending live calls to find out.
   const provider = useMemo<CountingProvider>(
-    () => countingProvider(apiKey && !forceMock ? new GoogleProvider(apiKey) : new MockProvider()),
-    [apiKey, forceMock],
+    () => countingProvider(apiKey ? new GoogleProvider(apiKey) : new MockProvider()),
+    [apiKey],
   )
 
   const [settings, setSettingsState] = useState<CostSettings>(loadSettings)
@@ -390,7 +394,8 @@ function Planner() {
           going.map((p) => [p.id, p.start?.location, p.canDrive, p.seats, p.modes]),
         ])
         if (tripKey !== claimedTripRef.current) {
-          const claim = await claimPlan(riderCount)
+          // Shotgun picking the driver screens everyone going first.
+          const claim = await claimPlan(riderCount, auto ? going.length : 0)
           if (claim && !claim.ok) {
             markExhausted(claim.resetAt, claim.scope)
             setExhausted(currentClosure())
@@ -599,21 +604,8 @@ function Planner() {
       )}
 
       {/* keyless visitors are already on estimates — quota can't apply to them */}
-      {exhausted && apiKey && !forceMock ? (
-        <ClosedSign
-          until={exhausted.until}
-          scope={exhausted.scope}
-          onDemoMode={() => {
-            setForceMock(true)
-            setError(null)
-          }}
-          onOpenSettings={import.meta.env.DEV ? () => setSettingsOpen(true) : undefined}
-          onRetry={() => {
-            clearExhausted()
-            resetGoogleQuotaFlag()
-            setExhausted(null)
-          }}
-        />
+      {exhausted && apiKey ? (
+        <ClosedSign until={exhausted.until} scope={exhausted.scope} onReopen={reopen} />
       ) : (
         <>
       <TripForm

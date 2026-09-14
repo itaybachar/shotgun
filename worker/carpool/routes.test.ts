@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ALL_MODES, optionsCost, planCost, rebuildCost, type Units } from '../../src/engine/cost'
 import { handle } from '../api'
 
 // Cloudflare's siteverify, stubbed: any token but "bad" is a person's.
@@ -30,13 +31,11 @@ function carpoolEnv(flag = 'on', vars: Record<string, string> = {}) {
       }),
   }
   const budgetClaims: unknown[] = []
-  const budgetCounts: number[] = []
+  const budgetCounts: Units[] = []
   const PLAN_BUDGET = {
     idFromName: (name: string) => name,
     get: () => ({
-      claim: async (limits: unknown, count: number) => (
-        budgetClaims.push(limits), budgetCounts.push(count), { ok: true }
-      ),
+      claim: async (limits: unknown, cost: Units) => (budgetClaims.push(limits), budgetCounts.push(cost), { ok: true }),
     }),
   }
   return {
@@ -214,18 +213,32 @@ describe('carpool routes', () => {
 
     expect((await claim('rebuild', priya.editToken)).status).toBe(200)
     expect((await claim('rebuild', body.adminToken)).status).toBe(429)
+    // Working out times draws on the shared budget too.
+    expect(budgetClaims).toHaveLength(3)
   })
 
   it("sizes the shared claim by the carpool's own roll, not by what the page says", async () => {
     const { env, budgetCounts } = carpoolEnv()
     const { body } = await start(env)
+    const joined: { editToken: string }[] = []
     for (const name of ['Priya', 'Noam', 'Theo', 'Tyler']) {
-      await handle(req('POST', `/api/carpools/${body.id}/people`, card(name)), env)
+      joined.push(await (await handle(req('POST', `/api/carpools/${body.id}/people`, card(name)), env)).json())
     }
-    // Five people with a start, so four riders — two claims, whatever the body says.
-    const res = await handle(req('POST', `/api/carpools/${body.id}/claim`, { kind: 'plan', riders: 1 }, body.adminToken), env)
-    expect(res.status).toBe(200)
-    expect(budgetCounts).toEqual([2])
+    const claim = (kind: string, token: string) =>
+      handle(req('POST', `/api/carpools/${body.id}/claim`, { kind, riders: 1 }, token), env)
+    // Five people with a start, so four riders, whatever the body says.
+    expect((await claim('plan', body.adminToken)).status).toBe(200)
+    // The organizer's page works out everyone's leg; a member's, just their own.
+    expect((await claim('rebuild', body.adminToken)).status).toBe(200)
+    expect((await claim('rebuild', joined[0].editToken)).status).toBe(200)
+    expect((await claim('options', joined[0].editToken)).status).toBe(200)
+    const roundTrip = trip.roundTrip
+    expect(budgetCounts).toEqual([
+      planCost(new Array(4).fill(ALL_MODES), { roundTrip }),
+      rebuildCost(4, roundTrip),
+      rebuildCost(1, roundTrip),
+      optionsCost(),
+    ])
   })
 
   it("save the organizer's edits and their plan in one go, landing current for everyone", async () => {
@@ -284,7 +297,7 @@ describe('carpool routes', () => {
     expect((await claim()).status).toBe(403)
     expect((await claim(priya.editToken)).status).toBe(200)
     expect((await claim(priya.editToken)).status).toBe(429)
-    expect(budgetCounts).toEqual([1])
+    expect(budgetCounts).toEqual([optionsCost()])
   })
 
   it('open a live feed only as a WebSocket, and only for our own pages', async () => {

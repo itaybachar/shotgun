@@ -2,18 +2,13 @@ import { fmtTime } from '../engine/schedule'
 import type { Closure } from '../quota'
 import Icon from './Icons'
 
-interface Props {
-  closure: Closure
-  /** Clears the latch: a per-minute clip looks the same as a spent day from here. */
-  onRetry: () => void
-}
-
 /**
  * The trip page's closed sign: one line where Google-backed work would have
- * happened, saying when it's back. Everything that needs no Google — who's in,
- * the plan in words — stays on the page around it.
+ * happened, saying when it's back. Nothing to press — the page reopens on
+ * time — and everything that needs no Google (who's in, the plan in words)
+ * stays on the page around it.
  */
-export default function ClosedLine({ closure, onRetry }: Props) {
+export default function ClosedLine({ closure }: { closure: Closure }) {
   const month = closure.scope === 'month'
   const back = month
     ? closure.until.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
@@ -26,10 +21,6 @@ export default function ClosedLine({ closure, onRetry }: Props) {
           Out of routes for {month ? 'the month' : 'today'} — back {back}.
         </b>
       </span>
-      <span className="flex-spacer" />
-      <button type="button" onClick={onRetry}>
-        try again
-      </button>
     </div>
   )
 }
