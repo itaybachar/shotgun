@@ -4,7 +4,7 @@ import { MockProvider } from '../providers/mock'
 import type { RoutingProvider } from '../providers/RoutingProvider'
 import type { CostSettings, Friend, TravelOption } from '../types'
 import { buildCombined, planDirection, type DirectionInput, type DirectionResult } from './optimizer'
-import { reconcileReturn } from './returnLeg'
+import { planHome } from './rebuild'
 import { friendShareText } from './shareText'
 import { speaker, voice } from './voice'
 
@@ -63,30 +63,23 @@ async function planCopy(label: string, driverName?: string): Promise<string[]> {
     driverFrom: venue,
     driverTo: trip.origin,
     departAt: new Date('2026-10-04T04:00:00Z'),
-    outboundOptions: Object.fromEntries(out.friendPlans.map((fp) => [fp.friendId, fp.options])),
   }
-  const ret = await planDirection(provider, retInput)
   const top = (r: DirectionResult) => Object.fromEntries(r.friendPlans.map((fp) => [fp.friendId, fp.options[0]?.id ?? '']))
   const selOut = top(out)
-  const selRet = top(ret)
-  reconcileReturn(out, ret, selOut, selRet, outInput)
   const pick = (r: DirectionResult, sel: Record<string, string>) =>
     r.friendPlans.map((fp) => fp.options.find((o) => o.id === sel[fp.friendId])).filter((o): o is TravelOption => !!o)
+  const home = await planHome(provider, retInput, pick(out, selOut))
   const plans = [
     await buildCombined(provider, outInput, out.base, pick(out, selOut), friends, out.departApprox),
-    await buildCombined(provider, retInput, ret.base, pick(ret, selRet), friends, ret.departApprox),
+    home.plan,
   ]
 
   const copy: string[] = []
-  for (const r of [out, ret]) {
+  for (const r of [out, home.result]) {
     for (const fp of r.friendPlans) {
       if (fp.error) copy.push(fp.error)
       copy.push(...(fp.failures ?? []))
-      for (const o of fp.options) {
-        copy.push(o.title, o.reason, ...o.warnings)
-        if (o.blockedReason) copy.push(o.blockedReason)
-        if (o.strandsReason) copy.push(o.strandsReason)
-      }
+      for (const o of fp.options) copy.push(o.title, o.reason, ...o.warnings)
     }
   }
   for (const p of plans) copy.push(...p.timeline.map((ev) => ev.text))

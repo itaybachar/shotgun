@@ -46,11 +46,12 @@ describe('a lookup that fails mid-plan', () => {
   beforeAll(() => void vi.spyOn(console, 'warn').mockImplementation(() => {}))
   afterAll(() => vi.restoreAllMocks())
 
-  it('carries on past an ordinary failure, and names every rider missing options, both ways', async () => {
+  it('carries on past an ordinary failure, and names every rider missing options', async () => {
     const planned = await runPlan(failingMatrix(() => new Error('boom')), args)
     const failed = failuresOf(bundleOf(planned))
     expect(new Set(failed.map((f) => f.name))).toEqual(new Set(['Itay', 'Tyler', 'Theo']))
-    expect(new Set(failed.map((f) => f.direction))).toEqual(new Set(['outbound', 'return']))
+    // The way home follows the way there and looks nothing up per rider, so it has nothing to fail.
+    expect(new Set(failed.map((f) => f.direction))).toEqual(new Set(['outbound']))
     expect(failed.flatMap((f) => f.failures).join(' ')).toMatch(/Drive times unavailable/)
   })
 

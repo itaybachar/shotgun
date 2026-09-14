@@ -29,6 +29,7 @@ import { usingOwnKey } from '../devMode'
 import { loadSettings } from '../settings'
 import {
   combinedFor,
+  withHomeFrom,
   failuresOf,
   nextSelections,
   picked,
@@ -39,8 +40,10 @@ import {
 } from '../planTrip'
 import {
   decisionOf,
+  planHome,
   rebuildDirection,
   rebuildEveryone,
+  rebuildHome,
   sameDecisions,
   type Decision,
   type Rebuilt,
@@ -133,14 +136,8 @@ function storedOf(o: TravelOption, now: number): StoredDecision {
  */
 function relayedFrom(r: { bundle: PlanBundle }): Record<string, RelayedOptions> {
   const plain = (o: TravelOption): TravelOption => ({ ...o, noSeatReason: undefined })
-  const riders: Record<string, RelayedOptions> = {}
-  for (const fp of r.bundle.out.friendPlans) {
-    const home = r.bundle.ret?.friendPlans.find((x) => x.friendId === fp.friendId)
-    riders[fp.friendId] = home
-      ? { out: fp.options.map(plain), ret: home.options.map(plain) }
-      : { out: fp.options.map(plain) }
-  }
-  return riders
+  // The way there only: the way home follows whichever one they end up with.
+  return Object.fromEntries(r.bundle.out.friendPlans.map((fp) => [fp.friendId, { out: fp.options.map(plain) }]))
 }
 
 /** Waits for `ready` to come true, for at most `ms`. */
@@ -386,9 +383,10 @@ export default function CarpoolPlan({
 
   /**
    * A saved plan, ready to work out again: everyone's places named, both
-   * directions framed as planning framed them, and each rider's decision. Null
-   * when the trip doesn't add up any more — no driver's start, a date that
-   * won't parse.
+   * directions framed as planning framed them, and each rider's way there —
+   * the way home follows it, whatever an older plan stored for it. Null when
+   * the trip doesn't add up any more — no driver's start, a date that won't
+   * parse.
    */
   async function savedTrip(p: NonNullable<CarpoolView['plan']>, readerId: string | undefined) {
     // Names go into the times (and the ticket), so wait for them. The page
@@ -443,7 +441,6 @@ export default function CarpoolPlan({
       outInput,
       retInput,
       out: await decisions(p.out),
-      ret: p.ret && retInput ? await decisions(p.ret) : undefined,
       tz,
       dest,
       venue,
@@ -480,8 +477,10 @@ export default function CarpoolPlan({
       if (!t) return
       const who = reader === plan.driverId ? null : reader
       const out = await rebuildDirection(provider, t.outInput, t.out, who)
+      // Home the way they came: the car's run back, and their own way home
+      // taken from the way there just worked out.
       let ret: Rebuilt | undefined
-      if (t.retInput && t.ret) ret = await rebuildDirection(provider, t.retInput, t.ret, who)
+      if (t.retInput) ret = await rebuildHome(provider, t.retInput, t.out, who, out.own)
       if (!cancelled) {
         setMine({
           out,
@@ -537,11 +536,12 @@ export default function CarpoolPlan({
       const t = await savedTrip(plan, keys.me)
       if (!t) return
       const out = await rebuildEveryone(provider, t.outInput, t.out)
-      const ret = t.retInput && t.ret ? await rebuildEveryone(provider, t.retInput, t.ret) : undefined
+      const picks = out.result.friendPlans.flatMap((fp) => fp.options.slice(0, 1))
+      const ret = t.retInput ? await planHome(provider, t.retInput, picks) : undefined
       if (cancelled) return
       setRestored({
         bundle: { out: out.result, ret: ret?.result, outInput: t.outInput, retInput: t.retInput, friends: t.riders },
-        sel: { out: onlyOptions(out.result), ret: ret ? onlyOptions(ret.result) : {} },
+        sel: { out: onlyOptions(out.result), ret: ret?.sel ?? {} },
         combined: { out: out.plan, ret: ret?.plan },
         tz: t.tz,
         computedAt: new Date(plan.plannedAt),
@@ -622,25 +622,12 @@ export default function CarpoolPlan({
         }
       }
       // The same search the organizer's plan ran, for one rider: every way
-      // there, then every way home including back to wherever a car was left.
+      // there. The way home follows whichever one they vote for.
       const out = await planDirection(provider, { ...mine.outInput, friends: [me] }, setBusy)
       const outOptions = out.friendPlans[0]?.options ?? []
-      let retOptions: TravelOption[] | undefined
-      if (mine.retInput) {
-        const home = await planDirection(
-          provider,
-          { ...mine.retInput, friends: [me], outboundOptions: { [me.id]: outOptions } },
-          setBusy,
-        )
-        retOptions = home.friendPlans[0]?.options ?? []
-      }
       // The organizer's answer may have landed meanwhile; it's the same plan either way.
       if (!live.current.options && plan) {
-        setMyOptions({
-          options: retOptions ? { out: outOptions, ret: retOptions } : { out: outOptions },
-          source: 'computed',
-          basedOn: plan.basedOn,
-        })
+        setMyOptions({ options: { out: outOptions }, source: 'computed', basedOn: plan.basedOn })
       }
     } catch (e) {
       if (!quotaHit(e)) setError(`Couldn't work out your options: ${(e as Error).message}`)
@@ -649,17 +636,11 @@ export default function CarpoolPlan({
     }
   }
 
-  async function vote(out: TravelOption, ret?: TravelOption) {
+  async function vote(out: TravelOption) {
     const token = keys.me ? tokenFor(keys, keys.me) : undefined
     if (!keys.me || !token) return
-    const now = Date.now()
     setSaving(true)
-    const r = await castVote(
-      id,
-      keys.me,
-      ret ? { out: storedOf(out, now), ret: storedOf(ret, now) } : { out: storedOf(out, now) },
-      token,
-    )
+    const r = await castVote(id, keys.me, { out: storedOf(out, Date.now()) }, token)
     setSaving(false)
     if (r.ok) onCarpool(r.value)
     else setError(r.error)
@@ -700,14 +681,15 @@ export default function CarpoolPlan({
     // plan that wasn't sent was made with the draft, so its picks can change —
     // they just wait to be sent with it.
     if (!results || carpool.stale || (hasDraft && !unsent)) return
-    const { sel, dirty } = nextSelections(results.bundle, results.sel, dir, friendId, optionId)
-    setResults({ ...results, sel })
+    const { bundle, sel, dirty } = nextSelections(results.bundle, results.sel, dir, friendId, optionId)
+    if (!dirty.size) return
+    setResults({ ...results, bundle, sel })
     const seq = ++pickSeq.current
     setCombinedBusy(true)
     try {
-      const patch = await combinedFor(provider, results.bundle, sel, dirty)
+      const patch = await combinedFor(provider, bundle, sel, dirty)
       if (seq !== pickSeq.current) return
-      const next = { ...results, sel, combined: { ...results.combined, ...patch } }
+      const next = { ...results, bundle: withHomeFrom(bundle, patch), sel, combined: { ...results.combined, ...patch } }
       setResults(next)
       if (!unsent) await saveDecisions(next)
     } catch (e) {
@@ -922,7 +904,6 @@ export default function CarpoolPlan({
           {Object.entries(carpool.votes).map(([pid, v]) => (
             <li key={`v${pid}`}>
               <b>{peopleById.get(pid)?.name ?? 'Someone'}</b> — {howPhrase(v.out, driverWord, at(v.out), false)}
-              {v.ret ? `; home: ${howPhrase(v.ret, driverWord, at(v.ret), true)}` : ''}
             </li>
           ))}
         </ul>
@@ -1044,7 +1025,8 @@ export default function CarpoolPlan({
           {plan.ret && (
             <>
               <p className="person-line plan-home">Heading home</p>
-              <ul>{outline(plan.ret, true)}</ul>
+              {/* The way home follows the way there — even for a plan saved before it did. */}
+              <ul>{outline(plan.out, true)}</ul>
             </>
           )}
           {voteList()}
@@ -1092,15 +1074,12 @@ export default function CarpoolPlan({
         (voting && current ? (
           <VotePanel
             options={current.options}
-            friendId={mine.friend.id}
             friendName={mine.friend.name}
             organizerName={carpool.trip.organizerName}
             driverName={mine.driverName}
-            outInput={mine.outInput}
             vote={keys.me ? votes?.[keys.me] : undefined}
-            source={current.source}
             saving={saving}
-            onVote={(o, r) => void vote(o, r)}
+            onVote={(o) => void vote(o)}
             onWithdraw={() => void withdrawVote()}
             onClose={() => setVoting(false)}
           />

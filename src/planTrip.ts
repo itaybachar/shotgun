@@ -3,9 +3,8 @@ import { planInput, type Person } from './people'
 import type { PlanBundle, Selections } from './planBundle'
 import type { RoutingProvider } from './providers/RoutingProvider'
 import { buildCombined, planDirection, type DirectionInput, type DirectionResult } from './engine/optimizer'
-import { reconcileReturn } from './engine/returnLeg'
 import { fitSeats, type SeatFit } from './engine/seats'
-import { matchesDecision, type VoteChoice } from './engine/rebuild'
+import { matchesDecision, mirrorAll, planHome, withHomeTotals, type VoteChoice } from './engine/rebuild'
 import { screenDrivers, worthPlanning, type Screened } from './engine/whoDrives'
 import { addMinutes, minutesBetween, zonedDateTime } from './engine/schedule'
 
@@ -65,27 +64,25 @@ export interface PlannedTrip {
   selRet: Record<string, string>
   outCombined: CombinedPlan
   retCombined?: CombinedPlan
-  /** Who the car couldn't take, per direction — see engine/seats.ts. */
+  /** Who the car couldn't take — see engine/seats.ts. The way home carries the same people. */
   fitOut: SeatFit
-  fitRet?: SeatFit
 }
 
 /**
- * A rider's vote becomes their pick when the option exists and can happen. A
- * ride home the way out rules out stays ruled out; a full car is left to
- * fitSeats, which runs after this and weighs everyone the same way it always
- * does — the organizer still has the last word.
+ * A rider's vote becomes their pick when the option exists. Only the way there
+ * is voted on — the way home follows it. A full car is left to fitSeats, which
+ * runs after this and weighs everyone the same way it always does — the
+ * organizer still has the last word.
  */
 function chooseVoted(
   dir: DirectionResult,
   sel: Record<string, string>,
   votes: Record<string, VoteChoice> | undefined,
-  leg: 'out' | 'ret',
 ): void {
   if (!votes) return
   for (const fp of dir.friendPlans) {
-    const d = votes[fp.friendId]?.[leg]
-    const o = d && fp.options.find((x) => !x.blockedReason && matchesDecision(x, d))
+    const d = votes[fp.friendId]?.out
+    const o = d && fp.options.find((x) => matchesDecision(x, d))
     if (o) sel[fp.friendId] = o.id
   }
 }
@@ -97,10 +94,10 @@ function chosen(dirRes: DirectionResult, picks: Record<string, string>): TravelO
 }
 
 /**
- * The whole planning sequence: both directions, each rider's best option, the
- * ride home re-gated against the ride out, and the car's route through the
- * picks. Shared by the planner and a carpool's organizer; the budget claim and
- * everything on screen stay with the caller.
+ * The whole planning sequence: every way there, each rider's best one, the car's
+ * route through the picks, and the way home following them. Shared by the
+ * planner and a carpool's organizer; the budget claim and everything on screen
+ * stay with the caller.
  */
 export async function runPlan(
   provider: RoutingProvider,
@@ -128,12 +125,22 @@ export async function runPlan(
   }
   const out = await planDirection(provider, outInput, onProgress)
 
-  // The ride home is built for every outbound option, not just the
-  // recommended one, so switching the pick is pure client-side re-gating.
-  const outboundOptions: Record<string, TravelOption[]> = {}
-  for (const fp of out.friendPlans) outboundOptions[fp.friendId] = fp.options
+  const selOut: Record<string, string> = {}
+  out.friendPlans.forEach((fp) => {
+    if (fp.options[0]) selOut[fp.friendId] = fp.options[0].id
+  })
+  // The riders' own votes come first; then the car decides who fits, since
+  // the ranking recommended each way in without knowing who else wants a seat.
+  chooseVoted(out, selOut, a.votes)
+  chooseVoted(out, selOut, a.picks)
+  const fitOut = fitSeats(out.friendPlans, selOut, outInput.seats, a.driverName)
 
-  let ret: DirectionResult | undefined
+  onProgress?.('Assembling the master plan…')
+  const outCombined = await buildCombined(provider, outInput, out.base, chosen(out, selOut), a.riders, out.departApprox)
+
+  // Everyone goes home the way they came; the car's run through the drop-offs
+  // is the only thing the way home looks up.
+  let home: Awaited<ReturnType<typeof planHome>> | undefined
   let retInput: DirectionInput | undefined
   if (a.returnDepart) {
     retInput = {
@@ -144,43 +151,24 @@ export async function runPlan(
       friends: a.riders,
       settings: a.settings,
       roundTrip: true,
-      outboundOptions,
       ...voice,
       ...car,
     }
-    ret = await planDirection(provider, retInput, onProgress)
+    home = await planHome(provider, retInput, chosen(out, selOut))
   }
 
-  const selOut: Record<string, string> = {}
-  out.friendPlans.forEach((fp) => {
-    if (fp.options[0]) selOut[fp.friendId] = fp.options[0].id
-  })
-  // The riders' own votes come first; then the car decides who fits, since
-  // the ranking recommended each way in without knowing who else wants a seat.
-  chooseVoted(out, selOut, a.votes, 'out')
-  chooseVoted(out, selOut, a.picks, 'out')
-  const fitOut = fitSeats(out.friendPlans, selOut, outInput.seats, a.driverName)
-
-  const selRet: Record<string, string> = {}
-  ret?.friendPlans.forEach((fp) => {
-    if (fp.options[0]) selRet[fp.friendId] = fp.options[0].id
-  })
-  let fitRet: SeatFit | undefined
-  if (ret && retInput) {
-    reconcileReturn(out, ret, selOut, selRet, outInput)
-    chooseVoted(ret, selRet, a.votes, 'ret')
-    chooseVoted(ret, selRet, a.picks, 'ret')
-    fitRet = fitSeats(ret.friendPlans, selRet, retInput.seats, a.driverName)
+  return {
+    venue,
+    out,
+    ret: home?.result,
+    outInput,
+    retInput,
+    selOut,
+    selRet: home?.sel ?? {},
+    outCombined,
+    retCombined: home?.plan,
+    fitOut,
   }
-
-  onProgress?.('Assembling the master plan…')
-  const outCombined = await buildCombined(provider, outInput, out.base, chosen(out, selOut), a.riders, out.departApprox)
-  const retCombined =
-    ret && retInput
-      ? await buildCombined(provider, retInput, ret.base, chosen(ret, selRet), a.riders, ret.departApprox)
-      : undefined
-
-  return { venue, out, ret, outInput, retInput, selOut, selRet, outCombined, retCombined, fitOut, fitRet }
 }
 
 /** The picks, taken from a planned trip, in the order the engine offered them. */
@@ -210,9 +198,11 @@ export function failuresOf(p: { out: DirectionResult; ret?: DirectionResult; fri
 }
 
 /**
- * A rider's pick changed. The new selections, with the ride home re-gated
- * against a new ride out, and which directions' car plans that touched.
- * Synchronous, so the pick can show before the car's route comes back.
+ * A rider's way there changed. The new selections — seats re-fitted, since
+ * leaving the car frees a seat for someone else and taking one closes the rest
+ * off — the way home following the new picks, and which directions' car plans
+ * that touched. Synchronous, so the pick shows before the car's route comes
+ * back. The way home has nothing to pick: it only ever follows.
  */
 export function nextSelections(
   bundle: PlanBundle,
@@ -220,23 +210,17 @@ export function nextSelections(
   dir: Direction,
   friendId: string,
   optionId: string,
-): { sel: Selections; dirty: Set<Direction> } {
-  const next: Selections = { out: { ...sel.out }, ret: { ...sel.ret } }
-  next[dir === 'outbound' ? 'out' : 'ret'][friendId] = optionId
-  const dirty = new Set<Direction>([dir])
-  const before = JSON.stringify(next.ret)
-  const driverName = bundle.outInput.driverName
-  // Seats are re-fitted both ways on every pick: leaving the car frees a seat
-  // for someone else, and taking one closes the rest off.
-  fitSeats(bundle.out.friendPlans, next.out, bundle.outInput.seats, driverName)
-  if (dir === 'outbound' && bundle.ret && bundle.retInput) {
-    reconcileReturn(bundle.out, bundle.ret, next.out, next.ret, bundle.outInput)
+): { bundle: PlanBundle; sel: Selections; dirty: Set<Direction> } {
+  if (dir === 'return') return { bundle, sel, dirty: new Set() }
+  const out = { ...sel.out, [friendId]: optionId }
+  fitSeats(bundle.out.friendPlans, out, bundle.outInput.seats, bundle.outInput.driverName)
+  if (!bundle.ret || !bundle.retInput) return { bundle, sel: { out, ret: sel.ret }, dirty: new Set(['outbound']) }
+  const home = mirrorAll(bundle.retInput, bundle.ret.base, bundle.ret.departApprox, chosen(bundle.out, out))
+  return {
+    bundle: { ...bundle, ret: home.result },
+    sel: { out, ret: home.sel },
+    dirty: new Set(['outbound', 'return']),
   }
-  if (bundle.ret && bundle.retInput) {
-    fitSeats(bundle.ret.friendPlans, next.ret, bundle.retInput.seats, driverName)
-  }
-  if (before !== JSON.stringify(next.ret)) dirty.add('return')
-  return { sel: next, dirty }
 }
 
 /** The car's plan again for the directions a pick touched. */
@@ -254,6 +238,11 @@ export async function combinedFor(
     patch.ret = await buildCombined(provider, bundle.retInput, bundle.ret.base, chosen(bundle.ret, sel.ret), bundle.friends, bundle.ret.departApprox)
   }
   return patch
+}
+
+/** A bundle whose riders' totals home match a new run home. */
+export function withHomeFrom(bundle: PlanBundle, patch: { ret?: CombinedPlan }): PlanBundle {
+  return patch.ret && bundle.ret ? { ...bundle, ret: withHomeTotals(bundle.ret, patch.ret) } : bundle
 }
 
 /**

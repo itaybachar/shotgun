@@ -61,7 +61,7 @@ export function fitSeats(
   for (const p of plans) {
     const pick = pickOf(p)
     if (!pick || travelsSeparately(pick)) continue
-    const own = p.options.filter((o) => travelsSeparately(o) && !o.blockedReason).sort(byScore)[0]
+    const own = p.options.filter(travelsSeparately).sort(byScore)[0]
     seated.push({
       id: p.friendId,
       pick,

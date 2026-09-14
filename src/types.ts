@@ -107,19 +107,6 @@ export type OptionKind =
   | 'full-transit'
   | 'own-car'
 
-/**
- * Where a rider and their car end up after a leg. The return leg is planned
- * against this, so it can never propose collecting a car that isn't there.
- */
-export interface RiderOutcome {
-  kind: OptionKind
-  riderMode?: 'transit' | 'driving'
-  /** Where their own vehicle sits on arrival, if they brought one. */
-  carAt: Place | null
-  /** Did they travel in the main driver's car? */
-  inDriverCar: boolean
-}
-
 export interface TravelOption {
   id: string
   kind: OptionKind
@@ -145,21 +132,8 @@ export interface TravelOption {
    */
   riderTotalMin: number
   /**
-   * Set when the current outbound choice makes this return option impossible
-   * (e.g. dropping someone at a car they never drove). Shown, but not
-   * selectable, and never recommended.
-   */
-  blockedReason?: string
-  /**
-   * Set when this return option is perfectly possible but walks away from a
-   * vehicle the outbound leg parked somewhere. Selectable — just never the
-   * default.
-   */
-  strandsReason?: string
-  /**
    * Set when the car is full and this rider isn't in it. Shown and not
-   * selectable, like `blockedReason` — and it clears the moment a seat frees
-   * up. See engine/seats.ts.
+   * selectable — and it clears the moment a seat frees up. See engine/seats.ts.
    */
   noSeatReason?: string
   /** How the rider reaches the meetup — drives the travel mode of their Maps link. */
@@ -181,6 +155,12 @@ export interface TravelOption {
    * adds to the car, which was never measured on its own; the plan's total is.
    */
   rebuilt?: boolean
+  /**
+   * A way home that follows the way there (engine/rebuild.ts, `planHome`):
+   * same kind, spot, mode and car, with the rider's own leg taken from the way
+   * there. Nothing to pick between, and no per-rider detour measured.
+   */
+  mirrored?: boolean
 }
 
 export interface FriendPlan {

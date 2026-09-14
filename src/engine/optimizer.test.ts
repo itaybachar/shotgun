@@ -8,13 +8,7 @@ import type {
   TravelOption,
 } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
-import {
-  buildCombined,
-  outcomeOf,
-  rankOptions,
-  tripEnds,
-  type DirectionInput,
-} from './optimizer'
+import { buildCombined, rankOptions, type DirectionInput } from './optimizer'
 
 const SETTINGS: CostSettings = {
   mpg: 25,
@@ -124,40 +118,6 @@ describe('rankOptions', () => {
       expect(options[0]).toBe(pickup)
       expect(pickup.reason).toBe('direct.')
     })
-  })
-})
-
-describe('outcomeOf', () => {
-  const home: Place = { name: 'Home', location: { lat: 47.6516, lng: -122.3998 } }
-  const venue: Place = { name: 'Climate Pledge Arena', location: { lat: 47.6221, lng: -122.354 } }
-  const lot: Place = { name: 'Interbay lot', location: { lat: 47.645, lng: -122.377 } }
-  const trip = { driverHome: home, destination: venue }
-
-  it.each([
-    ['meet-drive', { meetingPoint: lot }, lot, true],
-    ['meet-driver', { bringsOwnCar: true }, home, true],
-    ['meet-driver', {}, null, true],
-    ['own-car', {}, venue, false],
-    ['full-transit', {}, null, false],
-    ['direct', {}, null, true],
-    ['meet-transit', {}, null, true],
-    ['meet-taxi', {}, null, true],
-  ] as const)('%s %o leaves the car at %o', (kind, extra, carAt, inDriverCar) => {
-    const o = opt(kind, 0, 0, { riderMode: 'driving', ...extra })
-    expect(outcomeOf(o, trip)).toEqual({ kind, riderMode: 'driving', carAt, inDriverCar })
-  })
-
-  it('reads both ends of the trip the right way round on the ride home', () => {
-    const settings = SETTINGS
-    const ret = tripEnds({
-      direction: 'return',
-      driverFrom: venue,
-      driverTo: home,
-      friends: [],
-      settings,
-      roundTrip: true,
-    })
-    expect(ret).toEqual(trip)
   })
 })
 

@@ -9,7 +9,7 @@ import {
   type DirectionInput,
   type DirectionResult,
 } from './optimizer'
-import { reconcileReturn } from './returnLeg'
+import { planHome } from './rebuild'
 
 /*
  * What a whole plan asks the provider for, measured on the mock.
@@ -79,11 +79,10 @@ async function planTrip(
   const out = await planDirection(provider, outInput)
   const selOut = pickOut(out)
 
-  let ret: DirectionResult | undefined
-  let retInput: DirectionInput | undefined
-  let selRet: Picks = {}
+  const outPlan = await buildCombined(provider, outInput, out.base, chosen(out, selOut), friends, out.departApprox)
+  // The way home follows the way there: the car's run home is all it looks up.
   if (returnDepart) {
-    retInput = {
+    const retInput: DirectionInput = {
       direction: 'return',
       driverFrom: venue,
       driverTo: trip.origin,
@@ -91,16 +90,8 @@ async function planTrip(
       friends,
       settings,
       roundTrip: true,
-      outboundOptions: Object.fromEntries(out.friendPlans.map((fp) => [fp.friendId, fp.options])),
     }
-    ret = await planDirection(provider, retInput)
-    selRet = topPicks(ret)
-    reconcileReturn(out, ret, selOut, selRet, outInput)
-  }
-
-  const outPlan = await buildCombined(provider, outInput, out.base, chosen(out, selOut), friends, out.departApprox)
-  if (ret && retInput) {
-    await buildCombined(provider, retInput, ret.base, chosen(ret, selRet), friends, ret.departApprox)
+    await planHome(provider, retInput, chosen(out, selOut))
   }
   return { tally: provider.tally(), outPlan }
 }
@@ -115,6 +106,9 @@ afterAll(() => {
   vi.useRealTimers()
 })
 
+// Re-baselined 2026-09-14 when the way home stopped being a search of its own
+// and began following the way there: every matrix element and rider route the
+// ride home used to spend is gone, leaving the car's run home.
 describe('what a plan spends', () => {
   it('Stevens Pass: three riders, three ways in, round trip', async () => {
     const { tally } = await planTrip(
@@ -126,14 +120,14 @@ describe('what a plan spends', () => {
       {
         "autocomplete": 0,
         "geocode": 0,
-        "matrix": 12,
-        "matrixElements": 72,
+        "matrix": 6,
+        "matrixElements": 36,
         "navPoints": 1,
         "placeDetails": 0,
         "places": 6,
         "placesAtmosphere": 6,
-        "routeDriving": 15,
-        "routeTransit": 18,
+        "routeDriving": 9,
+        "routeTransit": 9,
         "timeZone": 0,
         "tolls": 2,
       }
@@ -150,14 +144,14 @@ describe('what a plan spends', () => {
       {
         "autocomplete": 0,
         "geocode": 0,
-        "matrix": 6,
-        "matrixElements": 30,
+        "matrix": 3,
+        "matrixElements": 15,
         "navPoints": 1,
         "placeDetails": 0,
         "places": 0,
         "placesAtmosphere": 0,
-        "routeDriving": 17,
-        "routeTransit": 18,
+        "routeDriving": 11,
+        "routeTransit": 9,
         "timeZone": 0,
         "tolls": 4,
       }
@@ -174,14 +168,14 @@ describe('what a plan spends', () => {
       {
         "autocomplete": 0,
         "geocode": 0,
-        "matrix": 2,
-        "matrixElements": 10,
+        "matrix": 1,
+        "matrixElements": 5,
         "navPoints": 1,
         "placeDetails": 0,
         "places": 0,
         "placesAtmosphere": 0,
-        "routeDriving": 11,
-        "routeTransit": 6,
+        "routeDriving": 8,
+        "routeTransit": 3,
         "timeZone": 0,
         "tolls": 4,
       }

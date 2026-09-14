@@ -1,4 +1,4 @@
-import type { CombinedPlan, Friend, OptionKind, Place, TravelOption } from '../types'
+import type { CombinedPlan, Friend, OptionKind, Place, RouteResult, TravelOption } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
 import {
   baseRoute,
@@ -12,7 +12,8 @@ import {
 import { minutesBetween } from './schedule'
 import { gasCostUSD } from './gas'
 import { taxiFareUSD } from './taxi'
-import { haversineKm } from './geo'
+import { haversineKm, nearestFraction } from './geo'
+import { voice } from './voice'
 
 /*
  * A carpool keeps its plan as decisions only: who drives, and for each rider
@@ -102,6 +103,24 @@ export function sketchOf(friend: Friend, d: Decision, input: DirectionInput): Tr
 
 const round1 = (n: number) => Math.round(n * 10) / 10
 const round2 = (n: number) => Math.round(n * 100) / 100
+
+/**
+ * A rider's door-to-door minutes once the car's route is known: their own leg
+ * and any wait, plus their time in the car — from where it collects them to the
+ * end of the run (or from the start to where it drops them), or the whole run
+ * when they meet it at the driver's place.
+ */
+function journeyTotal(o: TravelOption, car: CombinedPlan, isReturn: boolean): number {
+  const own = o.friendMin + o.waitMin
+  if (travelsSeparately(o)) return round1(own)
+  const stop = car.stops.find((st) => st.friendId === o.friendId)
+  const inCar = stop
+    ? isReturn
+      ? minutesBetween(car.depart, stop.time)
+      : minutesBetween(stop.time, car.arrive)
+    : minutesBetween(car.depart, car.arrive)
+  return round1(own + Math.max(0, inCar))
+}
 
 /**
  * The reader's own leg, worked out again from their start: one route at most,
@@ -289,21 +308,7 @@ export async function rebuildEveryone(
           warnings: [`Their own way ${isReturn ? 'home' : 'there'} couldn't be worked out just now.`],
         }
       }
-      const stop = car.stops.find((st) => st.friendId === f.id)
-      // Collected somewhere along the way, or at the driver's own place for the whole run.
-      const inCar = travelsSeparately(own)
-        ? 0
-        : stop
-          ? isReturn
-            ? minutesBetween(car.depart, stop.time)
-            : minutesBetween(stop.time, car.arrive)
-          : minutesBetween(car.depart, car.arrive)
-      return {
-        ...own,
-        title,
-        riderTotalMin: round1(own.riderTotalMin + Math.max(0, inCar)),
-        rebuilt: true,
-      }
+      return { ...own, title, riderTotalMin: journeyTotal(own, car, isReturn), rebuilt: true }
     }),
   )
   // Same stops as the sketch run, so the car's route is the one already fetched.
@@ -322,4 +327,160 @@ export async function rebuildEveryone(
     },
     plan,
   }
+}
+
+/*
+ * The way home follows the way there. It used to be a second full search —
+ * about half of every plan's Google calls — for an answer the way there had
+ * already given: whoever parked at P+R Houghton gets dropped back at P+R
+ * Houghton, whoever came to the driver's place goes home from it. It was also
+ * where a failed lookup once sent three people home by bus without their cars.
+ * Now each rider's way home is their way there, reversed, and the only thing
+ * looked up is the car's own run through the drop-offs.
+ */
+
+/** One sentence for a way home, from the kind of way there it mirrors. */
+function homeReason(o: TravelOption, input: DirectionInput): string {
+  const d = voice(input.driverName)
+  const at = o.meetingPoint?.name ?? 'the drop point'
+  switch (o.kind) {
+    case 'direct':
+      return 'Dropped at their door.'
+    case 'meet-drive':
+      return `Dropped back at their car at ${at}.`
+    case 'meet-transit':
+      return `Dropped at ${at}, then transit home.`
+    case 'meet-taxi':
+      return `Dropped at ${at}, then a cab home.`
+    case 'meet-driver':
+      return o.bringsOwnCar
+        ? `Back to ${d.whose} place, then they drive home.`
+        : `Back to ${d.whose} place, then ${o.riderMode === 'transit' ? 'transit' : 'a cab'} home.`
+    case 'own-car':
+      return 'Drives their own car home.'
+    case 'full-transit':
+      return 'Transit home on their own.'
+  }
+}
+
+/**
+ * A way home whose own leg is an estimate from the way there: transit and cab
+ * times move with the hour, so these are shown as roughly that long. Drive
+ * times ignore traffic both ways, so they carry over as they are.
+ */
+export function roughHome(o: TravelOption): boolean {
+  if (!o.mirrored) return false
+  return (
+    o.kind === 'meet-transit' ||
+    o.kind === 'full-transit' ||
+    o.kind === 'meet-taxi' ||
+    (o.kind === 'meet-driver' && !o.bringsOwnCar)
+  )
+}
+
+/**
+ * A rider's way home, built from the way they came without a single lookup:
+ * same kind, same spot, same mode, same car — so a car parked on the way there
+ * is always the car they go home to. Their own leg takes the way there's
+ * minutes (see `roughHome`), and their door-to-door total is filled in once the
+ * car's run home is known.
+ */
+export function mirrorHome(pick: TravelOption, friend: Friend, input: DirectionInput, base: RouteResult): TravelOption {
+  const d = decisionOf(pick)
+  const { sketch: _, ...home } = sketchOf(friend, d, input)
+  const o: TravelOption = {
+    ...home,
+    title: optionTitle(d.kind, { isReturn: true, driverName: input.driverName, drives: !!d.bringsOwnCar }),
+    friendMin: pick.friendMin,
+    waitMin: 0,
+    reason: '',
+    warnings: [],
+    riderTotalMin: pick.friendMin,
+    mirrored: true,
+  }
+  if (pick.costUSD != null) o.costUSD = pick.costUSD
+  if (o.meetingPoint && !travelsSeparately(o)) o.meetFraction = nearestFraction(base.path, o.meetingPoint.location)
+  o.reason = homeReason(o, input)
+  return o
+}
+
+/** Everyone's way home from their way there, and the picks that name them. */
+export function mirrorAll(
+  input: DirectionInput,
+  base: RouteResult,
+  departApprox: Date,
+  picks: TravelOption[],
+): { result: DirectionResult; sel: Record<string, string> } {
+  const byRider = new Map<string, TravelOption>()
+  for (const pick of picks) {
+    const friend = input.friends.find((f) => f.id === pick.friendId)
+    if (friend) byRider.set(friend.id, mirrorHome(pick, friend, input, base))
+  }
+  return {
+    result: {
+      direction: 'return',
+      base,
+      departApprox,
+      baseTollsUSD: base.tollsUSD ?? null,
+      // Everyone the plan is for keeps a place, in the planner's order; someone
+      // with no way there (no seat, no way at all) has no way home either.
+      friendPlans: input.friends.map((f) => {
+        const o = byRider.get(f.id)
+        return { friendId: f.id, options: o ? [o] : [] }
+      }),
+    },
+    sel: Object.fromEntries([...byRider].map(([id, o]) => [id, o.id])),
+  }
+}
+
+/** Each rider's door-to-door total home, now that the car's run home is known. */
+export function withHomeTotals(ret: DirectionResult, car: CombinedPlan): DirectionResult {
+  return {
+    ...ret,
+    friendPlans: ret.friendPlans.map((fp) => ({
+      ...fp,
+      options: fp.options.map((o) => ({ ...o, riderTotalMin: journeyTotal(o, car, true) })),
+    })),
+  }
+}
+
+/**
+ * The way home for the whole car: everyone's way there, reversed, and the
+ * car's route through their drop-offs. Costs the car's base route home and
+ * one route through the stops.
+ */
+export async function planHome(
+  provider: RoutingProvider,
+  input: DirectionInput,
+  picks: TravelOption[],
+): Promise<{ result: DirectionResult; sel: Record<string, string>; plan: CombinedPlan }> {
+  const { base, departApprox } = await baseRoute(provider, input)
+  const { result, sel } = mirrorAll(input, base, departApprox, picks)
+  const home = result.friendPlans.flatMap((fp) => fp.options.slice(0, 1))
+  const plan = await buildCombined(provider, input, base, home, input.friends, departApprox)
+  return { result: withHomeTotals(result, plan), sel, plan }
+}
+
+/**
+ * A stored plan's way home, for one reader: the car's run through everyone's
+ * drop-offs, with the reader's own way home mirrored from their rebuilt way
+ * there — no lookup of its own. `decisions` are the way there's.
+ */
+export async function rebuildHome(
+  provider: RoutingProvider,
+  input: DirectionInput,
+  decisions: Record<string, Decision>,
+  readerId: string | null,
+  readerOut?: TravelOption,
+): Promise<Rebuilt> {
+  const { base, departApprox } = await baseRoute(provider, input)
+  const riders = input.friends.filter((f) => decisions[f.id])
+  const chosen = riders.map((f) =>
+    f.id === readerId && readerOut ? mirrorHome(readerOut, f, input, base) : sketchOf(f, decisions[f.id], input),
+  )
+  const plan = await buildCombined(provider, input, base, chosen, input.friends, departApprox)
+  const mine = chosen.find((o) => o.friendId === readerId && o.mirrored)
+  if (!mine) return { plan, chosen }
+  const own = { ...mine, riderTotalMin: journeyTotal(mine, plan, true) }
+  return { plan, chosen: chosen.map((o) => (o === mine ? own : o)), own }
 }

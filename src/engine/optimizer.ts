@@ -8,7 +8,6 @@ import type {
   LatLng,
   OptionKind,
   Place,
-  RiderOutcome,
   RouteResult,
   TimelineEvent,
   TransitStep,
@@ -43,12 +42,6 @@ export interface DirectionInput {
    * it: absent, the plan talks to the driver as "you".
    */
   driverName?: string
-  /**
-   * Return direction only: every option the outbound leg offered each rider.
-   * The ride home is generated for all of them, so switching the outbound pick
-   * is pure client-side re-gating rather than a re-plan.
-   */
-  outboundOptions?: Record<string, TravelOption[]>
 }
 
 /**
@@ -85,24 +78,6 @@ export function optionTitle(
   }
 }
 
-/** The two fixed ends of the round trip, whichever leg you're looking at. */
-export interface TripEnds {
-  /** Where the driver's car starts and finishes. */
-  driverHome: Place
-  /** The event end of the trip. */
-  destination: Place
-  /** For the copy only — see DirectionInput.driverName. */
-  driverName?: string
-}
-
-export function tripEnds(input: DirectionInput): TripEnds {
-  const ends =
-    input.direction === 'return'
-      ? { driverHome: input.driverTo, destination: input.driverFrom }
-      : { driverHome: input.driverFrom, destination: input.driverTo }
-  return input.driverName ? { ...ends, driverName: input.driverName } : ends
-}
-
 /**
  * Travelling under their own steam: no seat in your car, so no share of its
  * running cost. The single source of truth for both the occupancy count and
@@ -113,26 +88,6 @@ export function travelsSeparately(option: TravelOption): boolean {
   return (
     option.kind === 'full-transit' || option.kind === 'own-car'
   )
-}
-
-/** Where a rider and their vehicle stand at the end of the outbound leg. */
-export function outcomeOf(option: TravelOption, trip: TripEnds): RiderOutcome {
-  const base = { kind: option.kind, riderMode: option.riderMode }
-  switch (option.kind) {
-    case 'meet-drive':
-      return { ...base, carAt: option.meetingPoint ?? null, inDriverCar: true }
-    case 'meet-driver':
-      // Only the variant where they actually drive over parks a car — a cab
-      // shares the same riderMode but leaves nothing behind.
-      return { ...base, carAt: option.bringsOwnCar ? trip.driverHome : null, inDriverCar: true }
-    case 'own-car':
-      return { ...base, carAt: trip.destination, inDriverCar: false }
-    case 'full-transit':
-      return { ...base, carAt: null, inDriverCar: false }
-    // door pickup, transit meetup, cab meetup: they arrive with no vehicle
-    default:
-      return { ...base, carAt: null, inDriverCar: true }
-  }
 }
 
 export interface DirectionResult {
@@ -275,12 +230,6 @@ function preferSharingWhenItsClose(options: TravelOption[]): void {
       : ` No slower than driving themselves, and one less car.`
 }
 
-/** Same spot on the ground, allowing for geocoding jitter (~60m). */
-function samePlace(a: Place | null | undefined, b: Place | null | undefined): boolean {
-  if (!a || !b) return false
-  return haversineKm(a.location, b.location) < 0.06
-}
-
 function makeCandidates(base: RouteResult, depart: Date, fractions: number[]): Candidate[] {
   return dedupeSamples(samplePath(base.path, fractions), 1.5).map((c) => ({
     ...c,
@@ -353,11 +302,9 @@ export async function planDirection(
   input: DirectionInput,
   onProgress?: ProgressFn,
 ): Promise<DirectionResult> {
-  onProgress?.(
-    input.direction === 'outbound'
-      ? `Computing ${voice(input.driverName).whose} route out…`
-      : 'Computing the route home…',
-  )
+  // The way home isn't a search of its own: it follows the way there (planHome).
+  if (input.direction !== 'outbound') throw new Error('planDirection plans the way there only.')
+  onProgress?.(`Computing ${voice(input.driverName).whose} route out…`)
   const { base, departApprox } = await baseRoute(provider, input)
   // Dense sampling is fine here: these feed one Distance Matrix call, not Directions.
   const candidates = makeCandidates(base, departApprox, SAMPLE_FRACTIONS)
@@ -398,7 +345,6 @@ async function bestTransitMeetup(
   provider: RoutingProvider,
   host: { from: Place; to: Place; base: RouteResult; depart: Date },
   riderLoc: LatLng,
-  isReturn: boolean,
   loadMin: number,
   candidates: Candidate[],
 ): Promise<TransitMeetup | null> {
@@ -417,13 +363,8 @@ async function bestTransitMeetup(
   // in space than this is in time.
   const anchor = candidates[Math.floor(candidates.length / 2)]?.eta ?? host.depart
   const points = candidates.map((c) => c.point)
-  const rows = isReturn
-    ? await provider.matrix(points, [riderLoc], { mode: 'transit', departureTime: anchor })
-    : await provider.matrix([riderLoc], points, { mode: 'transit', arrivalTime: anchor })
-
-  const durations = isReturn
-    ? points.map((_, i) => rows[i]?.[0]?.durationMin ?? Infinity)
-    : points.map((_, i) => rows[0]?.[i]?.durationMin ?? Infinity)
+  const rows = await provider.matrix([riderLoc], points, { mode: 'transit', arrivalTime: anchor })
+  const durations = points.map((_, i) => rows[0]?.[i]?.durationMin ?? Infinity)
 
   let bi = -1
   let bestMin = Infinity
@@ -437,26 +378,27 @@ async function bestTransitMeetup(
   if (bi < 0) return null
 
   const winner = candidates[bi]
-  const r = await provider.route(
-    isReturn
-      ? { origin: winner.point, destination: riderLoc, mode: 'transit', departureTime: winner.eta }
-      : { origin: riderLoc, destination: winner.point, mode: 'transit', arrivalTime: winner.eta },
-  )
+  const r = await provider.route({
+    origin: riderLoc,
+    destination: winner.point,
+    mode: 'transit',
+    arrivalTime: winner.eta,
+  })
   if (!r) return null
   const best = { c: winner, r }
 
   const steps = best.r.transitSteps ?? []
   const transitLegs = steps.filter((st) => st.kind === 'transit')
-  const edgeLeg = isReturn ? transitLegs[0] : transitLegs[transitLegs.length - 1]
-  const stopLoc = isReturn ? edgeLeg?.departStopLocation : edgeLeg?.arriveStopLocation
-  const stopName = isReturn ? edgeLeg?.departStop : edgeLeg?.arriveStop
+  const edgeLeg = transitLegs[transitLegs.length - 1]
+  const stopLoc = edgeLeg?.arriveStopLocation
+  const stopName = edgeLeg?.arriveStop
 
   let meetingPoint: Place
   let friendMin = best.r.durationMin
   // Snap the meetup to the actual station so nobody stands at a raw coordinate.
   if (stopLoc && stopName && haversineKm(stopLoc, best.c.point) < 6) {
     meetingPoint = { name: stopName, location: stopLoc }
-    friendMin -= trimWalk(steps, isReturn ? 'lead' : 'trail')
+    friendMin -= trimWalk(steps, 'trail')
   } else {
     meetingPoint = { name: await provider.describePoint(best.c.point), location: best.c.point }
   }
@@ -476,10 +418,7 @@ async function bestTransitMeetup(
     // keep the buffer-only estimate
   }
 
-  const waitMin =
-    !isReturn && best.r.arrivalTime
-      ? Math.max(0, minutesBetween(best.r.arrivalTime, best.c.eta))
-      : 0
+  const waitMin = best.r.arrivalTime ? Math.max(0, minutesBetween(best.r.arrivalTime, best.c.eta)) : 0
 
   return {
     meetingPoint,
@@ -491,6 +430,11 @@ async function bestTransitMeetup(
   }
 }
 
+/**
+ * Every way one rider could get to the event with the driver — the way there
+ * only. The way home isn't searched: it follows whichever way there they end
+ * up with (engine/rebuild.ts, `planHome`).
+ */
 async function planFriend(
   provider: RoutingProvider,
   input: DirectionInput,
@@ -500,7 +444,6 @@ async function planFriend(
   friend: Friend,
 ): Promise<FriendPlan> {
   const s = input.settings
-  const isReturn = input.direction === 'return'
   const d = voice(input.driverName)
   const loc = (friend.place as Place).location
   const options: TravelOption[] = []
@@ -512,22 +455,6 @@ async function planFriend(
   // Gear-heavy riders slow the stop down; skis aren't a backpack.
   const loadMin = friend.loadMin ?? s.pickupBufferMin
 
-  // Return leg: every distinct place the outbound leg could have parked this
-  // rider's car. Building a drop-off for all of them up front is what lets the
-  // client re-gate on a different outbound pick without a single API call.
-  const carSpots: Place[] = []
-  if (isReturn) {
-    const trip = tripEnds(input)
-    for (const o of input.outboundOptions?.[friend.id] ?? []) {
-      const spot = outcomeOf(o, trip).carAt
-      if (!spot) continue
-      // A car at either end of the trip is recovered by "drive home from
-      // yours" or "drive themselves home", not by a drop-off detour.
-      if (samePlace(spot, trip.driverHome) || samePlace(spot, trip.destination)) continue
-      if (carSpots.some((p) => samePlace(p, spot))) continue
-      carSpots.push(spot)
-    }
-  }
   const driverRouteVia = (point: LatLng, withTolls = false) =>
     provider.route({
       origin: input.driverFrom.location,
@@ -540,11 +467,9 @@ async function planFriend(
   // Rider time once they're in a car headed to the venue is deliberately free:
   // that travel is already costed once through the driver's minutes.
   const riderTotalVia = (fraction: number, friendMin: number, waitMin: number) =>
-    isReturn
-      ? fraction * base.durationMin + friendMin + waitMin
-      : friendMin + waitMin + (1 - fraction) * base.durationMin
+    friendMin + waitMin + (1 - fraction) * base.durationMin
 
-  // A. Door pickup / drop-off
+  // A. Door pickup
   try {
     // Deliberately not priced for tolls. Asking would cost no extra request but
     // would escalate this route to the Enterprise tier, and the answer was only
@@ -560,32 +485,26 @@ async function planFriend(
         id: `${friend.id}:direct`,
         kind: 'direct',
         friendId: friend.id,
-        title: optionTitle('direct', { isReturn, driverName: input.driverName }),
+        title: optionTitle('direct', { isReturn: false, driverName: input.driverName }),
         meetingPoint: friend.place as Place,
         driverAddedMin: round1(driverAdded),
         friendMin: 0,
         waitMin: 0,
         totalScoreMin: 0, // rankOptions() sets this
-        reason: isReturn
-          ? `${d.Who} ${d.v('take', 'takes')} ${friend.name} all the way home — zero effort for them.`
-          : `Zero effort for ${friend.name} — ${d.who} ${d.v('handle', 'handles')} the full detour.`,
+        reason: `Zero effort for ${friend.name} — ${d.who} ${d.v('handle', 'handles')} the full detour.`,
         warnings: [],
         meetFraction: nearestFraction(base.path, loc),
-        riderTotalMin: round1(r.legDurationsMin[isReturn ? 0 : 1] ?? 0),
+        riderTotalMin: round1(r.legDurationsMin[1] ?? 0),
       })
     }
   } catch (e) {
-    lookupFailed(e, `${friend.name}'s door ${isReturn ? 'drop-off' : 'pickup'}`)
-    failures.push(`Door ${isReturn ? 'drop-off' : 'pickup'} lookup failed`)
+    lookupFailed(e, `${friend.name}'s door pickup`)
+    failures.push('Door pickup lookup failed')
   }
 
-  // Driving matrix feeds both the drive-and-park and taxi options. Treated as
-  // direction-symmetric on the return leg (close enough for estimates).
-  // The driver's own start and the far end of the trip ride along as extra
-  // destinations, so "come to the driver" and "drive yourself" cost no extra
-  // Matrix calls.
-  const driverEndPoint = isReturn ? input.driverTo.location : input.driverFrom.location
-  const tripFarEnd = isReturn ? input.driverFrom : input.driverTo
+  // Driving matrix feeds both the drive-and-park and taxi options. The driver's
+  // own start and the far end of the trip ride along as extra destinations, so
+  // "come to the driver" and "drive yourself" cost no extra Matrix calls.
   let matrix: { durationMin: number; distanceKm: number }[] | null = null
   let toDriverDrive: { durationMin: number; distanceKm: number } | null = null
   let selfDrive: { durationMin: number; distanceKm: number } | null = null
@@ -597,7 +516,7 @@ async function planFriend(
       // the call.
       const [row] = await provider.matrix(
         [loc],
-        [...candidates.map((c) => c.point), driverEndPoint, tripFarEnd.location],
+        [...candidates.map((c) => c.point), input.driverFrom.location, input.driverTo.location],
         { mode: 'driving' },
       )
       const rows = row ?? []
@@ -613,23 +532,19 @@ async function planFriend(
   }
 
   // B0. Drive yourself the whole way. Costs the driver nothing and needs no
-  // extra API call — the far end rode along on the matrix request above. On the
-  // return it's only legal if their car is actually at the venue; the client
-  // decides that against the outbound pick.
+  // extra API call — the far end rode along on the matrix request above.
   if (friend.modes.drive && selfDrive) {
     options.push({
       id: `${friend.id}:own-car`,
       kind: 'own-car',
       friendId: friend.id,
-      title: optionTitle('own-car', { isReturn, driverName: input.driverName }),
+      title: optionTitle('own-car', { isReturn: false, driverName: input.driverName }),
       driverAddedMin: 0,
       friendMin: round1(selfDrive.durationMin),
       waitMin: 0,
       costUSD: round2(gasCostUSD(selfDrive.distanceKm, s)),
       totalScoreMin: 0,
-      reason: isReturn
-        ? `${friend.name} drives their own car home — nothing for ${d.who} to do.`
-        : `${friend.name} takes their own car door to door — ${d.who} ${d.v("don't", "doesn't")} detour, but it's a second vehicle.`,
+      reason: `${friend.name} takes their own car door to door — ${d.who} ${d.v("don't", "doesn't")} detour, but it's a second vehicle.`,
       warnings: [
         `${friend.name} isn't in ${d.whose} car, so they're not part of the cost split.`,
       ],
@@ -638,9 +553,8 @@ async function planFriend(
     })
   }
 
-  // B. Friend drives to the route and parks (outbound only — the return
-  // version exists solely as "drop them back at their car", handled below).
-  if (!isReturn && friend.modes.drive && matrix) {
+  // B. Friend drives to the route and parks.
+  if (friend.modes.drive && matrix) {
     let bi = -1
     let best = Infinity
     matrix.forEach((m, i) => {
@@ -688,46 +602,10 @@ async function planFriend(
     }
   }
 
-  // Return leg: drop them back at a car the way out could have parked. One per
-  // candidate spot — the client keeps whichever matches the outbound choice
-  // actually selected and blocks the rest.
-  for (let i = 0; i < carSpots.length; i++) {
-    const park = carSpots[i]
-    try {
-      const dr = await driverRouteVia(park.location)
-      const home = await provider.matrix([park.location], [loc], { mode: 'driving' })
-      const driverAdded = dr
-        ? Math.max(0, dr.durationMin - base.durationMin) + loadMin
-        : loadMin
-      const homeEntry = home[0]?.[0]
-      const friendMin = Number.isFinite(homeEntry?.durationMin) ? homeEntry.durationMin : 0
-      const fraction = nearestFraction(base.path, park.location)
-      options.push({
-        id: `${friend.id}:meet-drive:${i}`,
-        kind: 'meet-drive',
-        friendId: friend.id,
-        title: optionTitle('meet-drive', { isReturn: true, driverName: input.driverName }),
-        meetingPoint: park,
-        driverAddedMin: round1(driverAdded),
-        friendMin: round1(friendMin),
-        waitMin: 0,
-        totalScoreMin: 0,
-        reason: `${friend.name}'s car is waiting ${park.name.startsWith('near ') ? park.name : `at ${park.name}`} from the ride out — ${d.who} ${d.v('swing', 'swings')} back past it.`,
-        warnings: [],
-        meetFraction: fraction,
-        riderTotalMin: round1(riderTotalVia(fraction, friendMin, 0)),
-      })
-    } catch (e) {
-      lookupFailed(e, `Dropping ${friend.name} back at their car`)
-      failures.push('Could not check dropping them back at their car')
-    }
-  }
-
-  // B2. They come to you: the rider travels to the driver's start (outbound) or
-  // is dropped at the trip's end point and continues from there (return). The
-  // driver never detours — no waypoint, not even a pickup stop.
+  // B2. They come to you: the rider travels to the driver's start. The driver
+  // never detours — no waypoint, not even a pickup stop.
   {
-    const driverPlace = isReturn ? input.driverTo : input.driverFrom
+    const driverPlace = input.driverFrom
     interface Sub {
       label: string
       mode: 'transit' | 'driving'
@@ -743,21 +621,12 @@ async function planFriend(
 
     if (friend.modes.transit) {
       try {
-        const r = await provider.route(
-          isReturn
-            ? {
-                origin: driverPlace.location,
-                destination: loc,
-                mode: 'transit',
-                departureTime: addMinutes(departApprox, base.durationMin),
-              }
-            : {
-                origin: loc,
-                destination: driverPlace.location,
-                mode: 'transit',
-                arrivalTime: departApprox,
-              },
-        )
+        const r = await provider.route({
+          origin: loc,
+          destination: driverPlace.location,
+          mode: 'transit',
+          arrivalTime: departApprox,
+        })
         if (r) {
           const lines = (r.transitSteps ?? [])
             .filter((st) => st.kind === 'transit')
@@ -769,10 +638,7 @@ async function planFriend(
             mode: 'transit',
             riderMin: r.durationMin,
             // Arriving early is the rider's slack, not the driver's.
-            waitMin:
-              !isReturn && r.arrivalTime
-                ? Math.max(0, minutesBetween(r.arrivalTime, departApprox))
-                : 0,
+            waitMin: r.arrivalTime ? Math.max(0, minutesBetween(r.arrivalTime, departApprox)) : 0,
             steps: r.transitSteps,
             warnings: [],
           })
@@ -783,18 +649,13 @@ async function planFriend(
       }
     }
 
-    // On the way home this is "drive off from my place", which only works if
-    // their car is sitting there — the client checks that against the outbound
-    // pick. The parking question was already settled on the way out.
     if (friend.modes.drive && toDriverDrive) {
+      // Narrow exception to the parking rule: this is the driver's own block,
+      // which they can vouch for — but say so out loud.
       const warnings: string[] = []
-      if (!isReturn) {
-        // Narrow exception to the parking rule: this is the driver's own block,
-        // which they can vouch for — but say so out loud.
-        const spot = await provider.findMeetupSpot(driverPlace.location, 'park')
-        if (!spot) warnings.push(`${friend.name} will need street parking near ${d.whose} place.`)
-        warnings.push(`${friend.name}'s car stays at ${d.whose} place for the whole trip.`)
-      }
+      const spot = await provider.findMeetupSpot(driverPlace.location, 'park')
+      if (!spot) warnings.push(`${friend.name} will need street parking near ${d.whose} place.`)
+      warnings.push(`${friend.name}'s car stays at ${d.whose} place for the whole trip.`)
       subs.push({
         label: 'drives over',
         mode: 'driving',
@@ -819,10 +680,10 @@ async function planFriend(
 
     // Emit the best car-free way and the best drive-over as separate options
     // rather than collapsing to one winner: which of the two you take decides
-    // where their car spends the trip, and the ride home has to mirror it.
-    // Picking a representative within one family, not ranking against other
-    // options: every sub-mode shares the same onward leg, so their own travel
-    // plus waiting is the whole difference between them.
+    // where their car spends the trip, and the way home follows it. Picking a
+    // representative within one family, not ranking against other options:
+    // every sub-mode shares the same onward leg, so their own travel plus
+    // waiting is the whole difference between them.
     const cost = (sub: Sub) => sub.riderMin + sub.waitMin
     const bestOf = (wantsCar: boolean): Sub | null => {
       let best: Sub | null = null
@@ -840,7 +701,7 @@ async function planFriend(
         id: `${friend.id}:meet-driver${drives ? ':car' : ''}`,
         kind: 'meet-driver',
         friendId: friend.id,
-        title: optionTitle('meet-driver', { isReturn, driverName: input.driverName, drives }),
+        title: optionTitle('meet-driver', { isReturn: false, driverName: input.driverName, drives }),
         meetingPoint: driverPlace,
         driverAddedMin: 0,
         friendMin: round1(sub.riderMin),
@@ -848,21 +709,17 @@ async function planFriend(
         costUSD: sub.costUSD,
         bringsOwnCar: drives || undefined,
         totalScoreMin: 0,
-        reason: isReturn
-          ? drives
-            ? `${d.Who} ${d.v('drive', 'drives')} straight home; ${friend.name}'s car is waiting at ${driverPlace.name} and they drive off from there — no detour for ${d.who} at all.`
-            : `${d.Who} ${d.v('drive', 'drives')} straight home; ${friend.name} ${sub.label} from ${d.whose} place — no detour for ${d.who} at all.`
-          : `${friend.name} ${sub.label} to ${driverPlace.name} and ${d.self ? 'you leave together' : `they leave with ${d.who}`} — ${d.who} ${d.v("don't", "doesn't")} move an inch off ${d.self ? 'your' : 'their'} route.`,
+        reason: `${friend.name} ${sub.label} to ${driverPlace.name} and ${d.self ? 'you leave together' : `they leave with ${d.who}`} — ${d.who} ${d.v("don't", "doesn't")} move an inch off ${d.self ? 'your' : 'their'} route.`,
         warnings: sub.warnings,
         transitSteps: sub.steps,
         riderMode: sub.mode,
-        meetFraction: isReturn ? 1 : 0,
+        meetFraction: 0,
         riderTotalMin: round1(sub.riderMin + sub.waitMin + base.durationMin),
       })
     }
   }
 
-  // C. Taxi to/from the route.
+  // C. Taxi to the route.
   if (friend.modes.taxi && matrix) {
     let bi = -1
     let bestFare = Infinity
@@ -894,16 +751,14 @@ async function planFriend(
           id: `${friend.id}:meet-taxi`,
           kind: 'meet-taxi',
           friendId: friend.id,
-          title: optionTitle('meet-taxi', { isReturn, driverName: input.driverName }),
+          title: optionTitle('meet-taxi', { isReturn: false, driverName: input.driverName }),
           meetingPoint: spot,
           driverAddedMin: round1(driverAdded),
           friendMin: round1(m.durationMin),
           waitMin: 0,
           costUSD: round2(bestFare),
           totalScoreMin: 0,
-          reason: isReturn
-            ? `${d.Who} ${d.v('drop', 'drops')} ${friend.name} at ${spot.name}; a cab covers the last stretch home.`
-            : `A cab drops ${friend.name} at ${spot.name}, right on ${d.whose} way — quick for everyone, for a price.`,
+          reason: `A cab drops ${friend.name} at ${spot.name}, right on ${d.whose} way — quick for everyone, for a price.`,
           warnings: ['Fare is a rough estimate — rideshare surge not included.'],
           meetFraction: fraction,
           riderTotalMin: round1(riderTotalVia(fraction, m.durationMin, 0)),
@@ -917,21 +772,12 @@ async function planFriend(
   let fullTransitRoute: RouteResult | null = null
   if (friend.modes.transit) {
     try {
-      fullTransitRoute = await provider.route(
-        isReturn
-          ? {
-              origin: input.driverFrom.location,
-              destination: loc,
-              mode: 'transit',
-              departureTime: input.departAt,
-            }
-          : {
-              origin: loc,
-              destination: input.driverTo.location,
-              mode: 'transit',
-              arrivalTime: input.arriveBy,
-            },
-      )
+      fullTransitRoute = await provider.route({
+        origin: loc,
+        destination: input.driverTo.location,
+        mode: 'transit',
+        arrivalTime: input.arriveBy,
+      })
       if (fullTransitRoute) {
         const r = fullTransitRoute
         const transitLegs = (r.transitSteps ?? []).filter((st) => st.kind === 'transit')
@@ -940,7 +786,7 @@ async function planFriend(
           id: `${friend.id}:full-transit`,
           kind: 'full-transit',
           friendId: friend.id,
-          title: optionTitle('full-transit', { isReturn, driverName: input.driverName }),
+          title: optionTitle('full-transit', { isReturn: false, driverName: input.driverName }),
           driverAddedMin: 0,
           friendMin: round1(r.durationMin),
           waitMin: 0,
@@ -972,7 +818,6 @@ async function planFriend(
         provider,
         { from: input.driverFrom, to: input.driverTo, base, depart: departApprox },
         loc,
-        isReturn,
         loadMin,
         candidates,
       )
@@ -990,15 +835,13 @@ async function planFriend(
         id: `${friend.id}:meet-transit`,
         kind: 'meet-transit',
         friendId: friend.id,
-        title: optionTitle('meet-transit', { isReturn, driverName: input.driverName }),
+        title: optionTitle('meet-transit', { isReturn: false, driverName: input.driverName }),
         meetingPoint: meetup.meetingPoint,
         driverAddedMin: round1(meetup.hostAddedMin),
         friendMin: round1(meetup.friendMin),
         waitMin: round1(meetup.waitMin),
         totalScoreMin: 0,
-        reason: isReturn
-          ? `${d.Who} ${d.v('drop', 'drops')} ${friend.name} at ${meetup.meetingPoint.name}; ${lineSummary || 'transit'} takes them home.`
-          : `${friend.name} rides ${lineSummary || 'transit'} to ${meetup.meetingPoint.name}; ${d.who} ${d.v('swing', 'swings')} ${fmtDur(meetup.hostAddedMin)} off ${d.self ? 'your' : 'their'} path.`,
+        reason: `${friend.name} rides ${lineSummary || 'transit'} to ${meetup.meetingPoint.name}; ${d.who} ${d.v('swing', 'swings')} ${fmtDur(meetup.hostAddedMin)} off ${d.self ? 'your' : 'their'} path.`,
         warnings: [],
         transitSteps: meetup.steps,
         meetFraction: meetup.fraction,
@@ -1022,7 +865,7 @@ async function planFriend(
     if (best.kind !== 'direct' && direct) {
       const youSave = direct.driverAddedMin - best.driverAddedMin
       if (youSave >= 3) {
-        best.reason += ` Trade: ${friend.name}'s trip runs ${fmtDur(best.riderTotalMin)} door to door and ${d.who} ${d.v('save', 'saves')} ${fmtDur(youSave)} vs the door ${isReturn ? 'drop-off' : 'pickup'}.`
+        best.reason += ` Trade: ${friend.name}'s trip runs ${fmtDur(best.riderTotalMin)} door to door and ${d.who} ${d.v('save', 'saves')} ${fmtDur(youSave)} vs the door pickup.`
       }
     }
     const vsTransit = fullTransit ? fullTransit.riderTotalMin - best.riderTotalMin : 0

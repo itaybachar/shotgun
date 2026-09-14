@@ -59,7 +59,7 @@ describe('a plan with votes in it', () => {
     const before = await runPlan(new MockProvider(), args())
     const itay = before.out.friendPlans.find((fp) => fp.friendId === 'Itay')!
     const best = itay.options[0]
-    const other = itay.options.find((o) => o.id !== before.selOut.Itay && !o.blockedReason)!
+    const other = itay.options.find((o) => o.id !== before.selOut.Itay)!
     const votes: Record<string, VoteChoice> = { Itay: { out: decisionOf(other) } }
 
     const after = await runPlan(new MockProvider(), args({ votes }))
@@ -69,12 +69,12 @@ describe('a plan with votes in it', () => {
     expect(after.out.friendPlans.find((fp) => fp.friendId === 'Itay')!.options[0].id).toBe(best.id)
   })
 
-  it("won't pick a ride home the way out makes impossible", async () => {
+  it('sends a rider home the way they voted to come — an old vote for another way home counts for nothing', async () => {
     // Collected at the door, Itay has no car at the pass to drive home in.
     const votes: Record<string, VoteChoice> = { Itay: { out: { kind: 'direct' }, ret: { kind: 'own-car' } } }
     const planned = await runPlan(new MockProvider(), args({ votes }))
     expect(picked(planned.out, planned.selOut).find((o) => o.friendId === 'Itay')?.kind).toBe('direct')
-    expect(picked(planned.ret!, planned.selRet).find((o) => o.friendId === 'Itay')?.kind).not.toBe('own-car')
+    expect(picked(planned.ret!, planned.selRet).find((o) => o.friendId === 'Itay')?.kind).toBe('direct')
   })
 
   it('still fits the car when everyone votes for a seat in it', async () => {
@@ -94,7 +94,7 @@ describe('planning again to see every option', () => {
     const before = await runPlan(new MockProvider(), args())
     const [saved, voted] = before.out.friendPlans
       .find((fp) => fp.friendId === 'Itay')!
-      .options.filter((o) => o.id !== before.selOut.Itay && !o.blockedReason)
+      .options.filter((o) => o.id !== before.selOut.Itay)
     const after = await runPlan(
       new MockProvider(),
       args({ votes: { Itay: { out: decisionOf(voted) } }, picks: { Itay: { out: decisionOf(saved) } } }),

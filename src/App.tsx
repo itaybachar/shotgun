@@ -17,7 +17,15 @@ import TripsButton from './components/TripsButton'
 import LoadingOverlay from './components/LoadingOverlay'
 import { MockProvider } from './providers/mock'
 import { deviceTimeZone, todayStr } from './engine/schedule'
-import { combinedFor, nextSelections, planBestDriver, runPlan, tripTimes, type DriverAnswer } from './planTrip'
+import {
+  combinedFor,
+  nextSelections,
+  planBestDriver,
+  runPlan,
+  tripTimes,
+  withHomeFrom,
+  type DriverAnswer,
+} from './planTrip'
 import { COSTS_STORAGE, loadSettings } from './settings'
 import type { PlanBundle, Selections } from './planBundle'
 import { readTripHash, tripLink } from './engine/shareLink'
@@ -486,14 +494,19 @@ function Planner() {
 
   async function handleSelect(dir: Direction, friendId: string, optionId: string) {
     if (!bundle) return
-    const { sel: next, dirty } = nextSelections(bundle, sel, dir, friendId, optionId)
+    const { bundle: nextBundle, sel: next, dirty } = nextSelections(bundle, sel, dir, friendId, optionId)
+    if (!dirty.size) return
+    setBundle(nextBundle)
     setSel(next)
 
     const seq = ++seqRef.current
     setCombinedBusy(true)
     try {
-      const patch = await combinedFor(provider, bundle, next, dirty)
-      if (seq === seqRef.current) setCombined((c) => ({ ...c, ...patch }))
+      const patch = await combinedFor(provider, nextBundle, next, dirty)
+      if (seq === seqRef.current) {
+        setCombined((c) => ({ ...c, ...patch }))
+        setBundle(withHomeFrom(nextBundle, patch))
+      }
     } catch (e) {
       if (seq === seqRef.current) setError((e as Error).message)
     } finally {

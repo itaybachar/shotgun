@@ -5,8 +5,7 @@ import { countingProvider } from '../providers/counting'
 import type { RouteRequest, RoutingProvider } from '../providers/RoutingProvider'
 import type { CombinedPlan, CostSettings, Friend, TravelOption } from '../types'
 import { buildCombined, optionTitle, planDirection, type DirectionInput, type DirectionResult } from './optimizer'
-import { reconcileReturn } from './returnLeg'
-import { decisionOf, rebuildDirection, rebuildEveryone, type Decision } from './rebuild'
+import { decisionOf, planHome, rebuildDirection, rebuildEveryone, rebuildHome, type Decision } from './rebuild'
 
 const SETTINGS: CostSettings = {
   mpg: 25,
@@ -40,26 +39,24 @@ async function organizerPlan(label: string) {
     driverFrom: venue,
     driverTo: trip.origin,
     departAt: new Date('2026-10-03T23:00:00Z'),
-    outboundOptions: Object.fromEntries(out.friendPlans.map((fp) => [fp.friendId, fp.options])),
   }
-  const ret = await planDirection(provider, retInput)
   const top = (r: DirectionResult) => Object.fromEntries(r.friendPlans.map((fp) => [fp.friendId, fp.options[0]?.id ?? '']))
   const selOut = top(out)
-  const selRet = top(ret)
-  reconcileReturn(out, ret, selOut, selRet, outInput)
   const pick = (r: DirectionResult, sel: Record<string, string>) =>
     r.friendPlans.map((fp) => fp.options.find((o) => o.id === sel[fp.friendId])).filter((o): o is TravelOption => !!o)
   const decide = (chosen: TravelOption[]) =>
     Object.fromEntries(chosen.map((o) => [o.friendId, decisionOf(o)])) as Record<string, Decision>
   const chosenOut = pick(out, selOut)
-  const chosenRet = pick(ret, selRet)
+  const home = await planHome(provider, retInput, chosenOut)
+  const chosenRet = home.result.friendPlans.flatMap((fp) => fp.options.slice(0, 1))
   return {
     friends,
     outInput,
     retInput,
     chosenOut,
+    chosenRet,
     outPlan: await buildCombined(provider, outInput, out.base, chosenOut, friends, out.departApprox),
-    retPlan: await buildCombined(provider, retInput, ret.base, chosenRet, friends, ret.departApprox),
+    retPlan: home.plan,
     outDecisions: decide(chosenOut),
     retDecisions: decide(chosenRet),
   }
@@ -91,12 +88,12 @@ describe('rebuilding a stored plan', () => {
     // Gil has every mode off, so the car collects them at the door: nothing of
     // their own to look up.
     expect(p.outDecisions.Gil.kind).toBe('direct')
-    await rebuildDirection(rebuilding, p.outInput, p.outDecisions, 'Gil')
-    await rebuildDirection(rebuilding, p.retInput, p.retDecisions, 'Gil')
+    const out = await rebuildDirection(rebuilding, p.outInput, p.outDecisions, 'Gil')
+    await rebuildHome(rebuilding, p.retInput, p.outDecisions, 'Gil', out.own)
     // Out: the base route, its timed re-ask, and the route through Gil's door.
     // Home: the base route and the route through the stops.
     expect(calls(rebuilding.tally())).toBe(5)
-    expect(calls(rebuilding.tally()) * 3).toBeLessThan(calls(planning.tally()))
+    expect(calls(rebuilding.tally())).toBeLessThanOrEqual(calls(planning.tally()))
   })
 
   it("fills in the reader's own leg with one more call, and leaves everyone else's side out", async () => {
@@ -131,11 +128,8 @@ describe('rebuilding a stored plan', () => {
 /** The organizer's full plan again, on a provider whose calls are being counted. */
 async function organizerPlanOn(provider: RoutingProvider, p: Awaited<ReturnType<typeof organizerPlan>>) {
   const out = await planDirection(provider, p.outInput)
-  const retInput = { ...p.retInput, outboundOptions: Object.fromEntries(out.friendPlans.map((fp) => [fp.friendId, fp.options])) }
-  const ret = await planDirection(provider, retInput)
   await buildCombined(provider, p.outInput, out.base, p.chosenOut, p.friends, out.departApprox)
-  const chosenRet = ret.friendPlans.map((fp) => fp.options[0]).filter((o): o is TravelOption => !!o)
-  await buildCombined(provider, retInput, ret.base, chosenRet, p.friends, ret.departApprox)
+  await planHome(provider, p.retInput, p.chosenOut)
 }
 
 describe('the organizer\'s page after a refresh', () => {
@@ -195,5 +189,19 @@ describe('the organizer\'s page after a refresh', () => {
     for (const o of p.chosenOut) {
       expect(optionTitle(o.kind, { isReturn: false, driverName: p.outInput.driverName, drives: o.bringsOwnCar })).toBe(o.title)
     }
+  })
+})
+
+describe("a member's way home after a refresh", () => {
+  it("is their rebuilt way there, reversed — the car's run home is the only lookup", async () => {
+    const p = await organizerPlan('Seattle → Stevens Pass')
+    const out = await rebuildDirection(new MockProvider(), p.outInput, p.outDecisions, 'Theo')
+    const provider = countingProvider(new MockProvider())
+    const home = await rebuildHome(provider, p.retInput, p.outDecisions, 'Theo', out.own)
+    expect(home.own?.kind).toBe('own-car')
+    expect(home.own?.mirrored).toBe(true)
+    expect(home.own?.friendMin).toBe(out.own?.friendMin)
+    expect(provider.tally().matrixElements).toBe(0)
+    expect(provider.tally().routeTransit).toBe(0)
   })
 })

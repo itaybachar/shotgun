@@ -1,6 +1,7 @@
 import type { Direction, ParkingInfo, TravelOption } from '../types'
 import { fmtDur, fmtUSD } from '../engine/schedule'
 import { voice } from '../engine/voice'
+import { roughHome } from '../engine/rebuild'
 import Icon, { vehicleIcon, type IconName } from './Icons'
 
 /**
@@ -63,14 +64,15 @@ export default function OptionCard({
 }: Props) {
   const parking = parkingLabels(o.meetingPoint?.parking)
   const d = voice(driverName)
-  // Two different impossibilities, shown the same way: the car isn't where this
-  // would need it to be, or the car is full. Both stay on the list — seeing the
-  // option you can't have is how the reason lands.
-  const off = o.blockedReason ?? o.noSeatReason
+  // A full car: the option stays on the list — seeing the one you can't have is
+  // how the reason lands.
+  const off = o.noSeatReason
+  // A way home by transit or cab took the way there's minutes: roughly that long.
+  const rough = roughHome(o)
   return (
     <button
       type="button"
-      className={`station station--${o.kind} ${selected ? 'selected' : ''} ${off ? 'blocked' : ''}`}
+      className={`station station--${o.kind} ${selected ? 'selected' : ''} ${off ? 'blocked' : ''} ${o.mirrored ? 'mirrored' : ''}`}
       onClick={onSelect}
       disabled={!!off}
       aria-pressed={selected}
@@ -79,7 +81,7 @@ export default function OptionCard({
         <Icon name={KIND_ICON[o.kind]} size={19} />
         {o.title}
         {/* A voted pick is shown as the vote; the card's own highlight says it's picked. */}
-        {selected && !voted && <span className="pick-tag">PICKED</span>}
+        {selected && !voted && !o.mirrored && <span className="pick-tag">PICKED</span>}
         {voted && <span className="vote-tag">VOTED</span>}
         {recommended && !selected && !off && <span className="best-tag">BEST</span>}
       </span>
@@ -109,8 +111,8 @@ export default function OptionCard({
       )}
 
       <span className="figs">
-        {/* A rebuilt card never measured its own detour; the plan's total is the real figure. */}
-        {!o.rebuilt && (
+        {/* A rebuilt or mirrored card never measured its own detour; the plan's total is the real figure. */}
+        {!o.rebuilt && !o.mirrored && (
           <span
             className={`fig ${o.driverAddedMin === 0 ? 'zero' : ''}`}
             title={`What collecting ${friendName} this way costs ${d.who} if they were the only stop. With several riders these overlap, so they don't add up — the plan's own "${d.whose} detour" figure is the real total.`}
@@ -122,7 +124,7 @@ export default function OptionCard({
         {!o.sketch && (
           <span className="fig">
             {friendName.toUpperCase()}{' '}
-            {o.friendMin === 0 ? 'NOTHING' : fmtDur(o.friendMin).toUpperCase()}
+            {o.friendMin === 0 ? 'NOTHING' : `${rough ? '~' : ''}${fmtDur(o.friendMin).toUpperCase()}`}
           </span>
         )}
         {o.waitMin >= 5 && <span className="fig wait">WAIT {fmtDur(o.waitMin).toUpperCase()}</span>}
@@ -140,7 +142,8 @@ export default function OptionCard({
                 : 'Their whole trip, arrival back to their front door'
             }
           >
-            THEIR TOTAL {fmtDur(o.riderTotalMin).toUpperCase()}
+            THEIR TOTAL {rough ? '~' : ''}
+            {fmtDur(o.riderTotalMin).toUpperCase()}
           </span>
         )}
       </span>
@@ -170,15 +173,7 @@ export default function OptionCard({
           {off}
         </span>
       ) : (
-        <>
-          <span className="station-reason">{o.reason}</span>
-          {o.strandsReason && (
-            <span className="station-warn strand">
-              <Icon name="warn" size={13} />
-              {o.strandsReason}
-            </span>
-          )}
-        </>
+        <span className="station-reason">{o.reason}</span>
       )}
 
       {/* on a blocked option the footnotes are noise — the reason it can't happen is the point */}

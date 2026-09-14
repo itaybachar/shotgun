@@ -945,8 +945,14 @@ input[type='range'] {
 }
 
 /* The saved plan, worked out again after a reload: each rider's one way is theirs, not a choice. */
-.carpool-results.rebuilt .station {
+.carpool-results.rebuilt .station,
+.station.mirrored {
   cursor: default;
+}
+
+/* The ride home tab's one line: the way home follows the way there. */
+.home-note {
+  margin: 18px 0 4px;
 }
 
 .rebuilt-bar {

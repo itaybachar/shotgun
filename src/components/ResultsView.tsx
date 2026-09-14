@@ -126,8 +126,7 @@ function missingFor(failed: RiderFailure[]): string {
 }
 
 function recommendedId(options: TravelOption[]): string | undefined {
-  const open = (o: TravelOption) => !o.blockedReason && !o.noSeatReason
-  return options.find((o) => open(o) && !o.strandsReason)?.id ?? options.find(open)?.id
+  return options.find((o) => !o.noSeatReason)?.id
 }
 
 function selectedOption(
@@ -310,6 +309,7 @@ export default function ResultsView({
 
       <div className="results-grid" style={{ opacity: combinedBusy ? 0.6 : 1 }}>
         <div>
+          {isReturn && <p className="person-line home-note">Everyone heads home the way they came.</p>}
           {dirRes.friendPlans.map((fp) => {
             const idx = bundle.friends.findIndex((f) => f.id === fp.friendId)
             const friend = bundle.friends[idx]
@@ -416,7 +416,7 @@ export default function ResultsView({
                     const recId = recommendedId(fp.options)
                     // A rider's own vote leads their list; everything after it
                     // keeps the ranking's order, BEST included.
-                    const vote = votes?.[fp.friendId]?.[isReturn ? 'ret' : 'out']
+                    const vote = isReturn ? undefined : votes?.[fp.friendId]?.out
                     const votedId = vote ? fp.options.find((o) => matchesDecision(o, vote))?.id : undefined
                     const ordered = votedId
                       ? [...fp.options.filter((o) => o.id === votedId), ...fp.options.filter((o) => o.id !== votedId)]
@@ -439,9 +439,12 @@ export default function ResultsView({
                             driverName={bundle.outInput.driverName}
                             direction={dir}
                             selected={selMap[fp.friendId] === o.id}
-                            recommended={!rebuilt && o.id === recId}
+                            recommended={!rebuilt && !isReturn && o.id === recId}
                             voted={o.id === votedId}
-                            onSelect={() => onSelect(dir, fp.friendId, o.id)}
+                            onSelect={() => {
+                              // The way home follows the way there: nothing to pick.
+                              if (!isReturn) onSelect(dir, fp.friendId, o.id)
+                            }}
                           />
                         ))}
                         {(hidden > 0 || open) && (

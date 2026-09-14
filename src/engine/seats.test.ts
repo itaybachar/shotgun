@@ -79,18 +79,6 @@ describe('fitting the picks to the car', () => {
     expect(sel.ben).toBe('ben:direct')
   })
 
-  it("won't push a rider onto a ride home that can't happen", () => {
-    // Their own car is at the driver's place, so driving themselves home is out
-    // — which leaves them nothing of their own, and the seat stays theirs.
-    const plans = [
-      rider('ana', 10, 11, { blockedReason: "Ana's car is at your place, not here." }),
-      rider('ben', 10, 25),
-    ]
-    const sel = topPicks(plans)
-    expect(fitSeats(plans, sel, 1).moved).toEqual(['ben'])
-    expect(sel.ana).toBe('ana:direct')
-  })
-
   it('names whoever the car cannot take, keeping the ones it collects most cheaply', () => {
     const plans = [rider('ana', 8), rider('ben', 20), rider('cai', 14)]
     const sel = topPicks(plans)
