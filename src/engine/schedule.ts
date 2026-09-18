@@ -75,8 +75,8 @@ export function clockLabel(hhmm: string): string {
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
 }
 
-export function todayStr(): string {
-  const d = new Date()
+export function todayStr(now: Date = new Date()): string {
+  const d = now
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }

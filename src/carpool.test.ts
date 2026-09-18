@@ -140,6 +140,14 @@ describe('a trip from the form', () => {
     expect(r.trip).toMatchObject({ organizerName: 'Itay', title: 'Ski day' })
   })
 
+  it('refuses a day that has already gone', () => {
+    const r = carpoolFromForm(form({ eventDate: '2026-09-12' }), NOW)
+    expect(r.ok).toBe(false)
+    expect(r.ok || r.error).toMatch(/already over/)
+    // Today still counts: a trip can be planned on the morning of.
+    expect(carpoolFromForm(form({ eventDate: '2026-09-13' }), NOW).ok).toBe(true)
+  })
+
   it("keeps names out of the stored places, the way every carpool does", () => {
     const r = ok(carpoolFromForm(form(), NOW))
     expect(JSON.stringify(r.trip.destination)).not.toContain('Stevens Pass')

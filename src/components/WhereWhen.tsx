@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Place } from '../types'
 import type { RoutingProvider } from '../providers/RoutingProvider'
-import { deviceTimeZone, tzAbbrev } from '../engine/schedule'
+import { deviceTimeZone, todayStr, tzAbbrev } from '../engine/schedule'
 import { resolveTripTimeZone } from '../engine/timezone'
 import Icon from './Icons'
 import PlaceInput from './PlaceInput'
@@ -68,7 +68,13 @@ export default function WhereWhen(p: WhereWhenProps) {
       <div className="grid-3" style={{ marginTop: 16 }}>
         <div className="field">
           <label>Date</label>
-          <input type="date" value={p.eventDate} onChange={(e) => p.setEventDate(e.target.value)} />
+          {/* A trip that's already over can't be planned and is deleted within days. */}
+          <input
+            type="date"
+            value={p.eventDate}
+            min={todayStr()}
+            onChange={(e) => p.setEventDate(e.target.value)}
+          />
         </div>
         <div className="field">
           <label>Arrive by</label>

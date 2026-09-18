@@ -55,7 +55,6 @@ export default function TripForm(p: Props) {
   // A refused start used up the token; the remounted check gives a new one.
   useEffect(() => setPerson(null), [p.startAttempt])
   // Two people with a start is a plan; just you is a link to send the crew.
-  const plannable = p.people.filter((x) => x.start).length >= 2
   return (
     <div>
       <section className="section">
@@ -128,7 +127,7 @@ export default function TripForm(p: Props) {
           disabled={p.starting || !person}
           onClick={() => p.onSubmit(title, person)}
         >
-          {p.starting ? 'SAVING…' : plannable ? 'CALL SHOTGUN' : 'GET THE LINK'}
+          {p.starting ? 'SAVING…' : 'CALL SHOTGUN'}
         </button>
       ) : (
         <button type="button" className="btn-primary" disabled={p.busy} onClick={() => p.onSubmit(title, null)}>

@@ -1,5 +1,6 @@
 import { toStored, toStoredPlace, type Person, type PersonModes, type StoredPerson, type StoredPlace } from './people'
 import type { OptionKind, Place, TravelOption } from './types'
+import { todayStr } from './engine/schedule'
 
 /**
  * Carpools, from the browser's side: the calls to /api/carpools, the tokens
@@ -354,6 +355,11 @@ export function carpoolFromForm(f: FormTrip, now: number): ShapedTrip {
   const kept = [me, ...rest.filter((p) => p.name.trim() || p.start)]
   if (kept.some((p) => p.start && !p.name.trim())) {
     return { ok: false, error: "Someone has a starting point but no name — add who they are." }
+  }
+  // A day that's gone can't be planned, and the carpool would be deleted from
+  // under them within days.
+  if (f.eventDate && f.eventDate < todayStr(new Date(now))) {
+    return { ok: false, error: 'That trip is already over — check the date.' }
   }
   const people = kept.map((p) => toStored({ ...p, name: p.name.trim() }, now))
   const going = kept.filter((p) => p.start)
