@@ -7,8 +7,6 @@ import { stubLink } from '../engine/stubLink'
 interface Props {
   riderName: string
   stub: RiderStubData
-  /** The same plan as plain text, for chats that mangle links. */
-  text: string
   onClose: () => void
 }
 
@@ -19,7 +17,7 @@ interface Props {
  * quota. The first friends cohort never noticed the stub printed inline under
  * the options, so it lives here now, one deliberate tap away.
  */
-export default function TicketDialog({ riderName, stub, text, onClose }: Props) {
+export default function TicketDialog({ riderName, stub, onClose }: Props) {
   const actionsRef = useRef<HTMLDivElement | null>(null)
   const onCloseRef = useRef(onClose)
   useEffect(() => {
@@ -70,12 +68,6 @@ export default function TicketDialog({ riderName, stub, text, onClose }: Props) 
             buildText={() => stubLink(stub)}
             asLink
             primary
-          />
-          <ShareButton
-            label="copy as text"
-            icon="share"
-            title={`Shotgun plan for ${riderName}`}
-            buildText={() => text}
           />
         </div>
       </div>

@@ -56,6 +56,16 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
  */
 const SHARED_STUB = readStubHash()
 
+// A ticket lives in the URL's hash, and a hash-only navigation — pasting the
+// same ticket link back into the address bar — never reloads the page, so the
+// ticket has to be read again by hand.
+if (typeof window !== 'undefined') {
+  window.addEventListener('hashchange', () => {
+    const now = readStubHash()
+    if (now.kind !== SHARED_STUB.kind || now.kind !== 'none') window.location.reload()
+  })
+}
+
 // Carpools are dark in production until they launch. Spelled out here rather
 // than imported so the build drops the whole page when they're off.
 const CARPOOLS_ON = import.meta.env.DEV || import.meta.env.VITE_CARPOOLS === '1'

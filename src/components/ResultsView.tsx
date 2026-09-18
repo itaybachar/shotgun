@@ -5,7 +5,7 @@ import type { PlanBundle, Selections } from '../planBundle'
 import { failuresOf, type DriverAnswer, type RiderFailure } from '../planTrip'
 import { matchesDecision, type VoteChoice } from '../engine/rebuild'
 import { fmtDayTime, fmtDur, fmtMiles, fmtTime, fmtUSD, tzAbbrev } from '../engine/schedule'
-import { friendShareText, stubFromPlan } from '../engine/shareText'
+import { stubFromPlan } from '../engine/shareText'
 import { driverRouteUrl, riderRouteUrl } from '../engine/mapsLink'
 import { voice } from '../engine/voice'
 import { googleTollsError, googleTollsUnavailable } from '../providers/google'
@@ -172,7 +172,7 @@ export default function ResultsView({
   const setFolded = (friendId: string, on: boolean) =>
     setFolds((f) => ({ key: foldKey, riders: { ...(f.key === foldKey ? f.riders : {}), [friendId]: on } }))
   // Built when the button is pressed, from the picks on screen at that moment.
-  const [ticket, setTicket] = useState<{ name: string; stub: RiderStubData; text: string } | null>(
+  const [ticket, setTicket] = useState<{ name: string; stub: RiderStubData } | null>(
     null,
   )
   const isReturn = tab === 'return' && !!bundle.ret
@@ -318,17 +318,22 @@ export default function ResultsView({
             if (!friend) return null
             const chosenOpt = selectedOption(dirRes, selMap, fp.friendId)
             const riderUrl = chosenOpt ? riderRouteUrl(friend, chosenOpt, input) : null
+            const outOption = selectedOption(bundle.out, sel.out, fp.friendId)
+            // The ticket is always the way there, so its map link has to be
+            // too: built from the tab in view, a ticket sent from `ride home`
+            // pointed at the driver's place while its own lines said otherwise.
+            const ticketUrl = outOption ? riderRouteUrl(friend, outOption, bundle.outInput) : null
             const shareArgs = {
               friend,
               destination: bundle.outInput.driverTo,
-              outOption: selectedOption(bundle.out, sel.out, fp.friendId),
+              outOption,
               outPlan: combined.out,
               retOption: bundle.ret
                 ? selectedOption(bundle.ret, sel.ret, fp.friendId)
                 : undefined,
               retPlan: combined.ret,
               tz: tripTz,
-              riderUrl,
+              riderUrl: ticketUrl,
               demo: providerId === 'mock',
               driverName: bundle.outInput.driverName,
             }
@@ -374,11 +379,7 @@ export default function ResultsView({
                         type="button"
                         className="share-btn"
                         onClick={() =>
-                          setTicket({
-                            name: friend.name,
-                            stub: stubFromPlan(shareArgs),
-                            text: friendShareText(shareArgs),
-                          })
+                          setTicket({ name: friend.name, stub: stubFromPlan(shareArgs) })
                         }
                       >
                         <Icon name="ticket" size={15} />
@@ -611,12 +612,7 @@ export default function ResultsView({
       </div>
 
       {ticket && (
-        <TicketDialog
-          riderName={ticket.name}
-          stub={ticket.stub}
-          text={ticket.text}
-          onClose={() => setTicket(null)}
-        />
+        <TicketDialog riderName={ticket.name} stub={ticket.stub} onClose={() => setTicket(null)} />
       )}
     </section>
   )

@@ -42,7 +42,9 @@ export default function StubPage({ data }: { data: RiderStubData | null }) {
             connection — it's all in the link, so you can keep it open on the way.
           </p>
         )}
-        <a className="share-btn" href={window.location.pathname}>
+        {/* The planner, not this ticket's own trip: a ticket link carries the
+            carpool's path, and following it lands on someone else's carpool. */}
+        <a className="share-btn" href="/">
           <Icon name="car" size={15} />
           plan a trip of your own
         </a>
