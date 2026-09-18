@@ -3,7 +3,8 @@ import { crossSite, json } from '../http'
 import type { CarpoolOps } from './ops'
 import { expiresAt } from './expiry'
 import { claimFromBudget, limit } from '../claim'
-import { ALL_MODES, optionsCost, planCost, rebuildCost } from '../../src/engine/cost'
+import { ALL_MODES, optionsCost, planCost, rebuildCost, riderCost } from '../../src/engine/cost'
+import type { FriendModes } from '../../src/types'
 import { isPerson } from '../turnstile'
 import { pacificKeys } from '../budget'
 import {
@@ -80,14 +81,14 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
       // budget, sized by the carpool itself: a plan by its riders (and the
       // who-drives screen when Shotgun picks), times worked out again by how
       // many legs are looked up, and one rider's options by one rider.
-      const { going, roundTrip, autoDriver, organizer } = r.value
-      const riders = Math.max(0, going - 1)
+      const { going, crowd, me, roundTrip, autoDriver, organizer } = r.value
+      const riders = autoDriver ? ridersOf(going) : going
       const cost =
         kind === 'plan'
-          ? planCost(new Array(riders).fill(ALL_MODES), { roundTrip, screen: autoDriver ? going : 0 })
+          ? planCost(riders, { roundTrip, screen: autoDriver ? crowd : 0 })
           : kind === 'rebuild'
-            ? rebuildCost(organizer ? riders : 1, roundTrip)
-            : optionsCost()
+            ? rebuildCost(organizer ? riders.length : 1, roundTrip)
+            : optionsCost(me ?? ALL_MODES)
       return json(await claimFromBudget(env, cost))
     }
     if (sub === 'plan') {
@@ -204,3 +205,21 @@ const reply = (r: Result<unknown>) => (r.ok ? json(r.value) : json({ error: r.er
 const badRequest = () => json({ error: "That isn't a carpool the app would send." }, 400)
 const notFound = () => json({ error: 'Not found' }, 404)
 const notAllowed = () => json({ error: 'Method not allowed' }, 405)
+
+/**
+ * Left to Shotgun, who drives isn't settled, so the carpool hands over
+ * everyone: drop the cheapest to plan, since any one of them may turn out to
+ * be the driver and the estimate has to stay an upper bound.
+ */
+function ridersOf(going: FriendModes[]): FriendModes[] {
+  if (going.length <= 1) return []
+  const weight = (m: FriendModes) => {
+    const u = riderCost(m)
+    return u.elements + u.routes + u.nearby
+  }
+  let cheapest = 0
+  going.forEach((m, i) => {
+    if (weight(m) < weight(going[cheapest])) cheapest = i
+  })
+  return going.filter((_, i) => i !== cheapest)
+}

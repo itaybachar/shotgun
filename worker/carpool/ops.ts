@@ -4,6 +4,7 @@ import {
   castVote,
   claimUsage,
   join,
+  modesOf,
   removePerson,
   savePlan,
   updatePerson,
@@ -14,6 +15,7 @@ import {
   type CarpoolState,
   type CarpoolTrip,
   type CarpoolView,
+  type ClaimFacts,
   type ClaimKind,
   type Replan,
   type Result,
@@ -78,17 +80,28 @@ export function carpoolOps(store: StateStore) {
       tokenHash: string | null,
       day: string,
       caps: Caps,
-    ): Promise<Result<{ going: number; roundTrip: boolean; autoDriver: boolean; organizer: boolean }>> {
+    ): Promise<Result<ClaimFacts>> {
       const s = await store.get()
       if (!s) return { ok: false, status: 404, error: 'No such carpool.' }
       const r = claimUsage(s, await store.getUsage(), kind, tokenHash, day, caps)
       if (!r.ok) return r
       await store.putUsage(r.value)
+      // Everyone with a starting point, and how each of them may travel: a
+      // rider who only takes transit looks nothing up that a parking search
+      // would answer, and assuming otherwise spent the day's nearby searches
+      // three times over.
+      const going = s.members.filter((m) => m.person.start)
+      const mine = tokenHash ? going.find((m) => m.tokenHash === tokenHash) : undefined
+      // The driver's own ways there are never looked up. Left to Shotgun,
+      // nobody knows yet who that is, so everyone counts and the caller drops
+      // the cheapest — the estimate has to stay an upper bound.
+      const riders = s.trip.autoDriver ? going : going.filter((m) => m.person.id !== s.driverId)
       return {
         ok: true,
         value: {
-          // Everyone with a starting point.
-          going: s.members.filter((m) => m.person.start).length,
+          going: riders.map((m) => modesOf(m.person)),
+          crowd: going.length,
+          me: mine ? modesOf(mine.person) : undefined,
           roundTrip: s.trip.roundTrip,
           autoDriver: !!s.trip.autoDriver,
           organizer: !!tokenHash && tokenHash === s.adminHash,

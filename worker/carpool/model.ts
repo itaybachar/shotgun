@@ -1,5 +1,5 @@
 import type { StoredPerson, StoredPlace } from '../../src/people'
-import type { OptionKind } from '../../src/types'
+import type { FriendModes, OptionKind } from '../../src/types'
 
 /**
  * A carpool as its Durable Object keeps it, and every change that can be made
@@ -347,6 +347,31 @@ export interface Usage {
   rebuilds: number
   /** Added with votes; a day counted before then reads as none. */
   options?: number
+}
+
+/** How someone may travel, in the shape the cost model counts. */
+export function modesOf(p: StoredPerson): FriendModes {
+  return { drive: p.canDrive, transit: p.modes.transit, taxi: p.modes.taxi }
+}
+
+/**
+ * What sizes a carpool's share of the app's Google budget. Facts about the
+ * carpool, read from what it holds — a browser doesn't get to say what its own
+ * work will cost.
+ */
+export interface ClaimFacts {
+  /**
+   * Whose ways there a plan looks up: everyone with a starting point but the
+   * driver — or, when Shotgun picks, all of them, since nobody knows yet.
+   */
+  going: FriendModes[]
+  /** Everyone with a starting point, for the who-drives screen. */
+  crowd: number
+  /** Whoever is claiming, when they're one of them. */
+  me?: FriendModes
+  roundTrip: boolean
+  autoDriver: boolean
+  organizer: boolean
 }
 
 export interface Caps {

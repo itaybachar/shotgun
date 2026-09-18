@@ -241,6 +241,28 @@ describe('carpool routes', () => {
     ])
   })
 
+  it('sizes a claim by how each person travels, so a transit-only crowd costs no parking searches', async () => {
+    const { env, budgetCounts } = carpoolEnv()
+    const { body } = await start(env)
+    const bus = { ...card('Priya'), canDrive: false, seats: 0, modes: { transit: true, taxi: false } }
+    const rider: { editToken: string } = await (
+      await handle(req('POST', `/api/carpools/${body.id}/people`, bus), env)
+    ).json()
+    const claim = (kind: string, token: string) =>
+      handle(req('POST', `/api/carpools/${body.id}/claim`, { kind }, token), env)
+    expect((await claim('plan', body.adminToken)).status).toBe(200)
+    expect((await claim('options', rider.editToken)).status).toBe(200)
+    const onTransit = { drive: false, transit: true, taxi: false }
+    // The organizer drives; the one rider takes the bus, so nothing looks for
+    // parking or a cab — assuming every mode charged the day three of its
+    // thirty nearby searches for a rider who'd never use one.
+    expect(budgetCounts).toEqual([
+      planCost([onTransit], { roundTrip: trip.roundTrip }),
+      optionsCost(onTransit),
+    ])
+    expect(budgetCounts.every((u) => u.nearby === 0)).toBe(true)
+  })
+
   it("save the organizer's edits and their plan in one go, landing current for everyone", async () => {
     const { env } = carpoolEnv()
     const { body } = await start(env)
