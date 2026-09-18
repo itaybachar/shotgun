@@ -1284,8 +1284,10 @@ input[type='range'] {
   cursor: wait;
 }
 
-/* Not working on it — waiting for tomorrow. */
-.btn-primary.closed:disabled {
+/* Not working on it — waiting for tomorrow. Its own word: `.closed` is the
+   planner's closed sign, and that wrapper's padding lands on anything sharing
+   the name. */
+.btn-primary.spent:disabled {
   cursor: default;
 }
 

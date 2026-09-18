@@ -1254,7 +1254,7 @@ export default function CarpoolPlan({
       {keys.admin && (
         <button
           type="button"
-          className={`btn-primary ${closure ? 'closed' : ''}`}
+          className={`btn-primary ${closure ? 'spent' : ''}`}
           disabled={!!busy || !!closure}
           onClick={() => void planIt()}
         >
