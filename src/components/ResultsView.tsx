@@ -104,7 +104,7 @@ interface Props {
  * route which is not considered by the user immediately"), but they shouldn't
  * be the reason the page is a wall of cards.
  */
-const VISIBLE_OPTIONS = 4
+const VISIBLE_OPTIONS = 3
 
 /**
  * Tolls on the leg that reached a stop, matched to its timeline row. Only the
@@ -346,17 +346,6 @@ export default function ResultsView({
                   <span className="friend-bar" style={{ background: friendColor(idx) }} />
                   <h3>{friend.name}</h3>
                   <span className="from">from {friend.place?.name}</span>
-                  {foldable && (
-                    <button
-                      type="button"
-                      className={`more-toggle ${isFolded ? '' : 'open'}`}
-                      aria-expanded={!isFolded}
-                      onClick={() => setFolded(fp.friendId, !isFolded)}
-                    >
-                      <Icon name="chevron" size={13} />
-                      {fp.options.length} ways
-                    </button>
-                  )}
                   <span className="flex-spacer" />
                   {/* Together, so on a phone they take a row of their own and split it. */}
                   <div className="rider-actions">
@@ -445,12 +434,27 @@ export default function ResultsView({
                   // screen, however far down the list they sit — collapsing the
                   // tail must never hide the option someone actually chose.
                   const pinned = new Set([selMap[fp.friendId], recId, votedId].filter(Boolean))
-                  const shown = isFolded
-                    ? ordered.filter((o) => o.id === selMap[fp.friendId])
-                    : open
-                      ? ordered
-                      : ordered.filter((o, i) => i < VISIBLE_OPTIONS || pinned.has(o.id))
+                  // Folded is one card — their pick, or what the plan would
+                  // pick for them — so there's always something to open from.
+                  const one = ordered.filter((o) => o.id === selMap[fp.friendId])
+                  const short = ordered.filter((o, i) => i < VISIBLE_OPTIONS || pinned.has(o.id))
+                  const shown = isFolded ? (one.length ? one : ordered.slice(0, 1)) : open ? ordered : short
                   const hidden = ordered.length - shown.length
+                  // One button through the three states: the pick alone, a few
+                  // ways, all of them, and back. Two controls for this — a
+                  // chevron in the header and a button under the cards — read
+                  // as two different questions.
+                  const cycle = () => {
+                    if (isFolded) {
+                      setFolded(fp.friendId, false)
+                      if (short.length === ordered.length) setExpanded((e) => ({ ...e, [key]: true }))
+                    } else if (!open) {
+                      setExpanded((e) => ({ ...e, [key]: true }))
+                    } else {
+                      setExpanded((e) => ({ ...e, [key]: false }))
+                      setFolded(fp.friendId, true)
+                    }
+                  }
                   return (
                     <>
                       {shown.length > 0 && (
@@ -473,12 +477,12 @@ export default function ResultsView({
                               }}
                             />
                           ))}
-                          {!isFolded && (hidden > 0 || open) && (
+                          {(hidden > 0 || open) && (
                             <button
                               type="button"
                               className={`more-ways ${open ? 'open' : ''}`}
                               aria-expanded={open}
-                              onClick={() => setExpanded((e) => ({ ...e, [key]: !open }))}
+                              onClick={cycle}
                             >
                               <Icon name="chevron" size={14} />
                               {open

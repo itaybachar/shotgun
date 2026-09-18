@@ -1155,9 +1155,17 @@ input[type='range'] {
   padding-top: 14px;
 }
 
-/* Options a change has overtaken, or that a draft is about to: still on screen, not pickable. */
-.carpool-results.frozen .station {
+/* Options a change has overtaken, or that a draft is about to: still on screen,
+   not pickable. The whole plan fades together — dimming the cards alone left
+   every rider's bar, dot and map marker burning at full strength beside them. */
+.carpool-results.frozen .rider,
+.carpool-results.frozen .plan-map,
+.carpool-results.frozen .readout,
+.carpool-results.frozen .bleed {
   opacity: 0.55;
+}
+
+.carpool-results.frozen .station {
   pointer-events: none;
 }
 
