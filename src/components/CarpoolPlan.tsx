@@ -63,7 +63,7 @@ import SchematicView from './SchematicView'
 import Icon from './Icons'
 import LoadingOverlay from './LoadingOverlay'
 import VotePanel from './VotePanel'
-import ClosedLine from './ClosedLine'
+import ClosedDialog from './ClosedDialog'
 
 interface Props {
   id: string
@@ -192,6 +192,13 @@ const onlyOptions = (r: DirectionResult): Record<string, string> =>
   Object.fromEntries(r.friendPlans.flatMap((fp) => (fp.options[0] ? [[fp.friendId, fp.options[0].id]] : [])))
 
 /** A Google Maps link, styled like every other share button. Keyless, so it costs nothing. */
+/** The plan button when the day's routes are spent: what it's waiting for, not a spinner. */
+function closedLabel(closure: Closure): string {
+  return closure.scope === 'month'
+    ? 'OUT OF ROUTES THIS MONTH'
+    : `OUT OF ROUTES TILL ${fmtTime(closure.until).toUpperCase()}`
+}
+
 function MapsButton({ href, label }: { href: string; label: string }) {
   return (
     <a className="share-btn" href={href} target="_blank" rel="noopener noreferrer">
@@ -250,6 +257,10 @@ export default function CarpoolPlan({
   const [unsent, setUnsent] = useState<{ keepSaved: boolean } | null>(null)
   // Google's quota, spent: remembered on this device until it resets.
   const [closure, setClosure] = useState<Closure | null>(() => currentClosure())
+  // The closed sign is the plan button's own label, plus a dialog when
+  // something was pressed — never a second banner stacked on the notice the
+  // page is already carrying.
+  const [sayClosed, setSayClosed] = useState(false)
   const [tab, setTab] = useState<Direction>('outbound')
   const [combinedBusy, setCombinedBusy] = useState(false)
   const pickSeq = useRef(0)
@@ -645,19 +656,27 @@ export default function CarpoolPlan({
    */
   async function computeMyOptions() {
     const me = mine?.friend
-    if (!mine || !me || !keys.me || closure || live.current.options) return
+    if (!mine || !me || !keys.me || live.current.options) return
+    // Pressed while the day's routes are spent: say so where the press was.
+    if (closure) {
+      setSayClosed(true)
+      return
+    }
     const token = tokenFor(keys, keys.me)
     setError(null)
+    if (provider.id === 'google' && !usingOwnKey()) {
+      const claim = token ? await claimCarpool(id, 'options', token) : null
+      if (!claim?.ok) {
+        setError(claim?.error ?? "Couldn't work out your options.")
+        return
+      }
+      if (budgetClosed(claim.value)) {
+        setSayClosed(true)
+        return
+      }
+    }
     setBusy('Working out your options…')
     try {
-      if (provider.id === 'google' && !usingOwnKey()) {
-        const claim = token ? await claimCarpool(id, 'options', token) : null
-        if (!claim?.ok) {
-          setError(claim?.error ?? "Couldn't work out your options.")
-          return
-        }
-        if (budgetClosed(claim.value)) return
-      }
       // The same search the organizer's plan ran, for one rider: every way
       // there. The way home follows whichever one they vote for.
       const out = await planDirection(provider, { ...mine.outInput, friends: [me] }, setBusy)
@@ -756,6 +775,7 @@ export default function CarpoolPlan({
     const closed = currentClosure()
     if (closed) {
       setClosure(closed)
+      setSayClosed(true)
       return
     }
     resetGoogleQuotaFlag()
@@ -793,7 +813,6 @@ export default function CarpoolPlan({
     }
     const dest = destination()
     let shown = false
-    setBusy('Firing up…')
     try {
       const tz = await zone(dest)
       const times = tripTimes(drafted.trip, tz)
@@ -822,6 +841,9 @@ export default function CarpoolPlan({
       // nothing and takes nothing from the day.
       const cached = !!results && !carpool.stale && !hasDraft
       if (!cached && !(await takeAPlan())) return
+      // Only now: a plan refused for the day would have flashed the overlay up
+      // and straight back down.
+      setBusy('Firing up…')
       // The results talk to the driver as "you" only when that's who planned.
       const driverName = driver && driver.id !== keys.me ? driver.name : undefined
       const settings = loadSettings()
@@ -1194,7 +1216,7 @@ export default function CarpoolPlan({
         </div>
       )}
 
-      {closure && <ClosedLine closure={closure} />}
+      {closure && sayClosed && <ClosedDialog closure={closure} onClose={() => setSayClosed(false)} />}
 
       {view?.combined.out && (
         <div
@@ -1234,16 +1256,23 @@ export default function CarpoolPlan({
       )}
 
       {keys.admin && (
-        <button type="button" className="btn-primary" disabled={!!busy || !!closure} onClick={() => void planIt()}>
+        <button
+          type="button"
+          className={`btn-primary ${closure ? 'closed' : ''}`}
+          disabled={!!busy || !!closure}
+          onClick={() => void planIt()}
+        >
           {busy
             ? busy.toUpperCase()
-            : hasDraft
-              ? 'REPLAN WITH YOUR CHANGES'
-              : !plan
-                ? 'PLAN THE CARPOOL'
-                : carpool.stale
-                  ? 'PLAN AGAIN'
-                  : 'PLAN IT AGAIN'}
+            : closure
+              ? closedLabel(closure)
+              : hasDraft
+                ? 'REPLAN WITH YOUR CHANGES'
+                : !plan
+                  ? 'PLAN THE CARPOOL'
+                  : carpool.stale
+                    ? 'PLAN AGAIN'
+                    : 'PLAN IT AGAIN'}
         </button>
       )}
       {error && <div className="error-strip">{error}</div>}

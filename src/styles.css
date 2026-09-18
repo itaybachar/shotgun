@@ -1271,6 +1271,11 @@ input[type='range'] {
   cursor: wait;
 }
 
+/* Not working on it — waiting for tomorrow. */
+.btn-primary.closed:disabled {
+  cursor: default;
+}
+
 .btn-secondary {
   background: none;
   color: var(--ink);
@@ -2637,4 +2642,20 @@ input[type='range'] {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+/* The closed sign as an answer to a press: a dialog, so it never stacks on
+   whatever notice the page is already carrying. */
+.closed-dialog {
+  max-width: 420px;
+}
+
+.closed-dialog .ticket-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.closed-dialog .person-line {
+  margin: 14px 0 4px;
 }
