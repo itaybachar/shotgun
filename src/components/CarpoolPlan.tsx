@@ -1117,10 +1117,6 @@ export default function CarpoolPlan({
         </div>
       )}
 
-      {plan && !carpool.stale && !keys.me && !keys.admin && (
-        <p className="person-line">Join the carpool to see your own times.</p>
-      )}
-
       {mine && routeMap(mine)}
 
       {mine && iAmDriving && (
