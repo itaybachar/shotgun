@@ -651,9 +651,7 @@ export default function CarpoolPage({ id }: { id: string }) {
             )}
 
             {!keys.me && carpool.people.length >= MAX_PEOPLE && (
-              <p className="person-line">
-                This carpool is full — four is the most one car can take for now.
-              </p>
+              <p className="person-line">This carpool is full.</p>
             )}
 
             {joining && (
