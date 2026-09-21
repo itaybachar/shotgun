@@ -18,3 +18,8 @@ TURNSTILE_SECRET=1x0000000000000000000000000000000AA
 # the message is only logged; production sets it with
 # `npx wrangler secret put FEEDBACK_TO`.
 FEEDBACK_TO=
+
+# Opens GET /api/stats (worker/stats.ts, `npm run stats`): the funnel's daily
+# counts. Without it that route answers 404 to everyone. Production sets it
+# with `npx wrangler secret put STATS_TOKEN`.
+STATS_TOKEN=
