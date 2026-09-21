@@ -1124,9 +1124,10 @@ input[type='range'] {
   flex: 1;
 }
 
+/* The only mark saying this heading opens: at --faint it read as decoration. */
 .options-toggle svg {
   flex: none;
-  color: var(--faint);
+  color: var(--muted);
   transition: transform 0.15s ease, color 0.15s;
 }
 

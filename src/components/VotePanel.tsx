@@ -62,7 +62,7 @@ export default function VotePanel(p: Props) {
           <h3>
             <button type="button" className="options-toggle" aria-expanded={p.open} onClick={p.onToggle}>
               <span>{title}</span>
-              <Icon name="chevron" size={16} />
+              <Icon name="chevron" size={20} />
             </button>
           </h3>
           {withdraw}
