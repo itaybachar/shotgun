@@ -109,7 +109,11 @@ export default function DateField({ label, value, onChange, min }: Props) {
 
       {open && (
         <div className="picker-pop" ref={panelRef} role="dialog" aria-label={label} onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) closeQuietly()
+            // A null relatedTarget means focus went nowhere — a tap on a
+            // control that doesn't take focus, which on touch is most of them.
+            // Leaving the panel for real is handled here; leaving by clicking
+            // away is handled by the outside-pointerdown listener.
+            if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) closeQuietly()
         }}>
           <div className="picker-head">
             <button type="button" aria-label="Previous month" onClick={() => goMonth(-1)}>

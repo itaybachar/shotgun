@@ -95,7 +95,11 @@ export default function TimeField({ label, value, onChange }: Props) {
           className="picker-pop time-pop"
           ref={panelRef}
           onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node)) closeQuietly()
+              // A null relatedTarget means focus went nowhere — a tap on a
+            // control that doesn't take focus, which on touch is most of them.
+            // Leaving the panel for real is handled here; leaving by clicking
+            // away is handled by the outside-pointerdown listener.
+            if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) closeQuietly()
           }}
         >
           <div className="time-list" role="listbox" aria-label={label} onKeyDown={onKeyDown}>
