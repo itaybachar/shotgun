@@ -68,11 +68,13 @@ export default function WhereWhen(p: WhereWhenProps) {
       <div className="grid-3" style={{ marginTop: 16 }}>
         <div className="field">
           <label>Date</label>
-          {/* A trip that's already over can't be planned and is deleted within days. */}
+          {/* A trip that's already over can't be planned and is deleted within
+              days. Today is the destination's today, the same one the refusal
+              on submit reads. */}
           <input
             type="date"
             value={p.eventDate}
-            min={todayStr()}
+            min={todayStr(new Date(), p.tripTz)}
             onChange={(e) => p.setEventDate(e.target.value)}
           />
         </div>

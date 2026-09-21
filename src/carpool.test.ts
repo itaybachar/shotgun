@@ -127,44 +127,58 @@ describe('a trip from the form', () => {
       ...patch,
     }
   }
+  // Stevens Pass's own zone, named so "has the trip gone" never depends on the
+  // machine running the tests: NOW is 5 am on Sep 13 there.
+  const TZ = 'America/Los_Angeles'
+  const shape = (f: FormTrip) => carpoolFromForm(f, NOW, TZ)
   const ok = (r: ReturnType<typeof carpoolFromForm>) => {
     if (!r.ok) throw new Error(r.error)
     return r
   }
 
   it('saves everyone who is coming, and drops the blank card the form offered', () => {
-    const r = ok(carpoolFromForm(form(), NOW))
+    const r = ok(shape(form()))
     expect(r.people.map((p) => p.name)).toEqual(['Itay', 'Priya'])
     expect(r.driver).toBe(0)
     expect(r.plannable).toBe(true)
     expect(r.trip).toMatchObject({ organizerName: 'Itay', title: 'Ski day' })
   })
 
-  it('refuses a day that has already gone', () => {
-    const r = carpoolFromForm(form({ eventDate: '2026-09-12' }), NOW)
+  it('refuses an arrival that has already gone, by the destination’s clock', () => {
+    const gone = shape(form({ eventDate: '2026-09-12' }))
+    expect(gone.ok).toBe(false)
+    expect(gone.ok || gone.error).toMatch(/already over/)
+    // Today still counts, but only ahead of the arrival: 4 am has gone by 5 am,
+    // and the refusal says the time rather than sending them back to the date.
+    const late = shape(form({ eventDate: '2026-09-13', arriveBy: '04:00' }))
+    expect(late.ok).toBe(false)
+    expect(late.ok || late.error).toMatch(/arrival time has already gone/)
+    expect(shape(form({ eventDate: '2026-09-13', arriveBy: '11:30' })).ok).toBe(true)
+  })
+
+  it('refuses a return that leaves before the trip arrives', () => {
+    const r = shape(form({ returnDate: '2026-09-19', returnAt: '09:00' }))
     expect(r.ok).toBe(false)
-    expect(r.ok || r.error).toMatch(/already over/)
-    // Today still counts: a trip can be planned on the morning of.
-    expect(carpoolFromForm(form({ eventDate: '2026-09-13' }), NOW).ok).toBe(true)
+    expect(r.ok || r.error).toMatch(/after you arrive/)
   })
 
   it("keeps names out of the stored places, the way every carpool does", () => {
-    const r = ok(carpoolFromForm(form(), NOW))
+    const r = ok(shape(form()))
     expect(JSON.stringify(r.trip.destination)).not.toContain('Stevens Pass')
     expect(JSON.stringify(r.people)).not.toContain('somewhere')
   })
 
   it("refuses a start with nobody's name on it, and a trip with no organizer name", () => {
     const f = form()
-    expect(carpoolFromForm({ ...f, people: [f.people[0], makePerson('', { start: at(47.6, -122.3) })] }, NOW)).toMatchObject({
+    expect(shape({ ...f, people: [f.people[0], makePerson('', { start: at(47.6, -122.3) })] })).toMatchObject({
       ok: false,
     })
-    expect(carpoolFromForm({ ...f, people: [makePerson(''), ...f.people.slice(1)] }, NOW)).toMatchObject({ ok: false })
+    expect(shape({ ...f, people: [makePerson(''), ...f.people.slice(1)] })).toMatchObject({ ok: false })
   })
 
   it('saves just you as a link to share, with nothing to plan yet', () => {
     const f = form()
-    const r = ok(carpoolFromForm({ ...f, people: [f.people[0]] }, NOW))
+    const r = ok(shape({ ...f, people: [f.people[0]] }))
     expect(r.plannable).toBe(false)
     expect(r.people).toHaveLength(1)
   })
@@ -172,11 +186,11 @@ describe('a trip from the form', () => {
   it('leaves the driver to Shotgun only when more than one person could drive', () => {
     const f = form()
     const tyler = makePerson('Tyler', { start: at(47.67, -122.39) })
-    const auto = ok(carpoolFromForm({ ...f, people: [...f.people, tyler], autoDriver: true }, NOW))
+    const auto = ok(shape({ ...f, people: [...f.people, tyler], autoDriver: true }))
     expect(auto.driver).toBeUndefined()
     expect(auto.trip.autoDriver).toBe(true)
     // Priya can't drive, so "figure it out" has only one answer: Itay, named.
-    const one = ok(carpoolFromForm({ ...f, autoDriver: true }, NOW))
+    const one = ok(shape({ ...f, autoDriver: true }))
     expect(one.driver).toBe(0)
     expect(one.trip).not.toHaveProperty('autoDriver')
   })

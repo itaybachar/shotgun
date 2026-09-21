@@ -159,6 +159,7 @@ function Planner() {
     const shaped = carpoolFromForm(
       { people, driverId, autoDriver, destination, eventDate, arriveBy, roundTrip, returnDate, returnAt, title },
       Date.now(),
+      tripTz,
     )
     if (!shaped.ok) {
       setError(shaped.error)

@@ -1,6 +1,7 @@
 import { toStored, toStoredPlace, type Person, type PersonModes, type StoredPerson, type StoredPlace } from './people'
 import type { OptionKind, Place, TravelOption } from './types'
-import { todayStr } from './engine/schedule'
+import { zonedDateTime } from './engine/schedule'
+import { tripTimes } from './planTrip'
 
 /**
  * Carpools, from the browser's side: the calls to /api/carpools, the tokens
@@ -347,8 +348,11 @@ export type ShapedTrip =
  * name and no start is a blank the form offered, and is dropped; one with a
  * start but no name is refused, because every sentence a plan writes names
  * who it's about.
+ *
+ * `tz` is the destination's zone — every time on the form is its wall clock,
+ * so whether the trip has gone can only be answered there.
  */
-export function carpoolFromForm(f: FormTrip, now: number): ShapedTrip {
+export function carpoolFromForm(f: FormTrip, now: number, tz: string | null): ShapedTrip {
   const [me, ...rest] = f.people
   const organizerName = me?.name.trim()
   if (!me || !organizerName) return { ok: false, error: 'Add your name — the crew should know whose trip it is.' }
@@ -356,10 +360,21 @@ export function carpoolFromForm(f: FormTrip, now: number): ShapedTrip {
   if (kept.some((p) => p.start && !p.name.trim())) {
     return { ok: false, error: "Someone has a starting point but no name — add who they are." }
   }
-  // A day that's gone can't be planned, and the carpool would be deleted from
-  // under them within days.
-  if (f.eventDate && f.eventDate < todayStr(new Date(now))) {
-    return { ok: false, error: 'That trip is already over — check the date.' }
+  // An arrival that's gone can't be planned, and the carpool would be deleted
+  // from under them within days. tripTimes reads both anchors the way the
+  // planner will — destination clock, DST-safe, the overnight return rolled —
+  // so a trip saved with nothing to plan yet is checked as closely as one
+  // that plans on arrival.
+  const times = tripTimes(f, tz)
+  if (!times.ok) return { ok: false, error: times.error }
+  if (times.arrive.getTime() <= now) {
+    const dayGone = zonedDateTime(f.eventDate, '23:59', tz).getTime() <= now
+    return {
+      ok: false,
+      error: dayGone
+        ? 'That trip is already over — check the date.'
+        : 'That arrival time has already gone — check the time.',
+    }
   }
   const people = kept.map((p) => toStored({ ...p, name: p.name.trim() }, now))
   const going = kept.filter((p) => p.start)

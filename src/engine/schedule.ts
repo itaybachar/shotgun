@@ -75,10 +75,22 @@ export function clockLabel(hhmm: string): string {
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
 }
 
-export function todayStr(now: Date = new Date()): string {
-  const d = now
+/** Today's date where `tz` is; without one, on this device. */
+export function todayStr(now: Date = new Date(), tz?: string | null): string {
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  if (!tz) return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+  try {
+    const p = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now)
+    const part = (t: string) => p.find((x) => x.type === t)?.value ?? ''
+    return `${part('year')}-${part('month')}-${part('day')}`
+  } catch {
+    return todayStr(now)
+  }
 }
 
 export function fmtTime(d: Date, tz?: string | null): string {
