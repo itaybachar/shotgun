@@ -57,13 +57,19 @@ export default function MapView({ plan, driverFrom, driverTo, friends, selectedO
       overlaysRef.current.push(o)
     }
 
-    const marker = (position: google.maps.LatLngLiteral, text: string, color: string) =>
+    // A rider's marker prints one letter and a radius of 11 holds it. GO and
+    // END are words: END runs about 20px at this size, against the 18px a
+    // radius-11 circle leaves inside its stroke, so the pair get their own.
+    const RIDER_R = 11
+    const ENDS_R = 14
+
+    const marker = (position: google.maps.LatLngLiteral, text: string, color: string, scale = RIDER_R) =>
       new google.maps.Marker({
         position,
         label: { text, color: '#131110', fontFamily: 'Overpass Mono', fontWeight: '700', fontSize: '11px' },
         icon: {
           path: google.maps.SymbolPath.CIRCLE,
-          scale: 11,
+          scale,
           fillColor: color,
           fillOpacity: 1,
           strokeColor: '#131110',
@@ -111,8 +117,8 @@ export default function MapView({ plan, driverFrom, driverTo, friends, selectedO
       add(marker(o.meetingPoint.location, f.name.charAt(0).toUpperCase() || '?', color))
     })
 
-    add(marker(driverFrom.location, 'GO', '#ffb020'))
-    add(marker(driverTo.location, 'END', '#ece7dc'))
+    add(marker(driverFrom.location, 'GO', '#ffb020', ENDS_R))
+    add(marker(driverTo.location, 'END', '#ece7dc', ENDS_R))
     map.fitBounds(bounds, 40)
     // Deliberately only the signature: it already covers every prop read above.
   }, [signature])
