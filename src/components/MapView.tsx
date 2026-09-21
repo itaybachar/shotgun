@@ -58,10 +58,12 @@ export default function MapView({ plan, driverFrom, driverTo, friends, selectedO
     }
 
     // A rider's marker prints one letter and a radius of 11 holds it. GO and
-    // END are words: END runs about 20px at this size, against the 18px a
-    // radius-11 circle leaves inside its stroke, so the pair get their own.
+    // END are words, and Overpass Mono is wide: END measures 23.2px at 11px,
+    // against the 18px a radius-11 circle leaves inside its 2px stroke. 16
+    // leaves 28px — about 2px of air each side. 14 was tried first and the
+    // letters grazed the ring.
     const RIDER_R = 11
-    const ENDS_R = 14
+    const ENDS_R = 16
 
     const marker = (position: google.maps.LatLngLiteral, text: string, color: string, scale = RIDER_R) =>
       new google.maps.Marker({

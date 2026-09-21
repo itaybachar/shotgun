@@ -108,7 +108,8 @@ summary should name the modes is a separate call.
 | Branch | What |
 |---|---|
 | `map/stable-overlays` (c3e6c07) | the effect watches a signature of what it draws, not the arrays |
-| `map/end-marker` (d364676) | GO and END get radius 14; a rider's marker keeps 11 |
+| `map/end-marker` (d364676) | GO and END get their own radius; a rider's marker keeps 11 |
+| `map/end-marker-fit` | radius 16, after seeing 14 graze the ring on a real map |
 | `map/member-bleed` (1c93f71) | `.plan-map`'s margin shorthand no longer kills `.bleed` |
 
 **The member's bleed, cause found.** It was never about a replan or a Google resize.
@@ -120,13 +121,24 @@ one tab was fine. Measured before: left +22, right 676 against a 654 viewport. A
 -7, right 647, the same as the organizer's, holding through a replan. The retest noticed it
 after a replan only because that is when a member first has a map.
 
-**Still to see on a real map.** `MapView` renders only when `provider.id === 'google'`; a
-demo build gets `SchematicView`, so the marker sizes and the flicker cannot be observed on
-the demo preview at all. The flicker fix is carried by unit tests instead
-(`src/components/mapSignature.test.ts`, 6 cases: the signature holds across rebuilt-but-equal
+**Seen on a real map (2026-09-21), and it corrected one of them.** Itay put a key in the
+glovebox; an already-planned carpool's member page draws its map from the stored plan with
+no routing calls, so most of this cost nothing.
+
+- **The flicker is gone, measured not eyeballed.** Tagged the live marker DOM nodes, then
+  opened and closed the options block six times: all five survived every toggle. Same for a
+  vote withdrawal, which re-renders the plan section. Under the old code Google would have
+  destroyed and rebuilt those nodes each time.
+- **The marker arithmetic was wrong and radius 14 was too small.** END measures **23.2px**
+  at 11px Overpass Mono, not the ~19.8px estimated from a 0.6em advance — the face is wider.
+  A radius-14 circle leaves 24px inside its stroke, so the letters grazed the ring; magnified
+  6× it was plainly too tight. **Radius 16** (`map/end-marker-fit`) leaves about 2px of air
+  each side and reads right. A rider's single letter keeps 11.
+
+Unit tests still carry the flicker fix for CI, where there is no key:
+`src/components/mapSignature.test.ts`, 6 cases — the signature holds across rebuilt-but-equal
 arrays, and moves when a meetup moves, a kind changes, a rider joins/leaves/reorders, or the
-route changes). The marker geometry is arithmetic: END ≈ 19.8px of label against 18px inside
-a radius-11 circle, 24px inside a radius-14 one. Both want eyes on a keyed build.
+route changes.
 
 ## 1.2 — form refusals
 - **Button says GET THE LINK when you're the only one with a start.** Decided: always
