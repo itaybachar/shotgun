@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { CombinedPlan, Friend, Place, TravelOption } from '../types'
 import { friendColor } from './PeopleEditor'
+import { overlaySignature } from './mapSignature'
 
 // Night-drive map styling to match the app chrome.
 const NIGHT_STYLE: google.maps.MapTypeStyle[] = [
@@ -28,6 +29,17 @@ export default function MapView({ plan, driverFrom, driverTo, friends, selectedO
   const boxRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<google.maps.Map | null>(null)
   const overlaysRef = useRef<Array<{ setMap: (m: google.maps.Map | null) => void }>>([])
+
+  // Both callers build `friends` and `selectedOptions` inline, so depending on
+  // them meant redrawing every overlay on every render. The effect watches what
+  // it would draw instead, and reads the current props when it runs.
+  const signature = overlaySignature({
+    route: plan.driverRoute,
+    driverFrom,
+    driverTo,
+    friends,
+    selectedOptions,
+  })
 
   useEffect(() => {
     if (!boxRef.current || typeof google === 'undefined' || !google.maps) return
@@ -102,7 +114,8 @@ export default function MapView({ plan, driverFrom, driverTo, friends, selectedO
     add(marker(driverFrom.location, 'GO', '#ffb020'))
     add(marker(driverTo.location, 'END', '#ece7dc'))
     map.fitBounds(bounds, 40)
-  }, [plan, driverFrom, driverTo, friends, selectedOptions])
+    // Deliberately only the signature: it already covers every prop read above.
+  }, [signature])
 
   return <div className="map-box" ref={boxRef} />
 }
