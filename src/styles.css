@@ -105,10 +105,12 @@ input {
   outline-offset: 2px;
 }
 
+/* The footer already sets 64px above itself, so the page's own end gutter is
+   all this has to be — 96 left a chasm under the last line. */
 .shell {
   max-width: var(--shell);
   margin: 0 auto;
-  padding: 0 22px 96px;
+  padding: 0 22px 40px;
 }
 
 /* full-bleed escape from the column */
@@ -2556,7 +2558,7 @@ input[type='range'] {
 
 @media (max-width: 560px) {
   .shell {
-    padding: 0 16px 72px;
+    padding: 0 16px 32px;
   }
 
   /* On a phone the plan comes before the alternatives. The timeline and the
