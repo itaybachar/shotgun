@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   carpoolFromForm,
+  tripHasGone,
   carpoolIdFromPath,
   keysFor,
   lastDayOf,
@@ -108,6 +109,50 @@ describe('remember me', () => {
   })
 })
 
+describe('a trip whose time has gone', () => {
+  // 12:00 UTC on Sep 13 is 5 am that morning in the Pacific zone, named so the
+  // answer never depends on the machine running the tests.
+  const NOW = Date.UTC(2026, 8, 13, 12)
+  const TZ = 'America/Los_Angeles'
+  const trip = (patch: Partial<Parameters<typeof tripHasGone>[0]> = {}) => ({
+    eventDate: '2026-09-13',
+    arriveBy: '11:30',
+    roundTrip: false,
+    returnDate: '',
+    returnAt: '16:00',
+    ...patch,
+  })
+  const why = (patch?: Partial<Parameters<typeof tripHasGone>[0]>) => tripHasGone(trip(patch), NOW, TZ)
+
+  it('lets a trip still ahead of its arrival through', () => {
+    expect(why()).toBeNull()
+  })
+
+  it('sends a day that has gone back to the date', () => {
+    expect(why({ eventDate: '2026-09-12' })).toMatch(/already over — check the date/)
+  })
+
+  it('sends a time that has gone back to the time, not the date', () => {
+    // 4 am has gone by 5 am, and the day has not.
+    expect(why({ arriveBy: '04:00' })).toMatch(/arrival time has already gone — check the time/)
+  })
+
+  it('reads the arrival in the destination’s clock, not the device’s', () => {
+    // 7 am is past in the Pacific zone at 5 am? No — but it is in Jerusalem,
+    // where NOW is 3 pm. The same trip, two zones, two answers.
+    expect(tripHasGone(trip({ arriveBy: '07:00' }), NOW, TZ)).toBeNull()
+    expect(tripHasGone(trip({ arriveBy: '07:00' }), NOW, 'Asia/Jerusalem')).toMatch(/already gone/)
+  })
+
+  it('refuses a return that leaves before the trip arrives', () => {
+    expect(why({ roundTrip: true, returnDate: '2026-09-13', returnAt: '09:00' })).toMatch(/after you arrive/)
+  })
+
+  it('refuses a date or time it cannot read at all', () => {
+    expect(why({ eventDate: '' })).toMatch(/Pick a date and an arrival time/)
+  })
+})
+
 describe('a trip from the form', () => {
   const NOW = Date.UTC(2026, 8, 13, 12)
   const at = (lat: number, lng: number, name = 'somewhere') => ({ name, location: { lat, lng } })
@@ -144,22 +189,11 @@ describe('a trip from the form', () => {
     expect(r.trip).toMatchObject({ organizerName: 'Itay', title: 'Ski day' })
   })
 
-  it('refuses an arrival that has already gone, by the destination’s clock', () => {
+  it('refuses a trip whose time has gone, through the shared rule', () => {
     const gone = shape(form({ eventDate: '2026-09-12' }))
     expect(gone.ok).toBe(false)
     expect(gone.ok || gone.error).toMatch(/already over/)
-    // Today still counts, but only ahead of the arrival: 4 am has gone by 5 am,
-    // and the refusal says the time rather than sending them back to the date.
-    const late = shape(form({ eventDate: '2026-09-13', arriveBy: '04:00' }))
-    expect(late.ok).toBe(false)
-    expect(late.ok || late.error).toMatch(/arrival time has already gone/)
     expect(shape(form({ eventDate: '2026-09-13', arriveBy: '11:30' })).ok).toBe(true)
-  })
-
-  it('refuses a return that leaves before the trip arrives', () => {
-    const r = shape(form({ returnDate: '2026-09-19', returnAt: '09:00' }))
-    expect(r.ok).toBe(false)
-    expect(r.ok || r.error).toMatch(/after you arrive/)
   })
 
   it("keeps names out of the stored places, the way every carpool does", () => {

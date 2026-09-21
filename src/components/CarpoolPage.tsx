@@ -7,7 +7,6 @@ import { devMode, resolveApiKey, saveApiKey, setDevMode } from '../devMode'
 import { loadSkin } from '../skin'
 import type { CostSettings, Place } from '../types'
 import { fromStored, fromStoredPlace, makePerson, toStored, toStoredPlace, type Person, type StoredPerson } from '../people'
-import { tripTimes } from '../planTrip'
 import { clockLabel, dayLabel, deviceTimeZone } from '../engine/schedule'
 import {
   carpoolUrl,
@@ -23,6 +22,7 @@ import {
   savePerson,
   saveTrip,
   tokenFor,
+  tripHasGone,
   draftIsEmpty,
   emptyDraft,
   isCarpoolId,
@@ -410,9 +410,10 @@ export default function CarpoolPage({ id }: { id: string }) {
       setError("Pick where everyone's headed.")
       return
     }
-    const times = tripTimes(d, draftTz)
-    if (!times.ok) {
-      setError(times.error)
+    // The same rule the planner's form applies, in the same words.
+    const gone = tripHasGone(d, Date.now(), draftTz)
+    if (gone) {
+      setError(gone)
       return
     }
     // An unchanged destination keeps its coordinates' age; a new one starts its 30 days now.
