@@ -1054,7 +1054,13 @@ export default function CarpoolPlan({
         rest: keys.admin ? 'plan again to catch up.' : `${carpool.trip.organizerName} needs to plan again.`,
       }
     }
-    if (drafted) return { lead: "Your changes aren't live yet", rest: 'nobody else sees them until you replan.' }
+    // Nothing planned yet: there is nothing to re-do, only to do.
+    if (drafted) {
+      return {
+        lead: "Your changes aren't live yet",
+        rest: `nobody else sees them until you ${plan ? 'replan' : 'plan'}.`,
+      }
+    }
     return null
   })()
 
@@ -1277,14 +1283,16 @@ export default function CarpoolPlan({
           disabled={!!busy || !!closure}
           onClick={() => void planIt()}
         >
+          {/* Nothing planned comes first: a trip nobody has planned can't be
+              replanned, whatever the organizer has changed since. */}
           {busy
             ? busy.toUpperCase()
             : closure
               ? closedLabel(closure)
-              : hasDraft
-                ? 'REPLAN WITH YOUR CHANGES'
-                : !plan
-                  ? 'PLAN THE CARPOOL'
+              : !plan
+                ? 'PLAN THE CARPOOL'
+                : hasDraft
+                  ? 'REPLAN WITH YOUR CHANGES'
                   : carpool.stale
                     ? 'PLAN AGAIN'
                     : 'PLAN IT AGAIN'}
