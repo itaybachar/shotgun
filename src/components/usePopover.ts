@@ -48,15 +48,6 @@ export function usePopover<T extends HTMLElement>() {
   return { open, setOpen, close, closeQuietly, panelRef, triggerRef }
 }
 
-/** Every 15 minutes of a day as 'HH:mm' — what the time picker offers. */
-export function quarterHours(): string[] {
-  const out: string[] = []
-  for (let m = 0; m < 24 * 60; m += 15) {
-    out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`)
-  }
-  return out
-}
-
 /**
  * The days a month's grid shows, Monday-first, padded with the neighbouring
  * months so every row holds seven. Dates are 'yyyy-mm-dd' so they compare as

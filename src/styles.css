@@ -502,15 +502,24 @@ input[type='range'] {
 }
 
 .time-pop {
+  display: flex;
+  gap: 6px;
   padding: 6px;
   min-width: 0;
 }
 
-.time-list {
+/* Three short columns rather than one list of ninety-six. Each scrolls on its
+   own, and only the hour ever needs to. */
+.time-col {
   display: flex;
   flex-direction: column;
-  max-height: 260px;
+  max-height: 238px;
   overflow-y: auto;
+}
+
+.time-col + .time-col {
+  border-left: 1px solid var(--rule);
+  padding-left: 6px;
 }
 
 .time-opt {
@@ -519,8 +528,8 @@ input[type='range'] {
   color: var(--ink);
   font-family: var(--f-body);
   font-size: 0.95rem;
-  padding: 9px 18px;
-  text-align: left;
+  padding: 9px 14px;
+  text-align: center;
   white-space: nowrap;
   cursor: pointer;
 }
