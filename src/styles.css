@@ -622,6 +622,13 @@ input[type='range'] {
   padding: 18px 0;
 }
 
+/* The rules separate one person from the next; the first one had nothing above
+   it but the section's heading, where a bare line reads as an empty field in a
+   form whose inputs are lines — and cuts the heading off from what it heads. */
+.friend-block:first-child {
+  border-top: none;
+}
+
 .friend-head {
   display: flex;
   align-items: center;
