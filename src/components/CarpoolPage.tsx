@@ -25,6 +25,7 @@ import {
   tokenFor,
   draftIsEmpty,
   emptyDraft,
+  isCarpoolId,
   withDraft,
   type CarpoolKeys,
   type CarpoolTrip,
@@ -92,6 +93,12 @@ export default function CarpoolPage({ id }: { id: string }) {
   }
 
   const refresh = useCallback(async () => {
+    // A link whose id can't be one never becomes a request — the page says the
+    // same thing it says for an id the server doesn't know.
+    if (!isCarpoolId(id)) {
+      setLoad({ kind: 'missing' })
+      return
+    }
     const r = await getCarpool(id)
     if (r.ok) setLoad({ kind: 'ok', carpool: r.value })
     else if (r.status === 404) setLoad({ kind: 'missing' })

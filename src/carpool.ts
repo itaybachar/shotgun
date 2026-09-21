@@ -164,6 +164,9 @@ export function carpoolUrl(id: string): string {
   return `${window.location.origin}/carpool/${id}`
 }
 
+/** The shape of every carpool id: eleven of [0-9A-Za-z], nothing else. */
+export const isCarpoolId = (s: string): boolean => /^[0-9A-Za-z]{11}$/.test(s)
+
 export function carpoolIdFromPath(pathname: string): string | null {
   return /^\/carpool\/([0-9A-Za-z]{11})\/?$/.exec(pathname)?.[1] ?? null
 }

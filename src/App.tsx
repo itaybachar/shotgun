@@ -71,6 +71,14 @@ if (typeof window !== 'undefined') {
 const CARPOOLS_ON = import.meta.env.DEV || import.meta.env.VITE_CARPOOLS === '1'
 const CarpoolPage = CARPOOLS_ON ? lazy(() => import('./components/CarpoolPage')) : null
 const CARPOOL_ID = CARPOOLS_ON ? carpoolIdFromPath(window.location.pathname) : null
+// Anything under /carpool/ belongs to the carpool page, even when the id can't
+// be one — a link that lost a character used to fall through every route and
+// render the planner, as though it had never been a carpool link. The page
+// asks the server for whatever the path holds and says what it already says
+// for an id that isn't there.
+const CARPOOL_SEGMENT = CARPOOLS_ON
+  ? (/^\/carpool(?:\/(.*))?$/.exec(window.location.pathname)?.[1] ?? null)
+  : null
 const TripsPage = CARPOOLS_ON ? lazy(() => import('./components/TripsPage')) : null
 const ON_TRIPS = CARPOOLS_ON && /^\/trips\/?$/.test(window.location.pathname)
 
@@ -78,10 +86,10 @@ export default function App() {
   if (SHARED_STUB.kind !== 'none') {
     return <StubPage data={SHARED_STUB.kind === 'ok' ? SHARED_STUB.data : null} />
   }
-  if (CarpoolPage && CARPOOL_ID) {
+  if (CarpoolPage && CARPOOL_SEGMENT !== null) {
     return (
       <Suspense fallback={null}>
-        <CarpoolPage id={CARPOOL_ID} />
+        <CarpoolPage id={CARPOOL_ID ?? CARPOOL_SEGMENT} />
       </Suspense>
     )
   }
