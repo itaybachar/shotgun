@@ -5,6 +5,8 @@ import { deviceTimeZone, todayStr, tzAbbrev } from '../engine/schedule'
 import { resolveTripTimeZone } from '../engine/timezone'
 import Icon from './Icons'
 import PlaceInput from './PlaceInput'
+import DateField from './DateField'
+import TimeField from './TimeField'
 
 /**
  * The destination's own clock, which every trip time is written in. Null until
@@ -66,22 +68,16 @@ export default function WhereWhen(p: WhereWhenProps) {
         provider={p.provider}
       />
       <div className="grid-3" style={{ marginTop: 16 }}>
-        <div className="field">
-          <label>Date</label>
-          {/* A trip that's already over can't be planned and is deleted within
-              days. Today is the destination's today, the same one the refusal
-              on submit reads. */}
-          <input
-            type="date"
-            value={p.eventDate}
-            min={todayStr(new Date(), p.tripTz)}
-            onChange={(e) => p.setEventDate(e.target.value)}
-          />
-        </div>
-        <div className="field">
-          <label>Arrive by</label>
-          <input type="time" value={p.arriveBy} onChange={(e) => p.setArriveBy(e.target.value)} />
-        </div>
+        {/* A trip that's already over can't be planned and is deleted within
+            days. Today is the destination's today, the same one the refusal
+            on submit reads. */}
+        <DateField
+          label="Date"
+          value={p.eventDate}
+          min={todayStr(new Date(), p.tripTz)}
+          onChange={p.setEventDate}
+        />
+        <TimeField label="Arrive by" value={p.arriveBy} onChange={p.setArriveBy} />
         <div className="field">
           <label>Round trip</label>
           <div className="toggle-row" style={{ paddingTop: 6 }}>
@@ -124,19 +120,13 @@ export default function WhereWhen(p: WhereWhenProps) {
       </p>
       {p.roundTrip && (
         <div className="grid-3" style={{ marginTop: 16 }}>
-          <div className="field">
-            <label>Return date</label>
-            <input
-              type="date"
-              value={p.returnDate || p.eventDate}
-              min={p.eventDate}
-              onChange={(e) => p.setReturnDate(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>Heading home at</label>
-            <input type="time" value={p.returnAt} onChange={(e) => p.setReturnAt(e.target.value)} />
-          </div>
+          <DateField
+            label="Return date"
+            value={p.returnDate || p.eventDate}
+            min={p.eventDate}
+            onChange={p.setReturnDate}
+          />
+          <TimeField label="Heading home at" value={p.returnAt} onChange={p.setReturnAt} />
         </div>
       )}
     </>
