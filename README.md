@@ -57,6 +57,14 @@ ticket links, which carry names and places. That's why the site is set up in man
 mode: automatic injection can't tell those links apart, because the part after the # never
 reaches the server.
 
+The rest of the funnel is counted by the Worker itself (`worker/stats.ts`): per Pacific day, how
+many solo plans were started, carpools created, links previewed by a chat and opened by a browser,
+people joined, plans saved (by headcount), votes cast and plans turned away. A count is an event
+name, a day and an integer, so no name, place, carpool id or token is ever kept. They live in a
+`PlanBudget` instance named `stats`. Read them with `STATS_TOKEN=… npm run stats`, where the token
+is the `STATS_TOKEN` secret (`npx wrangler secret put STATS_TOKEN`); without the secret the route
+answers 404 to everyone.
+
 ## Keys
 
 Two keys, because Google treats its two kinds of API differently.

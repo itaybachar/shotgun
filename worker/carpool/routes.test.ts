@@ -32,10 +32,12 @@ function carpoolEnv(flag = 'on', vars: Record<string, string> = {}) {
   }
   const budgetClaims: unknown[] = []
   const budgetCounts: Units[] = []
+  const counted: string[] = []
   const PLAN_BUDGET = {
     idFromName: (name: string) => name,
     get: () => ({
       claim: async (limits: unknown, cost: Units) => (budgetClaims.push(limits), budgetCounts.push(cost), { ok: true }),
+      bump: async (key: string) => void counted.push(key),
     }),
   }
   return {
@@ -43,6 +45,7 @@ function carpoolEnv(flag = 'on', vars: Record<string, string> = {}) {
     stores,
     budgetClaims,
     budgetCounts,
+    counted,
   }
 }
 
@@ -306,6 +309,28 @@ describe('carpool routes', () => {
     expect(await taken.json()).not.toHaveProperty('votes')
     // Only people have votes.
     expect((await handle(req('PUT', `/api/carpools/${body.id}/plan/vote`, bus, body.adminToken), env)).status).toBe(404)
+  })
+
+  it('count each step of the funnel once, only when it worked, and only by name', async () => {
+    const { env, counted } = carpoolEnv('on', { CARPOOL_PLANS_DAY: '0' })
+    const { body } = await start(env)
+    const people = `/api/carpools/${body.id}/people`
+    const priya = (await (await handle(req('POST', people, card('Priya')), env)).json()) as {
+      personId: string
+      editToken: string
+    }
+    await handle(req('POST', people, { name: '' }), env) // refused: not counted
+    const plan = { driverId: body.carpool.driverId, venue: trip.destination, out: { [priya.personId]: { kind: 'direct' } } }
+    await handle(req('PUT', `/api/carpools/${body.id}/plan`, { plan }, priya.editToken), env) // not the organizer: not counted
+    await handle(req('PUT', `/api/carpools/${body.id}/plan`, { plan }, body.adminToken), env)
+    const vote = { out: { kind: 'meet-transit', spot: place(47.7, -122.3), riderMode: 'transit' } }
+    await handle(req('PUT', `${people}/${priya.personId}/vote`, vote, priya.editToken), env)
+    await handle(req('DELETE', `${people}/${priya.personId}/vote`, undefined, priya.editToken), env) // taking it back isn't a vote
+    await handle(req('POST', `/api/carpools/${body.id}/claim`, { kind: 'plan' }, body.adminToken), env) // over the carpool's cap
+
+    expect(counted).toEqual(['carpool_created', 'carpool_joined', 'carpool_planned:2', 'carpool_voted', 'plan_denied:cap'])
+    // Event names and small enums, never anything from the carpool.
+    expect(counted.join(' ')).not.toMatch(new RegExp(`${body.id}|${priya.personId}|Priya|Itay`))
   })
 
   it("let any member work out their options within the day's cap, as one rider's worth of the budget", async () => {

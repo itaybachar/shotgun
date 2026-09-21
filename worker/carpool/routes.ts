@@ -7,6 +7,7 @@ import { ALL_MODES, optionsCost, planCost, rebuildCost, riderCost } from '../../
 import type { FriendModes } from '../../src/types'
 import { isPerson } from '../turnstile'
 import { pacificKeys } from '../budget'
+import { sizeBucket, type Tally } from '../stats'
 import {
   CARPOOL_ID,
   MAX_PEOPLE,
@@ -22,6 +23,7 @@ import {
   readTrip,
   readVote,
   view,
+  type CarpoolView,
   type Result,
 } from './model'
 
@@ -44,15 +46,25 @@ const BODY_MAX = 16_384
  *   DELETE /api/carpools/:id/people/:pid/vote    take the vote back
  *   GET    /api/carpools/:id/ws              live feed: the carpool, on every change
  */
-export async function carpoolRoute(request: Request, env: Env, pathname: string): Promise<Response> {
+export async function carpoolRoute(
+  request: Request,
+  env: Env,
+  pathname: string,
+  tally: Tally = () => {},
+): Promise<Response> {
   // Dark until launch: as far as anyone can tell, these routes don't exist.
   if (env.CARPOOLS !== 'on') return json({ error: 'Not found' }, 404)
   if (crossSite(request)) return json({ error: 'Forbidden' }, 403)
+  // A saved plan, counted by how many people it's for.
+  const planned = (r: Result<CarpoolView>) => {
+    if (r.ok) tally('carpool_planned', sizeBucket(r.value.people.filter((p) => p.start).length))
+    return reply(r)
+  }
 
   const [id, sub, pid, leaf, ...rest] = pathname.split('/').slice(3).filter(Boolean)
   const method = request.method
   try {
-    if (!id) return method === 'POST' ? await create(request, env) : notAllowed()
+    if (!id) return method === 'POST' ? await create(request, env, tally) : notAllowed()
     if (!CARPOOL_ID.test(id) || rest.length || (leaf && (sub !== 'people' || leaf !== 'vote'))) return notFound()
     const carpool = env.CARPOOL.get(env.CARPOOL.idFromName(id)) as unknown as CarpoolOps
 
@@ -76,7 +88,10 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
         options: limit(env.CARPOOL_OPTIONS_DAY, 12),
       }
       const r = await carpool.claim(kind, await bearer(request), pacificKeys(new Date()).day, caps)
-      if (!r.ok) return reply(r)
+      if (!r.ok) {
+        if (r.status === 429) tally('plan_denied', 'cap')
+        return reply(r)
+      }
       // Everything a carpool page does with Google draws on the app's shared
       // budget, sized by the carpool itself: a plan by its riders (and the
       // who-drives screen when Shotgun picks), times worked out again by how
@@ -89,14 +104,16 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
           : kind === 'rebuild'
             ? rebuildCost(organizer ? riders.length : 1, roundTrip)
             : optionsCost(me ?? ALL_MODES)
-      return json(await claimFromBudget(env, cost))
+      const verdict = await claimFromBudget(env, cost)
+      if (!verdict.ok) tally('plan_denied', verdict.scope)
+      return json(verdict)
     }
     if (sub === 'plan') {
       if (pid) return notFound()
       if (method !== 'PUT') return notAllowed()
       const b = (await body(request)) as Record<string, unknown> | undefined
       const plan = readPlan(b?.plan, Date.now())
-      return plan ? reply(await carpool.savePlan(plan, await bearer(request))) : badRequest()
+      return plan ? planned(await carpool.savePlan(plan, await bearer(request))) : badRequest()
     }
     if (sub === 'replan') {
       if (pid) return notFound()
@@ -107,7 +124,7 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
       if (change.trip && expiresAt(change.trip) <= now) {
         return json({ error: 'That trip is already over — check the date.' }, 400)
       }
-      return reply(await carpool.replan(change, await bearer(request)))
+      return planned(await carpool.replan(change, await bearer(request)))
     }
     if (sub === 'ws') {
       if (pid) return notFound()
@@ -118,13 +135,16 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
       return env.CARPOOL.get(env.CARPOOL.idFromName(id)).fetch(request)
     }
     if (sub !== 'people') return notFound()
-    if (!pid) return method === 'POST' ? await joinCarpool(request, carpool) : notAllowed()
+    if (!pid) return method === 'POST' ? await joinCarpool(request, carpool, tally) : notAllowed()
     if (!PERSON_ID.test(pid)) return notFound()
     if (leaf === 'vote') {
       if (method === 'DELETE') return reply(await carpool.vote(pid, null, await bearer(request)))
       if (method !== 'PUT') return notAllowed()
       const vote = readVote(await body(request), Date.now())
-      return vote ? reply(await carpool.vote(pid, vote, await bearer(request))) : badRequest()
+      if (!vote) return badRequest()
+      const voted = await carpool.vote(pid, vote, await bearer(request))
+      if (voted.ok) tally('carpool_voted')
+      return reply(voted)
     }
     if (method === 'PUT') {
       const person = readPerson(await body(request), pid, Date.now())
@@ -138,7 +158,7 @@ export async function carpoolRoute(request: Request, env: Env, pathname: string)
   }
 }
 
-async function create(request: Request, env: Env): Promise<Response> {
+async function create(request: Request, env: Env, tally: Tally): Promise<Response> {
   const b = (await body(request)) as Record<string, unknown> | undefined
   const now = Date.now()
   const trip = readTrip(b?.trip, now)
@@ -160,15 +180,18 @@ async function create(request: Request, env: Env): Promise<Response> {
   if (!state.ok) return json({ error: state.error }, state.status)
   const carpool = env.CARPOOL.get(env.CARPOOL.idFromName(id)) as unknown as CarpoolOps
   if (!(await carpool.create(state.value))) return json({ error: 'Try that again.' }, 503)
+  tally('carpool_created')
   return json({ id, adminToken, carpool: view(state.value) }, 201)
 }
 
-async function joinCarpool(request: Request, carpool: CarpoolOps): Promise<Response> {
+async function joinCarpool(request: Request, carpool: CarpoolOps, tally: Tally): Promise<Response> {
   const person = readPerson(await body(request), newPersonId(), Date.now())
   if (!person) return badRequest()
   const editToken = newToken()
   const r = await carpool.join(person, await hashToken(editToken))
-  return r.ok ? json({ personId: person.id, editToken, carpool: r.value }, 201) : reply(r)
+  if (!r.ok) return reply(r)
+  tally('carpool_joined')
+  return json({ personId: person.id, editToken, carpool: r.value }, 201)
 }
 
 async function changeTrip(request: Request, carpool: CarpoolOps): Promise<Response> {

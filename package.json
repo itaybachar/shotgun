@@ -12,6 +12,7 @@
     "test:watch": "vitest",
     "preview": "vite preview",
     "deploy": "npm run build && wrangler deploy",
+    "stats": "node scripts/stats.mjs",
     "cf-typegen": "wrangler types --env-file .dev.vars.example --strict-vars=false",
     "brand": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/render-brand.ps1"
   },

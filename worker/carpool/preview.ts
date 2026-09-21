@@ -1,6 +1,7 @@
 import type { CarpoolView } from './model'
 import type { CarpoolOps } from './ops'
 import { CARPOOL_ID } from './model'
+import type { Tally } from '../stats'
 
 export interface Preview {
   /** The card's headline in a group chat. */
@@ -63,7 +64,7 @@ function withPreview(page: Response, preview: Preview | null, url: string): Resp
 }
 
 /** GET /carpool/:id — the app itself, with a preview a group chat can read. */
-export async function carpoolPage(request: Request, env: Env): Promise<Response> {
+export async function carpoolPage(request: Request, env: Env, tally: Tally = () => {}): Promise<Response> {
   const url = new URL(request.url)
   const page = await env.ASSETS.fetch(new URL('/', url))
   // Dark until launch: the address shows the planner, as any unknown path would.
@@ -77,5 +78,8 @@ export async function carpoolPage(request: Request, env: Env): Promise<Response>
       carpool = null
     }
   }
+  // A browser opening the link says it's a document navigation; a chat fetching
+  // it for a preview doesn't. Only that one bit is used, and it isn't kept.
+  if (carpool) tally(request.headers.get('Sec-Fetch-Dest') === 'document' ? 'carpool_page_loaded' : 'carpool_link_previewed')
   return withPreview(page, carpool ? previewOf(carpool) : null, url.href)
 }

@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import { addUnits, NO_UNITS, type Units } from '../src/engine/cost'
 import { decide, pacificKeys, type BudgetLimits, type BudgetVerdict } from './budget'
+import { addCount } from './stats'
 
 /**
  * The app-wide Google counter. One instance, so every claim is counted in one
@@ -47,5 +48,34 @@ export class PlanBudget extends DurableObject<Env> {
     }
     await this.ctx.storage.put(key, done + 1)
     return true
+  }
+
+  /**
+   * One more of a usage count (worker/stats.ts) in its Pacific day's row, in the
+   * instance named "stats". A day is one small row, kept for good: about 365 a
+   * year, so unlike the Google counts there is nothing to sweep.
+   */
+  async bump(key: string, day: string): Promise<void> {
+    const row = `stats:${day}`
+    await this.ctx.storage.put(row, addCount(await this.ctx.storage.get<Record<string, number>>(row), key))
+  }
+
+  /** The last `days` days' counts, by day. */
+  async read(days: number): Promise<Record<string, Record<string, number>>> {
+    const rows = await this.ctx.storage.list<Record<string, number>>({ prefix: 'stats:', reverse: true, limit: days })
+    return Object.fromEntries([...rows].map(([k, v]) => [k.slice('stats:'.length), v]))
+  }
+
+  /** Where the Google budget stands now; reads only, so asking costs no write. */
+  async usage(): Promise<{ day: string; month: string; used: { day: Units; month: Units } }> {
+    const { day, month } = pacificKeys(new Date())
+    return {
+      day,
+      month,
+      used: {
+        day: (await this.ctx.storage.get<Units>(`units:day:${day}`)) ?? NO_UNITS,
+        month: (await this.ctx.storage.get<Units>(`units:month:${month}`)) ?? NO_UNITS,
+      },
+    }
   }
 }
