@@ -172,6 +172,58 @@ Also from the same pass: the footer's phone layout is centred (`form/footer-phon
 ad82278) — the wide screen pushes its two groups to opposite edges, but a phone has neither
 group at an edge, so left-aligning both left a ragged gap.
 
+**Batch 7 (the last pass) — done 2026-09-21.**
+
+| Branch | What |
+|---|---|
+| `trip/past-time-edit` (49f1d3c) | the past-arrival refusal now guards the trip page's edit too |
+| `card/seats-stepper` (370cb1e) | seats on its own line, chevron stepper, and typable again |
+| `form/pickers` (2aefb81) | custom date and time pickers |
+
+**The bug.** Batch 1 taught the planner's form to refuse an arrival that has gone; the trip
+page's own edit never learned it. The rule is now one exported `tripHasGone` in
+src/carpool.ts and both callers go through it, so they refuse in the same words. Its tests
+moved onto it directly, including one pinning the reading to the destination's clock rather
+than the device's (the same trip is refused in Jerusalem and allowed in Los Angeles).
+
+**Seats.** Inline after the car pill it crowded the row and wrapped badly; it sits under that
+pill now. The browser's spinner is replaced by the sprite's chevron stacked (34x30 a button
+on a phone). The typing bug is gone: the field clamped on every keystroke, so "12" became 8
+on the first digit; the value is held as text while focused and settles into range on blur.
+
+**Pickers.** Built custom, per Itay. The value stays `yyyy-mm-dd` / `HH:mm`, so the swap ends
+at `WhereWhen`. Proven end to end: picking "Saturday, September 26, 2026" and "6:45 PM"
+stored `eventDate: 2026-09-26`, `arriveBy: 18:45`. Keyboard, grid/listbox semantics and 44px
+day targets are all in; `usePopover.ts` holds the shared open/close/Escape/focus-return so
+the two cannot drift.
+
+A note on glyphs: Itay asked for "a custom emoji thing". This file's own stylesheet lists
+emoji as deliberately absent, so these use the inline SVG sprite instead — same language as
+the car, bus and clock icons.
+
+## Ready to build: cache the destination's parking search
+
+Agreed as worth doing, and deliberately not built in batch 7. Nearby is the binding cap
+(30/day of the 1,000/month free tier) and the destination's parking search returns the same
+answer for every rider and every trip to that place.
+
+It is **two halves, and only one of them helps on its own**:
+
+1. Memoising the call in `src/providers/google.ts` cuts real requests.
+2. The *cap* is spent by the claim, sized up front from `ALL_MODES` (src/engine/cost.ts:34)
+   and granted server-side. Until `claimUsage` (worker/carpool/model.ts) stops counting a
+   nearby search per rider for a destination already known, the day still closes at the same
+   time. This is the half that matters.
+
+Two things to settle first:
+
+- **Google's terms on caching Places content.** Place IDs may be stored indefinitely; most
+  other fields not beyond 30 days. A 30-day cache keyed by the destination's place ID looks
+  fine, but read the current terms rather than assuming — they decide the shape.
+- **The server half collides with work in flight.** The stats/funnel feature edits
+  `worker/PlanBudget.ts`, `worker/api.ts` and `worker/carpool/routes.ts`, the same
+  neighbourhood a claim change lives in. Worth waiting until that lands.
+
 ## 1.2 — form refusals
 - **Button says GET THE LINK when you're the only one with a start.** Decided: always
   `CALL SHOTGUN`. src/components/TripForm.tsx:131 (`plannable` then unused, line 58).
@@ -413,9 +465,15 @@ order they pay off:
 5. ~~**The map**~~ — done 2026-09-20 on three branches; see the batch 5 table at the top.
    Merged and live, and the markers were since seen on a real map (radius 16).
 6. ~~**Small and self-contained**~~ — done 2026-09-21; see the batch 6 table at the top.
-7. **Not yet decided** ← all that is left, and none of it is a bug: other ways for one
-   rider after a reload; the ticket serial above; caching the destination's parking search;
-   a meetup at a subway entrance. Each wants a call from Itay before it is worth building.
+7. ~~**Not yet decided**~~ — settled 2026-09-21. Dropped: the ticket serial (a vanity
+   number behind persistent state), and other ways for one rider after a reload (spends the
+   scarcest thing in the app to save a click). Kept: **caching the destination's parking
+   search**, written up above as ready to build. Half-kept: the subway meetup is fine as it
+   is, but the card naming the street rather than the station is worth doing if that card is
+   ever touched.
+
+Batch 7, after that list was written, took the last real bug (the trip page's past-arrival
+check) plus Itay's own UI notes: the seats control and custom date and time pickers.
 
 Deployment: pushing main is the deploy — Cloudflare Workers Builds builds and releases
 every push to it (branch pushes only upload a version and never go live). Batches 1-6 are
