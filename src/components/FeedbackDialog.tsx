@@ -91,7 +91,7 @@ export default function FeedbackDialog({ onClose }: { onClose: () => void }) {
             <p className="hint">Something not working, or an idea? It goes straight to our inbox.</p>
 
             <div className="field feedback-field">
-              <label htmlFor="feedback-message">What's going on?</label>
+              <label htmlFor="feedback-message">Your message</label>
               <textarea
                 id="feedback-message"
                 ref={fieldRef}
