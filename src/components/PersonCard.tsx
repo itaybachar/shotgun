@@ -134,35 +134,40 @@ export default function PersonCard({ person: p, you, driving, color, onChange, o
           row and wrapped badly on a phone. */}
       {p.canDrive && (
         <div className="seats-row">
-          <input
-            type="number"
-            inputMode="numeric"
-            min={MIN_SEATS}
-            max={MAX_SEATS}
-            value={seatsText}
-            aria-label={`Passenger seats in ${you ? 'your' : 'their'} car`}
-            onChange={(e) => setSeatsText(e.target.value)}
-            onBlur={commitSeats}
-          />
-          <span className="seats-word">seats</span>
-          <span className="seats-step">
-            <button
-              type="button"
-              aria-label="One more seat"
-              disabled={p.seats >= MAX_SEATS}
-              onClick={() => stepSeats(1)}
-            >
-              <Icon name="chevron" size={13} />
-            </button>
-            <button
-              type="button"
-              aria-label="One fewer seat"
-              disabled={p.seats <= MIN_SEATS}
-              onClick={() => stepSeats(-1)}
-            >
-              <Icon name="chevron" size={13} />
-            </button>
+          <span className="seats-box">
+            <input
+              type="number"
+              inputMode="numeric"
+              min={MIN_SEATS}
+              max={MAX_SEATS}
+              value={seatsText}
+              aria-label={`Passenger seats in ${you ? 'your' : 'their'} car`}
+              onChange={(e) => setSeatsText(e.target.value)}
+              onBlur={commitSeats}
+            />
+            {/* Inside the field, where the browser's own spinner sits. */}
+            <span className="seats-step">
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="One more seat"
+                disabled={p.seats >= MAX_SEATS}
+                onClick={() => stepSeats(1)}
+              >
+                <Icon name="chevron" size={10} />
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="One fewer seat"
+                disabled={p.seats <= MIN_SEATS}
+                onClick={() => stepSeats(-1)}
+              >
+                <Icon name="chevron" size={10} />
+              </button>
+            </span>
           </span>
+          <span className="seats-word">seats</span>
         </div>
       )}
 
@@ -172,7 +177,7 @@ export default function PersonCard({ person: p, you, driving, color, onChange, o
             <label htmlFor={`load-${p.id}`}>Loading time (min)</label>
             <input
               id={`load-${p.id}`}
-              type="number"
+                type="number"
               min="0"
               step="1"
               placeholder="trip default"
