@@ -103,6 +103,31 @@ Still open from 6.2's neighbourhood: the read-only person line on a trip page ("
 City, NJ · can drive, 4 seats") says nothing about transit or cab either. Whether the
 summary should name the modes is a separate call.
 
+**Batch 5 (the map) — done 2026-09-20. Built, not merged, not deployed.**
+
+| Branch | What |
+|---|---|
+| `map/stable-overlays` (c3e6c07) | the effect watches a signature of what it draws, not the arrays |
+| `map/end-marker` (d364676) | GO and END get radius 14; a rider's marker keeps 11 |
+| `map/member-bleed` (1c93f71) | `.plan-map`'s margin shorthand no longer kills `.bleed` |
+
+**The member's bleed, cause found.** It was never about a replan or a Google resize.
+`.bleed` breaks out with `margin-left: calc(50% - 50vw)` (src/styles.css:115); `.plan-map`
+set `margin: 14px 0 18px`, and the shorthand's fourth value defaults to the second, so
+`margin-left` became 0. It is declared later at the same specificity, so it won. The
+member's map wears both classes; the organizer's wears only `.bleed` — which is exactly why
+one tab was fine. Measured before: left +22, right 676 against a 654 viewport. After: left
+-7, right 647, the same as the organizer's, holding through a replan. The retest noticed it
+after a replan only because that is when a member first has a map.
+
+**Still to see on a real map.** `MapView` renders only when `provider.id === 'google'`; a
+demo build gets `SchematicView`, so the marker sizes and the flicker cannot be observed on
+the demo preview at all. The flicker fix is carried by unit tests instead
+(`src/components/mapSignature.test.ts`, 6 cases: the signature holds across rebuilt-but-equal
+arrays, and moves when a meetup moves, a kind changes, a rider joins/leaves/reorders, or the
+route changes). The marker geometry is arithmetic: END ≈ 19.8px of label against 18px inside
+a radius-11 circle, 24px inside a radius-14 one. Both want eyes on a keyed build.
+
 ## 1.2 — form refusals
 - **Button says GET THE LINK when you're the only one with a start.** Decided: always
   `CALL SHOTGUN`. src/components/TripForm.tsx:131 (`plannable` then unused, line 58).
@@ -238,7 +263,7 @@ backs out of. To be worked through with Itay, not guessed at.
   should still read `PLAN THE CARPOOL`, and the unsent-changes bar shouldn't talk about
   replanning either.
 
-## 2.4 (2026-09-20) — the member's options block and the map markers
+## 2.4 (2026-09-20) — the member's options block and the map markers — markers done, `map/stable-overlays` + `map/end-marker`; the chevron is batch 6
 - **The chevron on "How do you want to get there?" is hard to notice** (`.options-toggle`,
   src/components/VotePanel.tsx). Same family of problem as the old `N ways` toggle: make it
   read as the control it is.
@@ -341,8 +366,9 @@ order they pay off:
    the top. Built, not merged, not deployed.
 4. ~~**The person card**~~ — done 2026-09-20; see the batch 4 table at the top. Built, not
    merged, not deployed.
-5. **The map** ← next — stop GO and END flickering on every re-render; widen both markers so
-   END fits; the member's map losing its full bleed after a live update.
+5. ~~**The map**~~ — done 2026-09-20 on three branches; see the batch 5 table at the top.
+   Built, not merged, not deployed. The two marker items still want eyes on a keyed build.
+6. **Small and self-contained** ← next
 6. **Small and self-contained** — the glovebox missing from trip pages; /carpool/<short id>
    landing on the planner instead of the not-found page; the feedback field's copy; the
    member options chevron being hard to see.
