@@ -5,7 +5,7 @@ claim sizing, the closed sign, the ticket, the form, the option controls, the st
 view. Still open as ideas, not bugs: other ways for one rider after a reload, a ticket
 preview in chats, caching the destination's parking search.
 
-**Batch 1 (the form) — done 2026-09-20. Built, not merged, not deployed.** Five branches
+**Batch 1 (the form) — done 2026-09-20. Merged and live.** Five branches
 stacked on `fix/full-carpool-copy`, so the batch and that waiting commit reach main as one
 fast-forward:
 
@@ -27,7 +27,7 @@ Left open by batch 1: **editing the date and time on an existing trip**
 (src/components/CarpoolPage.tsx) still runs no shaper check, only the input's `min` — the
 same bug as 1.2 on a different screen.
 
-**Batch 2 (the quiet buttons) — done 2026-09-20. Built, not merged, not deployed.** Two more
+**Batch 2 (the quiet buttons) — done 2026-09-20. Merged and live.** Two more
 branches on the same stack:
 
 | Branch | What |
@@ -51,7 +51,7 @@ Noticed and left: after a reload, a rider who voted sees a head row holding a 46
 `See your options` and a 32px `take my vote back` side by side — the one place two sizes
 now share a row. Itay to call it.
 
-**Batch 3 (one bar at a time) — done 2026-09-20. Built, not merged, not deployed.**
+**Batch 3 (one bar at a time) — done 2026-09-20. Merged and live.**
 
 | Branch | What |
 |---|---|
@@ -82,7 +82,7 @@ Left alone: the third bar, **"Some lookups failed, so this plan wasn't sent."** 
 reason the saved plan is behind — and it only shows in the moment after a run. If it ever
 turns up beside the merged bar, that stacks two again.
 
-**Batch 4 (the person card) — done 2026-09-20. Built, not merged, not deployed.**
+**Batch 4 (the person card) — done 2026-09-20. Merged and live.**
 
 | Branch | What |
 |---|---|
@@ -103,7 +103,7 @@ Still open from 6.2's neighbourhood: the read-only person line on a trip page ("
 City, NJ · can drive, 4 seats") says nothing about transit or cab either. Whether the
 summary should name the modes is a separate call.
 
-**Batch 5 (the map) — done 2026-09-20. Built, not merged, not deployed.**
+**Batch 5 (the map) — done 2026-09-20. Merged and live.**
 
 | Branch | What |
 |---|---|
@@ -139,6 +139,38 @@ Unit tests still carry the flicker fix for CI, where there is no key:
 `src/components/mapSignature.test.ts`, 6 cases — the signature holds across rebuilt-but-equal
 arrays, and moves when a meetup moves, a kind changes, a rider joins/leaves/reorders, or the
 route changes.
+
+**Batch 6 (small and self-contained) — done 2026-09-21. The last batch of real work.**
+
+| Branch | What |
+|---|---|
+| `feedback/label` (c07df53) | "What's going on?" → "Your message" |
+| `options/chevron` (60212a0) | the options chevron goes --muted at 20px |
+| `shell/bottom-gutter` (2845a9e) | shell bottom padding 96/72 → 40/32 |
+| `carpool/short-link` (f91a2fe) | anything under /carpool/ reaches the carpool's not-found |
+| `trip/glovebox` (f9293ee) | the cog on a trip page |
+
+Decisions taken with Itay: the feedback label is "Your message"; the chevron gets brighter
+and bigger rather than a box or a word.
+
+Two things went further than planned, both for the same reason — the cheap version would
+have shipped something that lies:
+
+- **The short link.** Passing the malformed segment through and letting the server 404 was
+  the small change, but `/carpool/` with nothing after it answered **"Method not allowed"**
+  (the empty id misses the route and 405s). So `isCarpoolId` is now exported from
+  src/carpool.ts and the page answers an impossible id itself, without asking the server.
+- **The glovebox.** `dev={false}` would have been one line, but the developer switch renders
+  on `import.meta.env.DEV`, not on the prop — so a local build would show a toggle wired to
+  nothing. The key field and the switch are wired properly instead, and `saveApiKey` in
+  src/devMode.ts now owns the storage key that App used to spell out itself.
+
+**New, raised mid-batch: the page ended in a chasm.** `.shell` had 96px of bottom padding,
+72 on a phone, on top of the 64px the footer already sets above itself. Now 40 and 32.
+
+Also from the same pass: the footer's phone layout is centred (`form/footer-phone-centre`,
+ad82278) — the wide screen pushes its two groups to opposite edges, but a phone has neither
+group at an edge, so left-aligning both left a ragged gap.
 
 ## 1.2 — form refusals
 - **Button says GET THE LINK when you're the only one with a start.** Decided: always
@@ -336,18 +368,18 @@ WhatsApp shows the lot; iMessage keeps the title but drops the date and who is i
 Acceptable to Itay. If we ever chase it, that is iMessage's own card layout and what our
 og: tags give it (worker/carpool/preview.ts).
 
-## 7.4 (2026-09-20) — the feedback dialog reads like therapy
+## 7.4 (2026-09-20) — the feedback dialog reads like therapy — done, `feedback/label`
 "What's going on?" over a big box (src/components/FeedbackDialog.tsx:94, with the lead at
 line 91). A friend's joke, and Itay half agrees. Wants something plainer for the field
 label. Copy only.
 
-## 7.5 (2026-09-20) — a carpool link one character short lands on the planner
+## 7.5 (2026-09-20) — a carpool link one character short lands on the planner — done, `carpool/short-link`
 `https://shotgunride.app/carpool/w0M1IhGtjm` (10 characters, ids are 11) falls through
 `carpoolIdFromPath` (src/carpool.ts:167), so nothing matches the carpool route and the
 planner renders instead of "There's no carpool at this link...". Anything under /carpool/
 should reach the not-found page rather than the front page.
 
-## 7.6 (2026-09-20) — no glovebox on a trip page
+## 7.6 (2026-09-20) — no glovebox on a trip page — done, `trip/glovebox`
 The settings gear only exists on the planner; a trip page has no way to reach gas price,
 mpg, cab fares or driver weight, even though the next plan uses them. Put the gear on the
 trip page too (src/components/CarpoolPage.tsx has no SettingsDialog at all).
@@ -371,25 +403,23 @@ Read this file top to bottom; it is the whole brief. Suggested batches, roughly 
 order they pay off:
 
 1. ~~**The form**~~ — done 2026-09-20 on five branches; see the batch 1 table at the top.
-   Built, not merged, not deployed.
+   Merged and live.
 2. ~~**The quiet buttons**~~ — done 2026-09-20 on two branches; see the batch 2 table at
-   the top. Built, not merged, not deployed.
+   the top. Merged and live.
 3. ~~**One bar at a time**~~ — done 2026-09-20 on two branches; see the batch 3 table at
-   the top. Built, not merged, not deployed.
-4. ~~**The person card**~~ — done 2026-09-20; see the batch 4 table at the top. Built, not
-   merged, not deployed.
+   the top. Merged and live.
+4. ~~**The person card**~~ — done 2026-09-20; see the batch 4 table at the top.
+   Merged and live.
 5. ~~**The map**~~ — done 2026-09-20 on three branches; see the batch 5 table at the top.
-   Built, not merged, not deployed. The two marker items still want eyes on a keyed build.
-6. **Small and self-contained** ← next
-6. **Small and self-contained** — the glovebox missing from trip pages; /carpool/<short id>
-   landing on the planner instead of the not-found page; the feedback field's copy; the
-   member options chevron being hard to see.
-7. **Not yet decided** — other ways for one rider after a reload; the ticket serial above;
-   caching the destination's parking search; a meetup at a subway entrance.
+   Merged and live, and the markers were since seen on a real map (radius 16).
+6. ~~**Small and self-contained**~~ — done 2026-09-21; see the batch 6 table at the top.
+7. **Not yet decided** ← all that is left, and none of it is a bug: other ways for one
+   rider after a reload; the ticket serial above; caching the destination's parking search;
+   a meetup at a subway entrance. Each wants a call from Itay before it is worth building.
 
-Deploy waiting on main's word: `fix/full-carpool-copy` (9c14147) with batch 1's five
-branches stacked on it, tip `form/field-hierarchy` (b91dcb3). One fast-forward takes the
-lot.
+Deployment: pushing main is the deploy — Cloudflare Workers Builds builds and releases
+every push to it (branch pushes only upload a version and never go live). Batches 1-6 are
+all on main and live.
 
 ## The footer, spelled out (2026-09-20) — done, `form/footer`
 What Itay wants, replacing the vague "footer formatting is bad" note above:
