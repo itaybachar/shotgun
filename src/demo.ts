@@ -1,4 +1,5 @@
 import type { CostSettings, FriendModes, Place } from './types'
+import { upcoming } from './engine/schedule'
 
 export interface DemoTrip {
   /** Heading the preset is filed under in the form — a flat list is unreadable. */
@@ -27,24 +28,6 @@ const NO_MODES: FriendModes = { drive: false, transit: false, taxi: false }
 const SUN = 0
 const FRI = 5
 const SAT = 6
-
-/**
- * The next given weekday at least two days out, plus `thenDays`, as a date on
- * this device's calendar.
- *
- * Presets used to carry fixed dates, and each one went quietly stale the day it
- * passed: a departure in the past makes Google fall back to traffic-unaware
- * routing, and the numbers stop matching the record. Rolling forward keeps
- * what made each scenario what it is — a Saturday ski day, a Friday airport run
- * with the flight home on Sunday.
- */
-function upcoming(weekday: number, thenDays = 0): string {
-  const d = new Date()
-  d.setDate(d.getDate() + 2)
-  d.setDate(d.getDate() + ((weekday - d.getDay() + 7) % 7) + thenDays)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
 
 /**
  * Built-in example runs — real scenarios that double as regression cases.

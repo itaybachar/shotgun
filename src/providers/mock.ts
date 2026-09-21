@@ -72,7 +72,10 @@ const GAZETTEER: GazEntry[] = [
   { name: 'Downtown Brooklyn, NYC', lat: 40.6928, lng: -73.9903 },
   { name: 'Williamsburg, Brooklyn, NYC', lat: 40.7081, lng: -73.9571 },
   { name: 'Long Island City, Queens, NYC', lat: 40.7447, lng: -73.9485 },
+  { name: 'Riverdale, Bronx, NYC', lat: 40.89, lng: -73.912 },
+  { name: 'Fordham, Bronx, NYC', lat: 40.862, lng: -73.89 },
   { name: 'Yonkers, NY', lat: 40.9312, lng: -73.8988 },
+  { name: 'Tarrytown, NY', lat: 41.0762, lng: -73.8587 },
   { name: 'White Plains, NY', lat: 41.034, lng: -73.7629 },
   { name: 'Stamford, CT', lat: 41.0534, lng: -73.5387 },
   // Seattle cluster — keeps the "Bongos run" example working keyless.

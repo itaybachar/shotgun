@@ -93,6 +93,23 @@ export function todayStr(now: Date = new Date(), tz?: string | null): string {
   }
 }
 
+/**
+ * The next given weekday at least two days out, plus `thenDays`, as a date on
+ * this device's calendar.
+ *
+ * Example trips used to carry fixed dates, and each one went quietly stale the
+ * day it passed: a departure in the past makes Google fall back to
+ * traffic-unaware routing, and the numbers stop matching the record. Rolling
+ * forward keeps what made each scenario what it is — a Saturday ski day, a
+ * Friday airport run with the flight home on Sunday.
+ */
+export function upcoming(weekday: number, thenDays = 0, now: Date = new Date()): string {
+  const d = new Date(now)
+  d.setDate(d.getDate() + 2)
+  d.setDate(d.getDate() + ((weekday - d.getDay() + 7) % 7) + thenDays)
+  return todayStr(d)
+}
+
 export function fmtTime(d: Date, tz?: string | null): string {
   return d.toLocaleTimeString('en-US', {
     hour: 'numeric',

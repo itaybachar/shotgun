@@ -1,0 +1,83 @@
+/* ============ the capture rig ============
+   Dev-only, loaded by components/ShotsPage.tsx and never by the app. It only
+   isolates a panel; it must never restyle what is being photographed, or the
+   intro would show a Shotgun that does not exist. Hiding a neighbour and
+   closing the gap above the subject is the whole licence this file has.
+
+   A panel is isolated by hiding its neighbours rather than by scrolling to it:
+   headless Edge photographs from the top of the page whatever the scroll
+   position, so the thing being explained has to BE at the top.             */
+
+.shots {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* A section opens with 34px of room it does not need when it is the only thing
+   on the page; left in, every panel would start with a band of nothing. */
+.shots .section {
+  padding-top: 0;
+}
+
+/* ---- the form, in two panels ---- */
+
+/* "Where & when" alone: no crew below it, and no call to action — the panel is
+   explaining the question, not asking to be pressed. */
+.shots-where .section + .section,
+.shots-where .btn-primary {
+  display: none;
+}
+
+/* "Who's coming" alone, and only as many of the crew as fit the frame — a
+   panel that ends halfway through somebody's card reads as broken rather than
+   as cropped. */
+.shots-crew .section:first-of-type,
+.shots-crew .btn-primary,
+.shots-crew .friend-block:nth-of-type(n + 3),
+.shots-crew .add-friend {
+  display: none;
+}
+
+/* ---- the plan, in two panels ---- */
+
+/* The readout, the way out to Maps and the route: what the trip comes to. The
+   riders' own cards are the next panel's job. */
+.shots-plan .results-grid {
+  display: none;
+}
+
+/* Each rider's ranked ways in — the part of the app everything else exists to
+   produce. The figures above it have had their panel, and the timetable beside
+   it is a different subject again. */
+.shots-ways .meter,
+.shots-ways .share-row,
+.shots-ways .dir-tabs,
+.shots-ways .bleed,
+.shots-ways .side {
+  display: none;
+}
+
+/* One rider is the pattern; three is a wall. */
+.shots-ways .rider + .rider {
+  display: none;
+}
+
+/* ---- the ticket ---- */
+
+/* The stub is shorter than the frame, and it is a physical object on a dark
+   desk rather than something pinned to the top of one — so it sits in the
+   middle of its panel instead of leaving all the space underneath. */
+.shots-ticket {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+/* The same spacing the ticket dialog gives it. */
+.shots-ticket .hint {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}

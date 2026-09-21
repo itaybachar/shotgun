@@ -30,6 +30,18 @@
       ],
       "port": 4173,
       "autoPort": true
+    },
+    {
+      "name": "shotgun-demo-lan",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev:demo",
+        "--",
+        "--host"
+      ],
+      "port": 5174,
+      "autoPort": true
     }
   ]
 }

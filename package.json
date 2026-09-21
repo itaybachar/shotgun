@@ -14,7 +14,8 @@
     "deploy": "npm run build && wrangler deploy",
     "stats": "node scripts/stats.mjs",
     "cf-typegen": "wrangler types --env-file .dev.vars.example --strict-vars=false",
-    "brand": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/render-brand.ps1"
+    "brand": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/render-brand.ps1",
+    "shots": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/render-intro.ps1"
   },
   "dependencies": {
     "@photostructure/tz-lookup": "^11.6.1",
