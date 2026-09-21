@@ -16,7 +16,10 @@
   "workers_dev": true,
   // No public URL per uploaded version: there's one site, at one address.
   "preview_urls": false,
-  "observability": { "enabled": true },
+  // Our own console.error lines stay; the per-request invocation logs go, since
+  // they record every URL and a carpool's id is in its address. Usage is counted
+  // by name in worker/stats.ts instead.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
   // SQLite-backed Durable Objects, the only kind the Free plan allows: the
   // app-wide plan budget (one instance), and one per carpool.
   "durable_objects": {
