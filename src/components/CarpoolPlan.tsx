@@ -1035,6 +1035,29 @@ export default function CarpoolPlan({
       : 'Showing the saved plan. Every other option comes back when you plan again.'
   })()
 
+  /**
+   * Every reason the saved plan is behind, as one sentence. Two of them can be
+   * true at once — someone joined, and the organizer has edits nobody else has
+   * seen — and one press of one button clears both, so they say so together
+   * instead of bracketing the plan with a warning at each end.
+   */
+  const outOfDate = (() => {
+    // The server writes `staleBecause` as a fragment: "Nina joined".
+    const because = plan && carpool.stale ? (carpool.staleBecause ?? 'Something changed') : null
+    const drafted = keys.admin && hasDraft
+    if (because && drafted) {
+      return { lead: `${because} and your changes aren't live yet`, rest: 'nobody sees any of it until you replan.' }
+    }
+    if (because) {
+      return {
+        lead: `${because} since this plan`,
+        rest: keys.admin ? 'plan again to catch up.' : `${carpool.trip.organizerName} needs to plan again.`,
+      }
+    }
+    if (drafted) return { lead: "Your changes aren't live yet", rest: 'nobody else sees them until you replan.' }
+    return null
+  })()
+
   const iAmDriving = !!plan && keys.me === plan.driverId
   // A rider's own leg, both ways. Null for a door pickup — there's nowhere to
   // go but outside — which is also what keeps the button off their screen.
@@ -1090,13 +1113,22 @@ export default function CarpoolPlan({
         </p>
       )}
 
-      {plan && carpool.stale && (
-        <div className="notice" role="status">
+      {/* The draft's own louder treatment, amber and full strength, goes with
+          the state that carries a way out of it. */}
+      {outOfDate && (
+        <div className={`notice ${keys.admin && hasDraft ? 'draft-bar' : ''}`} role="status">
           <Icon name="warn" size={17} />
           <span>
-            <b>{carpool.staleBecause ?? 'Something changed'} since this plan.</b>{' '}
-            {keys.admin ? 'Plan again to catch up.' : `${carpool.trip.organizerName} needs to plan again.`}
+            <b>{outOfDate.lead}</b> — {outOfDate.rest}
           </span>
+          {keys.admin && hasDraft && (
+            <>
+              <span className="flex-spacer" />
+              <button type="button" className="btn-quiet" disabled={!!busy} onClick={onDiscardDraft}>
+                discard
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -1176,19 +1208,6 @@ export default function CarpoolPlan({
             />
           )}
           {stub && <RiderStub data={stub} />}
-        </div>
-      )}
-
-      {keys.admin && hasDraft && (
-        <div className="notice draft-bar" role="status">
-          <Icon name="warn" size={17} />
-          <span>
-            <b>Your changes aren't live yet.</b> Nobody else sees them until you replan.
-          </span>
-          <span className="flex-spacer" />
-          <button type="button" className="btn-quiet" disabled={!!busy} onClick={onDiscardDraft}>
-            discard
-          </button>
         </div>
       )}
 
