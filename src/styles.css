@@ -16,6 +16,9 @@
   --faint: #5d5a52;
   --rule: #2a2e35;
   --rule-soft: #1c1f25;
+  /* A field's own rule, brighter than a divider: the line is the only thing
+     saying "type here", and at --rule it barely showed against the ground. */
+  --field-rule: #3c424b;
   --amber: #ffb020;
   --amber-dim: rgba(255, 176, 32, 0.13);
   --guide: #35d0a5;
@@ -317,11 +320,14 @@ input {
   min-width: 0;
 }
 
+/* The question leads, not the answer. A prefilled field used to whisper what
+   it was asking and shout what it already held, so nothing walked the eye down
+   the form; the label now outweighs the value it sits above. */
 .field > label {
   font-family: var(--f-display);
-  font-weight: 600;
-  font-size: 0.79rem;
-  color: var(--muted);
+  font-weight: 700;
+  font-size: 0.86rem;
+  color: var(--ink);
 }
 
 input[type='text'],
@@ -332,7 +338,7 @@ input[type='number'],
 input[type='password'] {
   background: transparent;
   border: none;
-  border-bottom: 2px solid var(--rule);
+  border-bottom: 2px solid var(--field-rule);
   color: var(--ink);
   font-family: var(--f-body);
   font-size: 1rem;
@@ -493,7 +499,7 @@ input[type='range'] {
 
 .feedback-field textarea {
   background: transparent;
-  border: 1px solid var(--rule);
+  border: 1px solid var(--field-rule);
   color: var(--ink);
   font-family: var(--f-body);
   font-size: 1rem;
