@@ -63,7 +63,8 @@ people joined, plans saved (by headcount), votes cast and plans turned away. A c
 name, a day and an integer, so no name, place, carpool id or token is ever kept. They live in a
 `PlanBudget` instance named `stats`. Read them with `STATS_TOKEN=… npm run stats`, where the token
 is the `STATS_TOKEN` secret (`npx wrangler secret put STATS_TOKEN`); without the secret the route
-answers 404 to everyone.
+answers 404 to everyone. Or open `/api/dashboard` (`worker/dashboard.ts`): a page that asks for the
+token once, keeps it in that browser only, and charts the same numbers.
 
 ## Keys
 

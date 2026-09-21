@@ -6,6 +6,7 @@ import { carpoolRoute } from './carpool/routes'
 import { carpoolPage } from './carpool/preview'
 import { feedbackRoute } from './feedback'
 import { statsRoute, tallyFor, type Tally } from './stats'
+import { dashboardRoute } from './dashboard'
 
 /**
  * The Worker's whole surface. It only ever sees /api/* and /carpool/* —
@@ -22,6 +23,7 @@ export async function handle(request: Request, env: Env, ctx?: ExecutionContext)
   }
   if (pathname === '/api/feedback') return feedbackRoute(request, env)
   if (pathname === '/api/stats') return statsRoute(request, env)
+  if (pathname === '/api/dashboard') return dashboardRoute(request)
 
   if (pathname === '/api/tz' || pathname === '/api/arrival' || pathname === '/api/plan') {
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
