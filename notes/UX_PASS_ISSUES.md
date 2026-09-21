@@ -51,6 +51,37 @@ Noticed and left: after a reload, a rider who voted sees a head row holding a 46
 `See your options` and a 32px `take my vote back` side by side — the one place two sizes
 now share a row. Itay to call it.
 
+**Batch 3 (one bar at a time) — done 2026-09-20. Built, not merged, not deployed.**
+
+| Branch | What |
+|---|---|
+| `bars/one-at-a-time` (6908afc) | the stale bar and the unsent-changes bar become one sentence in one place |
+| `bars/never-planned` (4ca4df3) | `PLAN THE CARPOOL` and "until you plan" on a trip with no plan |
+
+Decisions taken with Itay before planning: the merged bar sits under the heading, where the
+stale bar was, so the sentence explaining the dimmed plan comes before the dimmed plan; and
+the copy is one sentence carrying both reasons, with the instruction as a clause. That
+settles the tension this file left open — the one-sentence rule against bars that were all
+two sentences. The bars this batch touches now follow the rule; the rest of the page still
+doesn't.
+
+The four sentences, by state:
+
+| state | sentence |
+|---|---|
+| stale, organizer | **{because} since this plan** — plan again to catch up. |
+| stale, member | **{because} since this plan** — {organizer} needs to plan again. |
+| draft only | **Your changes aren't live yet** — nobody else sees them until you replan/plan. |
+| both | **{because} and your changes aren't live yet** — nobody sees any of it until you replan. |
+
+The draft's louder amber (`.draft-bar`) now rides with the state that carries `discard`,
+rather than with a bar of its own.
+
+Left alone: the third bar, **"Some lookups failed, so this plan wasn't sent."** with
+`try again` / `send anyway`. It is a different event — a plan that couldn't be saved, not a
+reason the saved plan is behind — and it only shows in the moment after a run. If it ever
+turns up beside the merged bar, that stacks two again.
+
 ## 1.2 — form refusals
 - **Button says GET THE LINK when you're the only one with a start.** Decided: always
   `CALL SHOTGUN`. src/components/TripForm.tsx:131 (`plannable` then unused, line 58).
@@ -173,7 +204,7 @@ Look at `.btn-quiet` everywhere it lands — join, edit, discard, take my vote b
 set: size, alignment against the form's grid, and where it sits relative to the action it
 backs out of. To be worked through with Itay, not guessed at.
 
-## 2.2 retest (2026-09-20)
+## 2.2 retest (2026-09-20) — the button bullet done (`bars/never-planned`); the map one open
 - **The member's map lost its full bleed after a replan.** On the joiner's page the map came
   back aligned to the text on the left and flush right, instead of edge to edge; the
   organizer's tab was fine. The member's map comes from `routeMap(mine)`
@@ -204,7 +235,7 @@ never sees it — the block folds to "You voted: ..." and the way out is hidden 
 Idea from Itay: put it in the header row instead, to the right of the chevron title, so it
 rides with the state it undoes and nothing below shifts. Belongs with the `.btn-quiet` pass.
 
-## 3.1 (2026-09-20) — two bars, one replan
+## 3.1 (2026-09-20) — two bars, one replan — done, `bars/one-at-a-time`
 Someone joining since the plan and your own unsent changes each get their own bar, stacked,
 and one press of the same button clears both. Same rule as the closed sign: one bar at a
 time. Likely shape — a single bar that names both reasons and carries `discard` when there
@@ -284,11 +315,10 @@ order they pay off:
 1. ~~**The form**~~ — done 2026-09-20 on five branches; see the batch 1 table at the top.
    Built, not merged, not deployed.
 2. ~~**The quiet buttons**~~ — done 2026-09-20 on two branches; see the batch 2 table at
-   the top. Built, not merged, not deployed. (`.btn-quiet`) as one set — size and placement against the forms
-   they sit in, and move "take my vote back" up beside the chevron title.
-3. **One bar at a time** — merge "joined since this plan" with the unsent-changes bar;
-   and `PLAN THE CARPOOL`, not `REPLAN WITH YOUR CHANGES`, on a trip never planned.
-4. **The person card** — all three mode pills always visible; decide what `more` keeps.
+   the top. Built, not merged, not deployed.
+3. ~~**One bar at a time**~~ — done 2026-09-20 on two branches; see the batch 3 table at
+   the top. Built, not merged, not deployed.
+4. **The person card** ← next — all three mode pills always visible; decide what `more` keeps.
 5. **The map** — stop GO and END flickering on every re-render; widen both markers so END
    fits; the member's map losing its full bleed after a live update.
 6. **Small and self-contained** — the glovebox missing from trip pages; /carpool/<short id>
