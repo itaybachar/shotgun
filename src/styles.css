@@ -720,20 +720,69 @@ input[type='range'] {
   color: #17120a;
 }
 
-.seats-field {
-  display: inline-flex;
+/* Seats sits on its own line under the pill that turns it on. */
+.seats-row {
+  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  margin-top: 10px;
   font-family: var(--f-display);
   font-weight: 600;
   font-size: 0.78rem;
   color: var(--muted);
 }
 
-.seats-field input {
+.seats-row input {
   width: 3.4em;
   padding: 5px 6px;
   text-align: center;
+}
+
+/* The browser's own spinner is tiny, only appears on hover, and looks like no
+   other control here; ours is the sprite's chevron, stacked. */
+.seats-row input::-webkit-outer-spin-button,
+.seats-row input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.seats-row input[type='number'] {
+  appearance: textfield;
+}
+
+.seats-step {
+  display: inline-flex;
+  flex-direction: column;
+  border: 1px solid var(--field-rule);
+}
+
+.seats-step button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 22px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.seats-step button:first-child svg {
+  transform: rotate(180deg);
+}
+
+.seats-step button:last-child {
+  border-top: 1px solid var(--field-rule);
+}
+
+.seats-step button:hover:not(:disabled) {
+  color: var(--amber);
+}
+
+.seats-step button:disabled {
+  color: var(--faint);
+  cursor: default;
 }
 
 .more-toggle {
@@ -2559,6 +2608,12 @@ input[type='range'] {
 @media (max-width: 560px) {
   .shell {
     padding: 0 16px 32px;
+  }
+
+  /* A thumb needs more than 22px: the pair comes to 60. */
+  .seats-step button {
+    height: 30px;
+    width: 34px;
   }
 
   /* On a phone the plan comes before the alternatives. The timeline and the

@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import type { RoutingProvider } from '../providers/RoutingProvider'
 import { DEFAULT_SEATS, type Person } from '../people'
+
+const MIN_SEATS = 1
+const MAX_SEATS = 8
 import PlaceInput from './PlaceInput'
 import Icon, { type IconName } from './Icons'
 
@@ -46,6 +49,24 @@ export default function PersonCard({ person: p, you, driving, color, onChange, o
   const [expanded, setExpanded] = useState<boolean | null>(null)
   const open = expanded ?? p.loadMin != null
 
+  // Seats is held as text while it has focus, so typing "12" shows 12 rather
+  // than snapping to 8 on the first keystroke and leaving no way back but
+  // selecting the field. It settles into range on blur, and the steppers can
+  // only ever produce a number that is already in range.
+  const [typing, setTyping] = useState<string | null>(null)
+  const seatsText = typing ?? String(p.seats)
+  const setSeatsText = (v: string) => setTyping(v)
+  const clamp = (n: number) => Math.min(MAX_SEATS, Math.max(MIN_SEATS, n))
+  const commitSeats = () => {
+    const n = parseInt(seatsText, 10)
+    onChange({ seats: clamp(Number.isNaN(n) ? p.seats : n) })
+    setTyping(null)
+  }
+  const stepSeats = (by: number) => {
+    setTyping(null)
+    onChange({ seats: clamp(p.seats + by) })
+  }
+
   return (
     <div className="friend-block">
       <div className="friend-head">
@@ -86,19 +107,6 @@ export default function PersonCard({ person: p, you, driving, color, onChange, o
           label={you ? 'I can drive' : 'can drive'}
           onToggle={() => onChange({ canDrive: !p.canDrive, seats: p.canDrive ? 0 : p.seats || DEFAULT_SEATS })}
         />
-        {p.canDrive && (
-          <label className="seats-field">
-            <input
-              type="number"
-              min="1"
-              max="8"
-              value={p.seats}
-              aria-label={`Passenger seats in ${you ? 'your' : 'their'} car`}
-              onChange={(e) => onChange({ seats: Math.min(8, Math.max(1, parseInt(e.target.value, 10) || 1)) })}
-            />
-            <span>seats</span>
-          </label>
-        )}
         <Pill
           on={p.modes.transit}
           icon="bus"
@@ -121,6 +129,42 @@ export default function PersonCard({ person: p, you, driving, color, onChange, o
           more
         </button>
       </div>
+
+      {/* Its own line under the pill that turns it on: inline it crowded the
+          row and wrapped badly on a phone. */}
+      {p.canDrive && (
+        <div className="seats-row">
+          <input
+            type="number"
+            inputMode="numeric"
+            min={MIN_SEATS}
+            max={MAX_SEATS}
+            value={seatsText}
+            aria-label={`Passenger seats in ${you ? 'your' : 'their'} car`}
+            onChange={(e) => setSeatsText(e.target.value)}
+            onBlur={commitSeats}
+          />
+          <span className="seats-word">seats</span>
+          <span className="seats-step">
+            <button
+              type="button"
+              aria-label="One more seat"
+              disabled={p.seats >= MAX_SEATS}
+              onClick={() => stepSeats(1)}
+            >
+              <Icon name="chevron" size={13} />
+            </button>
+            <button
+              type="button"
+              aria-label="One fewer seat"
+              disabled={p.seats <= MIN_SEATS}
+              onClick={() => stepSeats(-1)}
+            >
+              <Icon name="chevron" size={13} />
+            </button>
+          </span>
+        </div>
+      )}
 
       {open && (
         <div className="person-more">
