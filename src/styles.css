@@ -1014,11 +1014,32 @@ input[type='range'] {
   border-top: none;
 }
 
+/* A form's action row. Everything in it is one height, so the way out reads as
+   a deliberate pair with the action rather than a chip parked beside it; what
+   keeps a destructive one apart is its distance and its colour, not its size. */
 .carpool-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   padding-bottom: 16px;
+}
+
+/* The full-width bar stays a full-width bar: it takes the line, and whatever
+   backs it out goes under it instead of squeezing it. */
+.carpool-actions .btn-primary {
+  flex: 1 0 100%;
+  margin-top: 0;
+}
+
+.carpool-join .carpool-actions {
+  margin-top: 26px;
+}
+
+.carpool-actions .btn-quiet {
+  min-height: 46px;
+  padding: 0 16px;
+  font-size: 0.86rem;
 }
 
 .carpool-join .check-row {
