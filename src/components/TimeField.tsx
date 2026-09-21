@@ -48,64 +48,97 @@ export default function TimeField({ label, value, onChange }: Props) {
 
   const [col, setCol] = useState<Col>(0)
   const cells = useRef(new Map<string, HTMLButtonElement>())
+  const cols = useRef(new Map<Col, HTMLDivElement>())
+  // Only the keyboard moves focus. A pointer that lands on an option must not
+  // be answered by focusing a different one: doing that ate the first tap on
+  // touch and made a click on PC "arm" the column instead of choosing.
+  const byKey = useRef(false)
   const at = (c: Col, v: number | string) => `${c}:${v}`
 
+  /** Centre an option in its own column. Never touches the page's scroll. */
+  const centre = (c: Col, v: number | string) => {
+    const box = cols.current.get(c)
+    const el = cells.current.get(at(c, v))
+    if (!box || !el) return
+    box.scrollTop = el.offsetTop - (box.clientHeight - el.offsetHeight) / 2
+  }
+
   useEffect(() => {
-    if (!open) setCol(0)
+    if (!open) {
+      setCol(0)
+      return
+    }
+    // On open, show each column's choice without focusing anything: a focus()
+    // here is what scrolls the page on iOS, and the trigger should keep focus
+    // until Tab or an arrow asks otherwise.
+    centre(0, hour)
+    centre(1, minute)
+    centre(2, half)
+    // Deliberately only [open]: later changes belong to the keyboard effect.
   }, [open])
 
-  // Focus follows the column being driven, so the keyboard and the screen
-  // reader agree about where you are.
   useEffect(() => {
-    if (!open) return
+    if (!open || !byKey.current) return
+    byKey.current = false
     const current = [hour, minute, half][col]
-    const el = cells.current.get(at(col, current))
-    el?.scrollIntoView({ block: 'center' })
-    el?.focus()
+    cells.current.get(at(col, current))?.focus({ preventScroll: true })
+    centre(col, current)
   }, [open, col, hour, minute, half])
 
   const setHour = (h: number) => onChange(toValue(h, minute, half))
   const setMinute = (m: number) => onChange(toValue(hour, m, half))
   const setHalf = (x: Half) => onChange(toValue(hour, minute, x))
 
-  const step = (by: number) => {
+  const step = (by: number, from: Col) => {
     const pick = <T,>(list: readonly T[], now: T, set: (v: T) => void) =>
       set(list[Math.min(list.length - 1, Math.max(0, list.indexOf(now) + by))])
-    if (col === 0) pick(HOURS, hour, setHour)
-    else if (col === 1) pick(minutes, minute, setMinute)
+    if (from === 0) pick(HOURS, hour, setHour)
+    else if (from === 1) pick(minutes, minute, setMinute)
     else pick(HALVES, half, setHalf)
   }
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  // The handler is bound per column, so which one is being driven comes from
+  // the event rather than from whatever last took focus.
+  const onKeyDown = (e: React.KeyboardEvent, from: Col) => {
     const keys: Record<string, () => void> = {
-      ArrowUp: () => step(-1),
-      ArrowDown: () => step(1),
-      ArrowLeft: () => setCol((c) => Math.max(0, c - 1) as Col),
-      ArrowRight: () => setCol((c) => Math.min(2, c + 1) as Col),
+      ArrowUp: () => step(-1, from),
+      ArrowDown: () => step(1, from),
+      ArrowLeft: () => setCol(Math.max(0, from - 1) as Col),
+      ArrowRight: () => setCol(Math.min(2, from + 1) as Col),
       Enter: () => close(),
       ' ': () => close(),
     }
     const run = keys[e.key]
     if (!run) return
     e.preventDefault()
+    byKey.current = true
+    setCol(from)
     run()
   }
 
-  function Column<T extends number | string>(props: {
+  /**
+   * Called, not rendered as <Column/>: a component declared in here is a new
+   * type on every render, so React would tear the column down and rebuild it
+   * on each tap — losing the scroll position under the finger.
+   */
+  const column = <T extends number | string>(props: {
     col: Col
     name: string
     items: readonly T[]
     current: T
     show: (v: T) => string
     pick: (v: T) => void
-  }) {
-    return (
+  }) =>
+    (
       <div
         className="time-col"
         role="listbox"
         aria-label={props.name}
-        onKeyDown={onKeyDown}
-        onFocus={() => setCol(props.col)}
+        ref={(el) => {
+          if (el) cols.current.set(props.col, el)
+          else cols.current.delete(props.col)
+        }}
+        onKeyDown={(e) => onKeyDown(e, props.col)}
       >
         {props.items.map((v) => (
           <button
@@ -128,7 +161,6 @@ export default function TimeField({ label, value, onChange }: Props) {
         ))}
       </div>
     )
-  }
 
   return (
     <div className="field picker-field">
@@ -158,9 +190,9 @@ export default function TimeField({ label, value, onChange }: Props) {
             if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) closeQuietly()
           }}
         >
-          <Column col={0} name="Hour" items={HOURS} current={hour} show={String} pick={setHour} />
-          <Column col={1} name="Minute" items={minutes} current={minute} show={(m) => `:${pad(m)}`} pick={setMinute} />
-          <Column col={2} name="AM or PM" items={HALVES} current={half} show={(x) => x} pick={setHalf} />
+          {column({ col: 0, name: 'Hour', items: HOURS, current: hour, show: String, pick: setHour })}
+          {column({ col: 1, name: 'Minute', items: minutes, current: minute, show: (m) => `:${pad(m)}`, pick: setMinute })}
+          {column({ col: 2, name: 'AM or PM', items: HALVES, current: half, show: (x) => x, pick: setHalf })}
         </div>
       )}
     </div>

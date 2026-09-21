@@ -46,8 +46,10 @@ export default function DateField({ label, value, onChange, min }: Props) {
   }, [value, open])
 
   // Follow the cursor with focus so the keyboard and the screen reader agree.
+  // preventScroll: focusing a day otherwise scrolls its ancestors, which on
+  // iOS means the page moves under the finger.
   useEffect(() => {
-    if (open) dayRefs.current.get(cursor)?.focus()
+    if (open) dayRefs.current.get(cursor)?.focus({ preventScroll: true })
   }, [open, cursor])
 
   const blocked = (d: string) => !!min && d < min
