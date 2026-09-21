@@ -464,6 +464,11 @@ input[type='range'] {
   color: var(--muted);
 }
 
+/* The links at one end of the line, Google's credit at the other. */
+.foot-credit {
+  margin-left: auto;
+}
+
 .foot-link {
   background: none;
   border: none;
@@ -2585,13 +2590,10 @@ input[type='range'] {
     justify-content: center;
   }
 
-  /* The credit on a line of its own, the links together under it. */
+  /* Two lines: the links, then the credit on one of its own under them. */
   .foot-credit {
     flex-basis: 100%;
-  }
-
-  .foot-credit-sep {
-    display: none;
+    margin-left: 0;
   }
 
   /* The meter's four figures as two rows of two, not three and a stray. */

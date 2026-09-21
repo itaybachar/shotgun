@@ -14,16 +14,6 @@ export default function SiteFooter({ credit = false }: { credit?: boolean }) {
   const [helping, setHelping] = useState(false)
   return (
     <footer className="site-foot">
-      {credit && (
-        <>
-          <span className="foot-credit">
-            Powered by <GoogleMapsCredit />
-          </span>
-          <span className="foot-credit-sep" aria-hidden="true">
-            ·
-          </span>
-        </>
-      )}
       <button type="button" className="foot-link" onClick={() => setHelping(true)}>
         Help & feedback
       </button>
@@ -31,6 +21,13 @@ export default function SiteFooter({ credit = false }: { credit?: boolean }) {
       <a href="/privacy">Privacy</a>
       <span aria-hidden="true">·</span>
       <a href="/terms">Terms</a>
+      {/* Last, and at the far end of the line: the credit is its own thing, not
+          another of the site's links. */}
+      {credit && (
+        <span className="foot-credit">
+          Powered by <GoogleMapsCredit />
+        </span>
+      )}
       {/* On the page's body, not in here: the footer's small faint type would carry into it. */}
       {helping &&
         createPortal(
