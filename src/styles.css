@@ -2619,10 +2619,17 @@ input[type='range'] {
     justify-content: center;
   }
 
-  /* Two lines: the links, then the credit on one of its own under them. */
+  /* Two lines, both centred: the links, then the credit on one of its own
+     under them. Nothing is pushed to an edge on a phone, so a left-aligned
+     pair left a ragged gap where the wide screen's Google credit had been. */
+  .site-foot {
+    justify-content: center;
+  }
+
   .foot-credit {
     flex-basis: 100%;
     margin-left: 0;
+    text-align: center;
   }
 
   /* The meter's four figures as two rows of two, not three and a stray. */
