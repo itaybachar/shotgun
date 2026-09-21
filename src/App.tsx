@@ -41,6 +41,7 @@ import SettingsDialog from './components/SettingsDialog'
 import Icon, { IconSprite } from './components/Icons'
 import { loadSkin, saveSkin, type Skin } from './skin'
 import { devMode, resolveApiKey, saveApiKey, setDevMode, usingOwnKey } from './devMode'
+import { markSeen, offerIntro } from './firstVisit'
 
 /** However fast a plan actually resolves, the overlay stays up at least this
  *  long — long enough to read as "it did something", short enough that a
@@ -81,6 +82,18 @@ const CARPOOL_SEGMENT = CARPOOLS_ON
 const TripsPage = CARPOOLS_ON ? lazy(() => import('./components/TripsPage')) : null
 const ON_TRIPS = CARPOOLS_ON && /^\/trips\/?$/.test(window.location.pathname)
 
+// The intro's screenshots are photographed from these pages by `npm run shots`
+// (components/ShotsPage.tsx). Dev-only, like the presets: production never
+// routes here and the bundler drops the chunk.
+const ShotsPage = import.meta.env.DEV ? lazy(() => import('./components/ShotsPage')) : null
+const SHOT = import.meta.env.DEV
+  ? (/^\/shots\/([a-z]+)\/?$/.exec(window.location.pathname)?.[1] ?? null)
+  : null
+
+// The first-time introduction. Lazy, so the people who have already seen it —
+// which after the first visit is everyone — never download it or its pictures.
+const IntroDialog = lazy(() => import('./components/IntroDialog'))
+
 export default function App() {
   if (SHARED_STUB.kind !== 'none') {
     return <StubPage data={SHARED_STUB.kind === 'ok' ? SHARED_STUB.data : null} />
@@ -96,6 +109,13 @@ export default function App() {
     return (
       <Suspense fallback={null}>
         <TripsPage />
+      </Suspense>
+    )
+  }
+  if (ShotsPage && SHOT) {
+    return (
+      <Suspense fallback={null}>
+        <ShotsPage shot={SHOT} />
       </Suspense>
     )
   }
@@ -239,6 +259,8 @@ function Planner() {
   const [combinedBusy, setCombinedBusy] = useState(false)
   const [linkLoaded, setLinkLoaded] = useState(false)
   const [linkDamaged, setLinkDamaged] = useState(false)
+  /** Show the introduction to a newcomer, once. See firstVisit.ts for who counts as one. */
+  const [intro, setIntro] = useState(() => offerIntro(window.location.hash))
   const [computedAt, setComputedAt] = useState<Date | null>(null)
   /** Shotgun's answer to who should drive, when it was asked. */
   const [answer, setAnswer] = useState<DriverAnswer | null>(null)
@@ -712,6 +734,19 @@ function Planner() {
       <SiteFooter credit={provider.id === 'google'} />
 
       <LoadingOverlay message={busy} />
+
+      {/* However they leave it — the button, Escape, the overlay — that is the
+          introduction seen, and it never opens again on this browser. */}
+      {intro && (
+        <Suspense fallback={null}>
+          <IntroDialog
+            onClose={() => {
+              markSeen()
+              setIntro(false)
+            }}
+          />
+        </Suspense>
+      )}
 
       <SettingsDialog
         open={settingsOpen}

@@ -1,0 +1,135 @@
+/* ============ the first-time introduction ============
+   Five pictures of the app and a line each, in the dialog the app already
+   draws. Only the parts that are this dialog's own live here; the overlay, the
+   frame, the head and the buttons all come from styles.css. The pictures
+   themselves are captured from the app by `npm run shots`.
+
+   Everything below serves one rule: stepping from panel to panel must not move
+   a pixel of the dialog. Every panel is captured at the same size, the
+   caption's box is reserved whether its line needs the room or not, and the
+   picture gives up height rather than let a scrollbar appear — a scrollbar
+   takes width off the picture on whichever panel summoned it, and then that
+   one panel is smaller than the other four.                              */
+
+.intro-dialog {
+  /* Wider than the app's other dialogs on purpose: this one's content is a
+     picture of a phone screen, and every pixel of width it gives up comes
+     straight off how readable that picture is. */
+  width: min(470px, 100%);
+  /* A flex item will not shrink below its content, and the phone's picture is
+     deliberately wider than the dialog — without this the dialog grows to fit
+     it and stops being centred. */
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  /* Never a scrollbar. The picture absorbs whatever doesn't fit. */
+  overflow: hidden;
+}
+
+.intro-dialog .ticket-head,
+.intro-dots,
+.intro-actions {
+  flex: none;
+}
+
+.intro-shot {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The ratio is the capture's, stated rather than inherited: the frame holds
+   its shape while a panel is still loading, and a shot captured at the wrong
+   size can never make the dialog jump. `contain` means that when the picture
+   does have to give up height it letterboxes against its own background
+   rather than distorting — which on this ground is invisible. */
+.intro-shot img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1000 / 1200;
+  flex: 0 1 auto;
+  min-height: 0;
+  object-fit: contain;
+  object-position: center;
+  border: 1px solid var(--rule);
+  background: var(--ground);
+}
+
+/* A fixed box, whether the line needs the room or not: a caption that sets its
+   own height sets the dialog's. Two lines is enough at this width — no caption
+   reaches a third — and the narrow phones get their third line below. */
+.intro-shot figcaption {
+  flex: none;
+  margin-top: 14px;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  min-height: 2.9em;
+  color: var(--ink);
+}
+
+/* Where you are in five, as marks on a strip rather than a row of bubbles —
+   the same logic as the transit diagram: position, not decoration. */
+.intro-dots {
+  display: flex;
+  gap: 5px;
+  margin-top: 12px;
+}
+
+.intro-dots span {
+  height: 3px;
+  flex: 1;
+  background: var(--rule);
+}
+
+.intro-dots span.on {
+  background: var(--amber);
+}
+
+.intro-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+/* Back is a way to re-read, not an action: quiet, and it holds its place at
+   the first panel so the row doesn't reflow on every step. */
+.intro-back:disabled {
+  color: var(--faint);
+  cursor: default;
+  text-decoration: none;
+}
+
+/* On a phone it stays a centred dialog rather than becoming a sheet from the
+   bottom edge, which is what the ticket does. The ticket is a thing you act on
+   with a thumb; this is a thing you read, and a card with the page darkened
+   evenly around it reads as a card rather than as the app growing a drawer.
+   It still takes almost the whole width, because the picture inside it is a
+   phone screen and cannot afford to give any away. */
+@media (max-width: 560px) {
+  /* Enough to read as a card with the page dark around it, and no more:
+     every pixel here comes off the picture inside. */
+  .intro-overlay {
+    padding: 16px;
+  }
+
+  .intro-dialog {
+    width: 100%;
+    padding: 18px 16px;
+  }
+
+  /* Room for a third line: the column is narrower here, and a 320px phone
+     wraps captions the 490px dialog fits on two. */
+  .intro-shot figcaption {
+    min-height: 4.35em;
+  }
+
+  /* The gutters go to the picture; only the top and bottom rules frame it. */
+  .intro-shot img {
+    width: calc(100% + 32px);
+    margin-left: -16px;
+    border-left: 0;
+    border-right: 0;
+  }
+}
