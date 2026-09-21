@@ -1186,8 +1186,14 @@ input[type='range'] {
   }
 }
 
+/* Only the vertical margins: the shorthand's fourth value defaults to the
+   second, so `margin: 14px 0 18px` set margin-left to 0 and killed .bleed's
+   breakout — this rule comes later at the same weight. The member's map wears
+   both classes, the organizer's only .bleed, which is why one went edge to
+   edge and the other started at the text and ran off the right. */
 .plan-map {
-  margin: 14px 0 18px;
+  margin-top: 14px;
+  margin-bottom: 18px;
 }
 
 /* the planner's own results, nested in the carpool's plan section */
