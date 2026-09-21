@@ -127,7 +127,9 @@ function Planner() {
   const [destination, setDestination] = useState<Place | null>(null)
   const [eventDate, setEventDate] = useState(todayStr())
   const [arriveBy, setArriveBy] = useState('19:00')
-  const [roundTrip, setRoundTrip] = useState(true)
+  // Most trips are one way to set up; the return date and time only open when
+  // they're asked for, instead of pushing the crew down the form.
+  const [roundTrip, setRoundTrip] = useState(false)
   /** Empty string = same day as the event. */
   const [returnDate, setReturnDate] = useState('')
   const [returnAt, setReturnAt] = useState('23:00')
