@@ -54,6 +54,16 @@ export function usingOwnKey(): boolean {
   return pastedKey() !== ''
 }
 
+/** Remember (or forget) the key pasted into the glovebox. Dev builds only. */
+export function saveApiKey(key: string): void {
+  try {
+    if (key) localStorage.setItem(PASTED_KEY, key)
+    else localStorage.removeItem(PASTED_KEY)
+  } catch {
+    // private mode etc. — the key just won't persist
+  }
+}
+
 function pastedKey(): string {
   // Production has no key field, so a key pasted during an old visit must not
   // quietly take over — or skip the shared plan budget.

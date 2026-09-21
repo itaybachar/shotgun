@@ -40,9 +40,8 @@ import ResultsView from './components/ResultsView'
 import SettingsDialog from './components/SettingsDialog'
 import Icon, { IconSprite } from './components/Icons'
 import { loadSkin, saveSkin, type Skin } from './skin'
-import { devMode, resolveApiKey, setDevMode, usingOwnKey } from './devMode'
+import { devMode, resolveApiKey, saveApiKey, setDevMode, usingOwnKey } from './devMode'
 
-const KEY_STORAGE = 'shotgun.gmaps-key'
 /** However fast a plan actually resolves, the overlay stays up at least this
  *  long — long enough to read as "it did something", short enough that a
  *  real multi-second plan never feels artificially held back. */
@@ -342,12 +341,7 @@ function Planner() {
   }
 
   function saveKey(key: string) {
-    try {
-      if (key) localStorage.setItem(KEY_STORAGE, key)
-      else localStorage.removeItem(KEY_STORAGE)
-    } catch {
-      // ignore
-    }
+    saveApiKey(key)
     window.location.reload()
   }
 

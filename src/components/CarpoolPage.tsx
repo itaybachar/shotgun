@@ -3,9 +3,9 @@ import { GoogleProvider } from '../providers/google'
 import { MockProvider } from '../providers/mock'
 import { countingProvider } from '../providers/counting'
 import type { PlaceRef, RoutingProvider } from '../providers/RoutingProvider'
-import { resolveApiKey } from '../devMode'
+import { devMode, resolveApiKey, saveApiKey, setDevMode } from '../devMode'
 import { loadSkin } from '../skin'
-import type { Place } from '../types'
+import type { CostSettings, Place } from '../types'
 import { fromStored, fromStoredPlace, makePerson, toStored, toStoredPlace, type Person, type StoredPerson } from '../people'
 import { tripTimes } from '../planTrip'
 import { clockLabel, dayLabel, deviceTimeZone } from '../engine/schedule'
@@ -41,6 +41,8 @@ import PersonCard from './PersonCard'
 import { DriverPick, MAX_PEOPLE, cardColor } from './PeopleEditor'
 import ShareButton from './ShareButton'
 import SiteFooter from './SiteFooter'
+import SettingsDialog from './SettingsDialog'
+import { COSTS_STORAGE, loadSettings } from '../settings'
 import { setFeedbackContext } from '../feedback'
 import TripsButton from './TripsButton'
 import WhereWhen, { useTripTimeZone } from './WhereWhen'
@@ -86,6 +88,21 @@ export default function CarpoolPage({ id }: { id: string }) {
   const [remember, setRemember] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The glovebox. CarpoolPlan reads costs with loadSettings() when it plans,
+  // so a change here reaches the next plan with nothing wired between them.
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settings, setSettingsState] = useState<CostSettings>(loadSettings)
+  const [apiKey] = useState(resolveApiKey)
+  const [dev, setDev] = useState(devMode)
+
+  function setSettings(s: CostSettings) {
+    setSettingsState(s)
+    try {
+      localStorage.setItem(COSTS_STORAGE, JSON.stringify(s))
+    } catch {
+      // private mode etc. — settings just won't persist
+    }
+  }
 
   const setKeys = (next: CarpoolKeys) => {
     setKeysState(next)
@@ -463,6 +480,16 @@ export default function CarpoolPage({ id }: { id: string }) {
         </a>
         <div className="masthead-side">
           <TripsButton />
+          {/* The next plan spends these, so they belong where the planning is
+              done, not only on the planner. */}
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Open settings"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Icon name="gear" size={19} />
+          </button>
         </div>
       </header>
 
@@ -703,6 +730,26 @@ export default function CarpoolPage({ id }: { id: string }) {
           />
         </>
       )}
+
+      {/* The same glovebox the planner has: the costs the next plan spends,
+          and in a dev build the key and the developer switch too. */}
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        apiKey={apiKey}
+        onSaveKey={(key) => {
+          saveApiKey(key)
+          window.location.reload()
+        }}
+        dev={dev}
+        onDev={(on) => {
+          setDevMode(on)
+          setDev(on)
+        }}
+        settings={settings}
+        onSettings={setSettings}
+        authFailed={false}
+      />
 
       <SiteFooter credit={provider.id === 'google'} />
     </div>
