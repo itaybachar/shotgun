@@ -38,13 +38,13 @@ interface Props {
 }
 
 /**
- * One person: name, where they leave from, whether they have a car and how
- * many seats. Transit, cab and loading time fold away under "more" unless one
- * of them is switched off — something turned off shouldn't be hidden.
+ * One person: name, where they leave from, and all three ways they'll travel,
+ * on the card itself — what it says about someone shouldn't need opening.
+ * Only loading time folds away under "more", and only until it's set.
  */
 export default function PersonCard({ person: p, you, driving, color, onChange, onRemove, provider }: Props) {
   const [expanded, setExpanded] = useState<boolean | null>(null)
-  const open = expanded ?? (!p.modes.transit || !p.modes.taxi || p.loadMin != null)
+  const open = expanded ?? p.loadMin != null
 
   return (
     <div className="friend-block">
@@ -99,6 +99,18 @@ export default function PersonCard({ person: p, you, driving, color, onChange, o
             <span>seats</span>
           </label>
         )}
+        <Pill
+          on={p.modes.transit}
+          icon="bus"
+          label="transit ok"
+          onToggle={() => onChange({ modes: { ...p.modes, transit: !p.modes.transit } })}
+        />
+        <Pill
+          on={p.modes.taxi}
+          icon="cab"
+          label="cab ok"
+          onToggle={() => onChange({ modes: { ...p.modes, taxi: !p.modes.taxi } })}
+        />
         <button
           type="button"
           className={`more-toggle ${open ? 'open' : ''}`}
@@ -112,20 +124,6 @@ export default function PersonCard({ person: p, you, driving, color, onChange, o
 
       {open && (
         <div className="person-more">
-          <div className="mode-pills">
-            <Pill
-              on={p.modes.transit}
-              icon="bus"
-              label="transit ok"
-              onToggle={() => onChange({ modes: { ...p.modes, transit: !p.modes.transit } })}
-            />
-            <Pill
-              on={p.modes.taxi}
-              icon="cab"
-              label="cab ok"
-              onToggle={() => onChange({ modes: { ...p.modes, taxi: !p.modes.taxi } })}
-            />
-          </div>
           <div className="field load-field">
             <label htmlFor={`load-${p.id}`}>Loading time (min)</label>
             <input

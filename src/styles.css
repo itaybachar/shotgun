@@ -760,10 +760,6 @@ input[type='range'] {
   transform: rotate(180deg);
 }
 
-.person-more .mode-pills {
-  margin-top: 10px;
-}
-
 .driver-pick {
   display: flex;
   flex-wrap: wrap;

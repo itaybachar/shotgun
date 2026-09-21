@@ -82,6 +82,27 @@ Left alone: the third bar, **"Some lookups failed, so this plan wasn't sent."** 
 reason the saved plan is behind — and it only shows in the moment after a run. If it ever
 turns up beside the merged bar, that stacks two again.
 
+**Batch 4 (the person card) — done 2026-09-20. Built, not merged, not deployed.**
+
+| Branch | What |
+|---|---|
+| `card/mode-pills` | all three mode pills on the card; `more` keeps loading time alone |
+
+Decisions taken with Itay before planning: `more` survives, holding loading time by itself —
+eight cards on a form make a number field on each one cost more than the fold does, on a
+phone especially; and seats stays straight after `can drive` rather than moving past the run
+of three. The auto-open rule loses its two mode tests and becomes `expanded ?? p.loadMin !=
+null`; with the pills on the card there is nothing hidden left to reveal.
+
+The row now reads `[can drive] [n seats] [transit ok] [cab ok] ⌄ more`, wrapping to two
+lines at 375px with no overflow. It lands on the join form too, which is where it matters
+most: a stranger saying how they travel used to have two thirds of that answer behind a
+fold.
+
+Still open from 6.2's neighbourhood: the read-only person line on a trip page ("from Jersey
+City, NJ · can drive, 4 seats") says nothing about transit or cab either. Whether the
+summary should name the modes is a separate call.
+
 ## 1.2 — form refusals
 - **Button says GET THE LINK when you're the only one with a start.** Decided: always
   `CALL SHOTGUN`. src/components/TripForm.tsx:131 (`plannable` then unused, line 58).
@@ -261,7 +282,7 @@ out at Lorimer St, Brooklyn — a subway station. Itay reckons it is probably fi
 pick up there), but worth a look at whether meetup spots should prefer somewhere a car can
 legally pull over, and whether the card should name the street rather than the station.
 
-## 6.2 (2026-09-20) — the three mode pills shouldn't be split
+## 6.2 (2026-09-20) — the three mode pills shouldn't be split — done, `card/mode-pills`
 `can drive` sits in the card (src/components/PersonCard.tsx:82), while `transit ok` and
 `cab ok` sit inside `more` (line 114) — all three read as lit, but two of them are out of
 sight, so what a person's card actually says about them is hidden. Itay: show all three
@@ -318,9 +339,10 @@ order they pay off:
    the top. Built, not merged, not deployed.
 3. ~~**One bar at a time**~~ — done 2026-09-20 on two branches; see the batch 3 table at
    the top. Built, not merged, not deployed.
-4. **The person card** ← next — all three mode pills always visible; decide what `more` keeps.
-5. **The map** — stop GO and END flickering on every re-render; widen both markers so END
-   fits; the member's map losing its full bleed after a live update.
+4. ~~**The person card**~~ — done 2026-09-20; see the batch 4 table at the top. Built, not
+   merged, not deployed.
+5. **The map** ← next — stop GO and END flickering on every re-render; widen both markers so
+   END fits; the member's map losing its full bleed after a live update.
 6. **Small and self-contained** — the glovebox missing from trip pages; /carpool/<short id>
    landing on the planner instead of the not-found page; the feedback field's copy; the
    member options chevron being hard to see.
